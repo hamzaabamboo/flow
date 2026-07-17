@@ -1,0 +1,16 @@
+services:
+  hamflow:
+    image: registry.ham-san.net/hamflow:latest
+    env_file: .env
+    ports:
+      - "127.0.0.1:5151:3000"
+    restart: always
+    cpus: 0.30
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    networks:
+      - internal-services
+
+networks:
+  internal-services:
+    external: true
