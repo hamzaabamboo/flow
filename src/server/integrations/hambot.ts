@@ -46,6 +46,7 @@ export class HamBotIntegration {
       const targetChannel = channel || this.channel;
       const response = await fetch(this.webhookUrl, {
         method: 'POST',
+        signal: AbortSignal.timeout(10_000),
         headers: {
           'Content-Type': 'application/json',
           'x-hambot-key': this.apiKey
