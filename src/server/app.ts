@@ -61,6 +61,7 @@ if (!isProduction) {
 }
 
 const app = _app
+  .get('/healthz', () => ({ status: 'ok', revision: process.env.APP_REVISION || 'unknown' }))
   .use(
     cors({
       origin: process.env.FRONTEND_URL || 'http://localhost:3001',

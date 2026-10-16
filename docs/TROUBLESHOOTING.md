@@ -701,3 +701,11 @@ wscat -c ws://localhost:3000/ws
 ---
 
 **Remember**: Add new issues and solutions as you discover them!
+
+## Bun サーバーが CPU を使用し続け、HTTP に応答しない場合
+
+`src/server/index.ts` の未処理 rejection ハンドラーで、拒否済み Promise を await すると、ハンドラー自身が拒否されて同じイベントが繰り返される。拒否理由を同期的に記録して終了処理へ進む。ローカルの分離 Bun プロセスで修正前後を確認済み。実行中イメージへの適用は別途必要。
+
+`/healthz` はイベントループの応答とビルド revision を確認する。DB 接続の健全性は確認しない。Docker の unhealthy 状態だけでは `restart: always` は再起動しない。
+
+外部カレンダーの制限は取得 5 秒、受信 1 MiB、キャッシュ 8 件、同時取得 8 件、期間 366 日、繰り返し 1,000 件、合計 10,000 件。制限超過は既存のエラー処理に渡し、そのフィードを除外する。CPU 処理全体の厳密な実行期限ではない。

@@ -6,6 +6,13 @@
 
 Moving towards Phase 4 - Advanced Features & Integrations
 
+## Latest Updates (2026-10-17)
+
+- 未処理の Promise rejection をエラーハンドラー内で再度 await し、無限に rejection を発生させる不具合を修正。Bun の分離プロセスで修正前は 1 回の拒否から 1,000 回のイベント、修正後は 1 回のイベントと 1 回の終了処理を確認。
+- 外部カレンダーの取得期限、受信サイズ、キャッシュ件数、同時取得数、繰り返し展開数に上限を追加。
+- アプリのヘルスチェック、イメージのソース revision、SHA タグ指定によるデプロイを追加。
+- 本変更はローカルのみ。VM のメモリ圧迫と実行中イメージとのソース対応は未解決。
+
 ## Latest Updates (2026-01-09)
 
 ### ✅ Completed This Session - Test Suite Stabilization & Bug Fixes 🛡️

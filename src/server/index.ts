@@ -115,7 +115,7 @@ process.on('uncaughtException', (error) => {
   gracefulShutdown();
 });
 
-process.on('unhandledRejection', async (reason, promise) => {
-  logger.error({ promise: await promise, reason: await reason }, 'Unhandled Rejection');
+process.on('unhandledRejection', (reason) => {
+  logger.error(reason, 'Unhandled Rejection');
   gracefulShutdown();
 });

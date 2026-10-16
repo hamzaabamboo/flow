@@ -1,6 +1,6 @@
 services:
   hamflow:
-    image: registry.ham-san.net/hamflow:latest
+    image: registry.ham-san.net/hamflow:${HAMFLOW_IMAGE_TAG:-latest}
     env_file: .env
     ports:
       - "127.0.0.1:5151:3000"

@@ -30,6 +30,8 @@ jobs:
           context: .
           file: Dockerfile
           push: true
+          build-args: |
+            APP_REVISION=${{ github.sha }}
           tags: |
             ${{ env.IMAGE }}:sha-${{ github.sha }}
             ${{ env.IMAGE }}:latest
@@ -55,7 +57,20 @@ jobs:
           username: ${{ secrets.USERNAME }}
           key: ${{ secrets.PRIVATE_KEY }}
           script: |
+            set -eu
             cd /home/hamweb/hamflow
+            export HAMFLOW_IMAGE_TAG=sha-${{ github.sha }}
             docker compose -f docker-compose.prod.yml pull hamflow
             docker compose -f docker-compose.prod.yml up -d --no-build hamflow
+            container_id=$(docker compose -f docker-compose.prod.yml ps -q hamflow)
+            for attempt in $(seq 1 30); do
+              health=$(docker inspect --format '{{.State.Health.Status}}' "$container_id")
+              if [ "$health" = healthy ]; then
+                break
+              fi
+              if [ "$health" = unhealthy ] || [ "$attempt" -eq 30 ]; then
+                exit 1
+              fi
+              sleep 2
+            done
             docker image prune -f
