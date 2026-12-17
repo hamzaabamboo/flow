@@ -42,13 +42,16 @@ jobs:
     needs: build-push
     steps:
       - uses: actions/checkout@v4
-      - uses: appleboy/scp-action@v0.1.7
-        with:
-          host: ${{ secrets.HOST }}
-          username: ${{ secrets.USERNAME }}
-          key: ${{ secrets.PRIVATE_KEY }}
-          source: docker-compose.prod.yml
-          target: /home/hamweb/hamflow
+      - name: Upload compose file
+        env:
+          SSH_KEY: ${{ secrets.PRIVATE_KEY }}
+          SSH_HOST: ${{ secrets.HOST }}
+          SSH_USER: ${{ secrets.USERNAME }}
+        run: |
+          install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
+          printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy_key"
+          scp -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=accept-new docker-compose.prod.yml "$SSH_USER@$SSH_HOST:/home/hamweb/hamflow/"
+          rm -f "$RUNNER_TEMP/deploy_key"
       - uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.HOST }}
