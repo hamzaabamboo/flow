@@ -12,8 +12,7 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
   .get(
     '/',
     async ({ query, db, user }) => {
-      const shouldFilterBySpace =
-        query.space === 'work' || query.space === 'personal';
+      const space = query.space === 'work' || query.space === 'personal' ? query.space : undefined;
 
       // Fetch boards sorted by most recent update
       const userBoards = await db
@@ -28,8 +27,8 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
         })
         .from(boards)
         .where(
-          shouldFilterBySpace
-            ? and(eq(boards.userId, user.id), eq(boards.space, query.space))
+          space
+            ? and(eq(boards.userId, user.id), eq(boards.space, space))
             : eq(boards.userId, user.id)
         )
         .orderBy(desc(boards.updatedAt));
