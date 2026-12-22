@@ -197,4 +197,21 @@ describe('expandRecurringTasks', () => {
     expect(events[0].completed).toBe(false);
     expect(events[0].completionState).toBe('active');
   });
+
+  it('should key instanceDate in JST and stop weekly series after recurringEndDate', () => {
+    const task: Task = {
+      ...baseTask,
+      id: 'pure-raji',
+      dueDate: new Date('2026-03-01T16:00:00Z').toISOString(),
+      recurringPattern: 'weekly',
+      recurringEndDate: new Date('2026-12-22T14:59:59Z').toISOString()
+    };
+
+    const start = new Date('2026-12-14T15:00:00Z');
+    const end = new Date('2027-01-25T14:59:59Z');
+
+    const events = expandRecurringTasks([task], start, end, new Map());
+
+    expect(events.map((event) => event.instanceDate)).toEqual(['2026-12-21']);
+  });
 });

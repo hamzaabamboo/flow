@@ -1,10 +1,17 @@
 import type { Task } from '../../shared/types/board';
 import type { CalendarEvent } from '../../shared/types/calendar';
 import { getTaskCompletionState } from './taskCompletion';
+import { getJstDateComponents } from '../../shared/utils/timezone';
 
 type RecurringTaskSource = Task | CalendarEvent;
 
-const toInstanceDateKey = (date: Date) => date.toISOString().split('T')[0];
+const toInstanceDateKey = (date: Date) => {
+  const { year, month, day } = getJstDateComponents(date);
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+};
+
+const isAfterRecurringEndDate = (instanceDateKey: string, recurringEndDate: Date | null) =>
+  Boolean(recurringEndDate && instanceDateKey > toInstanceDateKey(recurringEndDate));
 
 const isWithinWindow = (date: Date, startDate: Date, endDate: Date) =>
   date >= startDate && date <= endDate;
@@ -84,8 +91,7 @@ export function expandRecurringTasks(
 
         const dateStr = toInstanceDateKey(instance);
 
-        // Strict date check for recurringEndDate
-        if (recurringEndDate && new Date(dateStr) > recurringEndDate) {
+        if (isAfterRecurringEndDate(dateStr, recurringEndDate)) {
           break;
         }
 
@@ -104,7 +110,7 @@ export function expandRecurringTasks(
         if (current >= startDate && current.getUTCDay() === taskDueDate.getUTCDay()) {
           const dateStr = toInstanceDateKey(current);
 
-          if (recurringEndDate && new Date(dateStr) > recurringEndDate) {
+          if (isAfterRecurringEndDate(dateStr, recurringEndDate)) {
             break;
           }
 
@@ -130,7 +136,7 @@ export function expandRecurringTasks(
           if (weeksDiff % 2 === 0) {
             const dateStr = toInstanceDateKey(current);
 
-            if (recurringEndDate && new Date(dateStr) > recurringEndDate) {
+            if (isAfterRecurringEndDate(dateStr, recurringEndDate)) {
               break;
             }
 
@@ -151,7 +157,7 @@ export function expandRecurringTasks(
         if (current >= startDate) {
           const dateStr = toInstanceDateKey(current);
 
-          if (recurringEndDate && new Date(dateStr) > recurringEndDate) {
+          if (isAfterRecurringEndDate(dateStr, recurringEndDate)) {
             break;
           }
 
@@ -180,7 +186,7 @@ export function expandRecurringTasks(
         if (lastDay >= startDate && lastDay <= effectiveEndDate) {
           const dateStr = toInstanceDateKey(lastDay);
 
-          if (recurringEndDate && new Date(dateStr) > recurringEndDate) {
+          if (isAfterRecurringEndDate(dateStr, recurringEndDate)) {
             break;
           }
 
