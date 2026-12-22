@@ -878,7 +878,13 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         }
 
         wsManager.broadcastTaskUpdate(currentTask.id, currentTask.columnId, 'updated');
-        return { success: true, action: 'complete', taskId: currentTask.id, instanceDate, completed };
+        return {
+          success: true,
+          action: 'complete',
+          taskId: currentTask.id,
+          instanceDate,
+          completed
+        };
       }
 
       if (body.action === 'restore') {
@@ -1055,7 +1061,11 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return { previousTask, newTask };
       });
 
-      wsManager.broadcastTaskUpdate(result.previousTask.id, result.previousTask.columnId, 'updated');
+      wsManager.broadcastTaskUpdate(
+        result.previousTask.id,
+        result.previousTask.columnId,
+        'updated'
+      );
       wsManager.broadcastTaskUpdate(result.newTask.id, result.newTask.columnId, 'created');
 
       return {
@@ -1137,16 +1147,18 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       }
 
       const exceptionsMap = buildExceptionsMap(
-        exceptions.map((exc): RecurrenceExceptionRecord => ({
-          taskId: exc.taskId,
-          instanceDate: exc.instanceDate,
-          kind: exc.kind,
-          movedTo: exc.movedTo,
-          titleOverride: exc.titleOverride,
-          descriptionOverride: exc.descriptionOverride,
-          linkOverride: exc.linkOverride,
-          note: exc.note
-        }))
+        exceptions.map(
+          (exc): RecurrenceExceptionRecord => ({
+            taskId: exc.taskId,
+            instanceDate: exc.instanceDate,
+            kind: exc.kind,
+            movedTo: exc.movedTo,
+            titleOverride: exc.titleOverride,
+            descriptionOverride: exc.descriptionOverride,
+            linkOverride: exc.linkOverride,
+            note: exc.note
+          })
+        )
       );
 
       type ReconcileFinding = {
@@ -1195,7 +1207,8 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
               title: task.title,
               severity: 'low',
               summary: `Recurring master anchor dueDate is ${ageDays}d old (${task.dueDate.toISOString().slice(0, 10)}).`,
-              proposedAction: 'No change required for expansion; keep non-recurring overdue filter active.',
+              proposedAction:
+                'No change required for expansion; keep non-recurring overdue filter active.',
               safeToAutoApply: false
             });
           }
@@ -1240,7 +1253,8 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
               title: task.title,
               severity: 'medium',
               summary: `${uncappedOverdue.length} uncompleted instances in last 30d (cap=${maxOverduePerTask}).`,
-              proposedAction: 'Review missed dates: skip obsolete instances or set recurringEndDate if ended.',
+              proposedAction:
+                'Review missed dates: skip obsolete instances or set recurringEndDate if ended.',
               safeToAutoApply: false
             });
           }
@@ -1299,9 +1313,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
             }
             if (deleteIds.length > 0) {
               await Promise.all(
-                deleteIds.map((id) =>
-                  db.delete(taskCompletions).where(eq(taskCompletions.id, id))
-                )
+                deleteIds.map((id) => db.delete(taskCompletions).where(eq(taskCompletions.id, id)))
               );
             }
             applied.push(finding.id);

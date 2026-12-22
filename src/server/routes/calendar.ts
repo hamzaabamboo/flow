@@ -97,7 +97,9 @@ export const publicCalendarRoutes = new Elysia({ prefix: '/api/calendar' })
         .leftJoin(boards, eq(columns.boardId, boards.id))
         .where(and(eq(tasks.userId, userId), isNotNull(tasks.dueDate)));
 
-      const recurringTaskIds = userTasks.filter((item) => item.recurringPattern).map((item) => item.id);
+      const recurringTaskIds = userTasks
+        .filter((item) => item.recurringPattern)
+        .map((item) => item.id);
       const icalExceptions =
         recurringTaskIds.length > 0
           ? await db
@@ -253,7 +255,9 @@ export const publicCalendarRoutes = new Elysia({ prefix: '/api/calendar' })
                 let movedDesc = exc.descriptionOverride ?? task.description ?? '';
                 const movedLink = exc.linkOverride ?? task.metadata?.link;
                 if (movedLink) {
-                  movedDesc = movedDesc ? `${movedDesc}\n\nLink: ${movedLink}` : `Link: ${movedLink}`;
+                  movedDesc = movedDesc
+                    ? `${movedDesc}\n\nLink: ${movedLink}`
+                    : `Link: ${movedLink}`;
                 }
                 const movedEvent = calendar.createEvent({
                   id: `${task.id}-${exc.instanceDate}`,
@@ -617,7 +621,9 @@ export const calendarRoutes = new Elysia({ prefix: '/calendar' })
         completionMap.get(taskId)!.add(dateStr);
       }
 
-      const recurringTaskIds = allTasks.filter((item) => item.recurringPattern).map((item) => item.id);
+      const recurringTaskIds = allTasks
+        .filter((item) => item.recurringPattern)
+        .map((item) => item.id);
       const exceptionsRaw = recurringTaskIds.length
         ? await db
             .select()
@@ -630,16 +636,18 @@ export const calendarRoutes = new Elysia({ prefix: '/calendar' })
             )
         : [];
       const exceptionsMap = buildExceptionsMap(
-        exceptionsRaw.map((exc): RecurrenceExceptionRecord => ({
-          taskId: exc.taskId,
-          instanceDate: exc.instanceDate,
-          kind: exc.kind,
-          movedTo: exc.movedTo,
-          titleOverride: exc.titleOverride,
-          descriptionOverride: exc.descriptionOverride,
-          linkOverride: exc.linkOverride,
-          note: exc.note
-        }))
+        exceptionsRaw.map(
+          (exc): RecurrenceExceptionRecord => ({
+            taskId: exc.taskId,
+            instanceDate: exc.instanceDate,
+            kind: exc.kind,
+            movedTo: exc.movedTo,
+            titleOverride: exc.titleOverride,
+            descriptionOverride: exc.descriptionOverride,
+            linkOverride: exc.linkOverride,
+            note: exc.note
+          })
+        )
       );
 
       // Expand recurring tasks into individual instances

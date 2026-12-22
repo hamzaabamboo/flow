@@ -1,9 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import {
-  expandRecurringTasks,
-  resolveRecurringInstances,
-  buildExceptionsMap
-} from '../recurring';
+import { expandRecurringTasks, resolveRecurringInstances, buildExceptionsMap } from '../recurring';
 import type { Task } from '../../../shared/types/board';
 
 describe('expandRecurringTasks', () => {
