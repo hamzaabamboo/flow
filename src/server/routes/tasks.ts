@@ -1271,8 +1271,10 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       const applied: string[] = [];
       if (mode === 'apply' && Array.isArray(body.findingIds) && body.findingIds.length > 0) {
         const requested = new Set(body.findingIds);
-        for (const finding of findings) {
-          if (!requested.has(finding.id) || !finding.safeToAutoApply) continue;
+        const approved = findings.filter(
+          (finding) => requested.has(finding.id) && finding.safeToAutoApply
+        );
+        const applyTasks = approved.map(async (finding) => {
           if (finding.kind === 'completed_master_active_series') {
             await db
               .update(tasks)
@@ -1287,16 +1289,25 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
               .filter((row) => row.taskId === finding.taskId)
               .toSorted((a, b) => a.completedAt.getTime() - b.completedAt.getTime());
             const seenDates = new Set<string>();
+            const deleteIds: string[] = [];
             for (const row of rows) {
               if (seenDates.has(row.completedDate)) {
-                await db.delete(taskCompletions).where(eq(taskCompletions.id, row.id));
+                deleteIds.push(row.id);
               } else {
                 seenDates.add(row.completedDate);
               }
             }
+            if (deleteIds.length > 0) {
+              await Promise.all(
+                deleteIds.map((id) =>
+                  db.delete(taskCompletions).where(eq(taskCompletions.id, id))
+                )
+              );
+            }
             applied.push(finding.id);
           }
-        }
+        });
+        await Promise.all(applyTasks);
       }
 
       return {
