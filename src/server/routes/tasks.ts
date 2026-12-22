@@ -13,7 +13,16 @@ import {
 import { wsManager } from '../websocket';
 import { ReminderSyncService } from '../services/reminder-sync';
 import { getTaskCompletionState, resolveCompletionColumnId } from '../utils/taskCompletion';
-import { nowInJst, getJstDateComponents } from '../../shared/utils/timezone';
+import { nowInJst, getJstDateComponents, createJstDate } from '../../shared/utils/timezone';
+
+function normalizeRecurringEndDate(value?: string | null): Date | null {
+  if (!value) return null;
+  if (/^\d{4}-\d{2}-\d{2}$/.test(value)) {
+    const [year, month, day] = value.split('-').map(Number);
+    return createJstDate(year, month, day, 23, 59, 59);
+  }
+  return new Date(value);
+}
 
 function getTodayJstDateString() {
   const now = nowInJst();
@@ -125,6 +134,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
           columnId: tasks.columnId,
           labels: tasks.labels,
           recurringPattern: tasks.recurringPattern,
+          recurringEndDate: tasks.recurringEndDate,
           parentTaskId: tasks.parentTaskId,
           metadata: tasks.metadata,
           createdAt: tasks.createdAt,
@@ -299,7 +309,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
           dueDate: body.dueDate ? new Date(body.dueDate) : null,
           labels: body.labels || [],
           recurringPattern: body.recurringPattern,
-          recurringEndDate: body.recurringEndDate ? new Date(body.recurringEndDate) : null,
+          recurringEndDate: normalizeRecurringEndDate(body.recurringEndDate),
           parentTaskId: body.parentTaskId,
           reminderMinutesBefore: body.reminderMinutesBefore,
           metadata
@@ -425,9 +435,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       if (body.labels !== undefined) updateData.labels = body.labels;
       if (body.recurringPattern !== undefined) updateData.recurringPattern = body.recurringPattern;
       if (body.recurringEndDate !== undefined)
-        updateData.recurringEndDate = body.recurringEndDate
-          ? new Date(body.recurringEndDate)
-          : null;
+        updateData.recurringEndDate = normalizeRecurringEndDate(body.recurringEndDate);
       if (body.dueDate !== undefined) {
         updateData.dueDate = body.dueDate ? new Date(body.dueDate) : null;
       }
