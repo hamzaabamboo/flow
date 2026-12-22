@@ -7,13 +7,19 @@ import {
   tasks,
   boards,
   taskCompletions,
+  taskRecurrenceExceptions,
   habits,
   columns,
   subtasks,
   externalCalendars
 } from '../../../drizzle/schema';
 import { withAuth } from '../auth/withAuth';
-import { expandRecurringTasks } from '../utils/recurring';
+import {
+  expandRecurringTasks,
+  resolveRecurringInstances,
+  buildExceptionsMap,
+  type RecurrenceExceptionRecord
+} from '../utils/recurring';
 import { fetchAndParseIcal, convertIcalToEvents } from '../utils/ical-parser';
 import type { CalendarEvent } from '../../shared/types/calendar';
 import type { Task, TaskMetadata } from '../../shared/types/board';
@@ -90,6 +96,32 @@ export const publicCalendarRoutes = new Elysia({ prefix: '/api/calendar' })
         .leftJoin(columns, eq(tasks.columnId, columns.id))
         .leftJoin(boards, eq(columns.boardId, boards.id))
         .where(and(eq(tasks.userId, userId), isNotNull(tasks.dueDate)));
+
+      const recurringTaskIds = userTasks.filter((item) => item.recurringPattern).map((item) => item.id);
+      const icalExceptions =
+        recurringTaskIds.length > 0
+          ? await db
+              .select()
+              .from(taskRecurrenceExceptions)
+              .where(
+                and(
+                  eq(taskRecurrenceExceptions.userId, userId),
+                  inArray(taskRecurrenceExceptions.taskId, recurringTaskIds)
+                )
+              )
+          : [];
+      const icalExceptionsMap = buildExceptionsMap(
+        icalExceptions.map((exc) => ({
+          taskId: exc.taskId,
+          instanceDate: exc.instanceDate,
+          kind: exc.kind,
+          movedTo: exc.movedTo,
+          titleOverride: exc.titleOverride,
+          descriptionOverride: exc.descriptionOverride,
+          linkOverride: exc.linkOverride,
+          note: exc.note
+        }))
+      );
 
       // Add tasks as events
       for (const task of userTasks) {
@@ -191,6 +223,60 @@ export const publicCalendarRoutes = new Elysia({ prefix: '/api/calendar' })
             }
 
             event.repeating(repeatOptions);
+          }
+
+          const taskExceptions = icalExceptionsMap.get(task.id);
+          if (taskExceptions && taskExceptions.size > 0) {
+            const exdates: Date[] = [];
+            for (const exc of taskExceptions.values()) {
+              if (exc.kind === 'skip' || exc.kind === 'move') {
+                const [y, m, d] = exc.instanceDate.split('-').map(Number);
+                const exStart = isAllDayDeadline
+                  ? new Date(Date.UTC(y, m - 1, d))
+                  : new Date(
+                      Date.UTC(
+                        y,
+                        m - 1,
+                        d,
+                        dueDate.getUTCHours(),
+                        dueDate.getUTCMinutes(),
+                        dueDate.getUTCSeconds()
+                      )
+                    );
+                exdates.push(exStart);
+              }
+              if (exc.kind === 'move' && exc.movedTo) {
+                const movedStart = new Date(exc.movedTo);
+                const movedEnd = isAllDayDeadline
+                  ? new Date(movedStart.getTime() + 24 * 60 * 60 * 1000)
+                  : new Date(movedStart.getTime() + 60 * 60 * 1000);
+                let movedDesc = exc.descriptionOverride ?? task.description ?? '';
+                const movedLink = exc.linkOverride ?? task.metadata?.link;
+                if (movedLink) {
+                  movedDesc = movedDesc ? `${movedDesc}\n\nLink: ${movedLink}` : `Link: ${movedLink}`;
+                }
+                const movedEvent = calendar.createEvent({
+                  id: `${task.id}-${exc.instanceDate}`,
+                  start: movedStart,
+                  end: movedEnd,
+                  summary: `[${task.space || 'work'}] ${exc.titleOverride ?? task.title}`,
+                  description: movedDesc || undefined,
+                  categories: [{ name: task.space || 'work' }, { name: task.boardName || 'tasks' }],
+                  allDay: isAllDayDeadline,
+                  url: taskUrl
+                });
+                movedEvent.status(ICalEventStatus.CONFIRMED);
+              }
+            }
+            if (exdates.length > 0) {
+              event.repeating({
+                freq: freq ?? ICalEventRepeatingFreq.WEEKLY,
+                until: task.recurringEndDate ? new Date(task.recurringEndDate) : undefined,
+                interval,
+                ...(pattern === 'end_of_month' ? { byMonthDay: -1 } : {}),
+                exclude: exdates
+              });
+            }
           }
         }
       }
@@ -531,8 +617,39 @@ export const calendarRoutes = new Elysia({ prefix: '/calendar' })
         completionMap.get(taskId)!.add(dateStr);
       }
 
+      const recurringTaskIds = allTasks.filter((item) => item.recurringPattern).map((item) => item.id);
+      const exceptionsRaw = recurringTaskIds.length
+        ? await db
+            .select()
+            .from(taskRecurrenceExceptions)
+            .where(
+              and(
+                eq(taskRecurrenceExceptions.userId, user.id),
+                inArray(taskRecurrenceExceptions.taskId, recurringTaskIds)
+              )
+            )
+        : [];
+      const exceptionsMap = buildExceptionsMap(
+        exceptionsRaw.map((exc): RecurrenceExceptionRecord => ({
+          taskId: exc.taskId,
+          instanceDate: exc.instanceDate,
+          kind: exc.kind,
+          movedTo: exc.movedTo,
+          titleOverride: exc.titleOverride,
+          descriptionOverride: exc.descriptionOverride,
+          linkOverride: exc.linkOverride,
+          note: exc.note
+        }))
+      );
+
       // Expand recurring tasks into individual instances
-      const taskEvents = expandRecurringTasks(tasksWithSubtasks, startDate, endDate, completionMap);
+      const taskEvents = expandRecurringTasks(
+        tasksWithSubtasks,
+        startDate,
+        endDate,
+        completionMap,
+        exceptionsMap
+      );
 
       let finalEvents: CalendarEvent[] = [...taskEvents];
 
@@ -625,28 +742,18 @@ export const calendarRoutes = new Elysia({ prefix: '/calendar' })
 
           const overdueFormatted = overdueRecurring.map(formatTask);
 
-          // Expand instances from lookbackStart to startDate (exclusive)
-          // We'll treat startDate as the "end" for expansion, so we get strictly past tasks
-          const overdueInstances = expandRecurringTasks(
-            overdueFormatted as unknown as Task[],
-            lookbackStart,
-            startDate, // End is exclusive effectively in our logic check below
-            overdueCompletionMap
-          );
-
-          // Filter to keep only those strictly BEFORE startDate and NOT completed
-          const actualOverdueInstances = overdueInstances.filter((inst) => {
-            if (!inst.dueDate) return false;
-            const instDueDate =
-              inst.dueDate instanceof Date ? inst.dueDate : new Date(inst.dueDate);
-            // Must be strictly past
-            if (instDueDate >= startDate) return false;
-            // Must not be completed
-            if (inst.completed) return false;
-            return true;
+          const overdueInstances = resolveRecurringInstances({
+            tasks: overdueFormatted as unknown as Task[],
+            windowStart: lookbackStart,
+            windowEnd: startDate,
+            completionMap: overdueCompletionMap,
+            exceptionsMap,
+            mode: 'overdue',
+            referenceNow: startDate,
+            maxOverduePerTask: 3
           });
 
-          finalEvents.push(...actualOverdueInstances);
+          finalEvents.push(...overdueInstances);
         }
       }
 
@@ -750,16 +857,13 @@ export const calendarRoutes = new Elysia({ prefix: '/calendar' })
         // We won't check completions for upcoming - assumption: future tasks are usually not complete yet.
         // But if needed we could. Let's pass empty map for efficiency.
 
-        const upcomingInstances = expandRecurringTasks(
-          formattedRecurring as unknown as Task[],
-          endDate, // Start expansion from end of main period
-          upcomingEndDate,
-          new Map() // No completions check for future
-        ).filter((inst) => {
-          if (!inst.dueDate) return false;
-          const instDueDate = inst.dueDate instanceof Date ? inst.dueDate : new Date(inst.dueDate);
-          // Must be strictly after endDate
-          return instDueDate > endDate;
+        const upcomingInstances = resolveRecurringInstances({
+          tasks: formattedRecurring as unknown as Task[],
+          windowStart: endDate,
+          windowEnd: upcomingEndDate,
+          completionMap: new Map(),
+          exceptionsMap,
+          mode: 'upcoming'
         });
 
         // Deduplicate: Only take the FIRST instance for each task ID

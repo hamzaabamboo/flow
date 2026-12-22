@@ -71,6 +71,13 @@
       "when": 1761726893009,
       "tag": "0009_massive_metal_master",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1797907800000,
+      "tag": "0010_recurrence_exceptions",
+      "breakpoints": true
     }
   ]
 }

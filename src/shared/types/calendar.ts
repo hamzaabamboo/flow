@@ -22,6 +22,9 @@ export interface CalendarEvent {
   labels?: string[];
   subtasks?: Subtask[];
   instanceDate?: string; // For tracking specific instances of recurring tasks
+  movedFrom?: string;
+  exceptionKind?: 'skip' | 'move' | 'override';
+  exceptionNote?: string;
   link?: string;
   noteId?: string | null; // Linked Outline note
   // External calendar specific fields

@@ -43,9 +43,23 @@ vi.mock('../../auth/withAuth', () => ({
 }));
 
 // 3. Mock Utilities
-vi.mock('../../utils/recurring', () => ({
-  expandRecurringTasks: vi.fn((tasks) => tasks) // Pass through by default
-}));
+vi.mock('../../utils/recurring', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('../../utils/recurring')>();
+  const expandRecurringTasks = vi.fn<typeof actual.expandRecurringTasks>((tasks) => tasks as never);
+  return {
+    ...actual,
+    expandRecurringTasks,
+    resolveRecurringInstances: vi.fn((opts) =>
+      expandRecurringTasks(
+        opts.tasks,
+        opts.windowStart,
+        opts.windowEnd,
+        opts.completionMap,
+        opts.exceptionsMap
+      )
+    )
+  };
+});
 
 vi.mock('../../utils/ical-parser', () => ({
   fetchAndParseIcal: vi.fn(),

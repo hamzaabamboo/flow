@@ -9,6 +9,7 @@ import {
   integer,
   pgEnum,
   date,
+  uniqueIndex,
   type AnyPgColumn
 } from 'drizzle-orm/pg-core';
 import { relations } from 'drizzle-orm';
@@ -272,17 +273,57 @@ export const boardsRelations = relations(boards, ({ many }) => ({
 }));
 
 // Task completions table to track which dates a recurring task has been completed
-export const taskCompletions = pgTable('task_completions', {
-  id: uuid('id').defaultRandom().primaryKey(),
-  taskId: uuid('task_id')
-    .notNull()
-    .references(() => tasks.id, { onDelete: 'cascade' }),
-  completedDate: date('completed_date').notNull(), // The specific date this instance was completed
-  completedAt: timestamp('completed_at').defaultNow().notNull(), // When the user marked it complete
-  userId: uuid('user_id')
-    .notNull()
-    .references(() => users.id, { onDelete: 'cascade' })
-});
+export const taskCompletions = pgTable(
+  'task_completions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    completedDate: date('completed_date').notNull(), // The specific date this instance was completed
+    completedAt: timestamp('completed_at').defaultNow().notNull(), // When the user marked it complete
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' })
+  },
+  (table) => [uniqueIndex('task_completions_task_date_idx').on(table.taskId, table.completedDate)]
+);
+
+export const taskRecurrenceExceptions = pgTable(
+  'task_recurrence_exceptions',
+  {
+    id: uuid('id').defaultRandom().primaryKey(),
+    taskId: uuid('task_id')
+      .notNull()
+      .references(() => tasks.id, { onDelete: 'cascade' }),
+    userId: uuid('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    instanceDate: date('instance_date').notNull(),
+    kind: varchar('kind', { length: 20 }).$type<'skip' | 'move' | 'override'>().notNull(),
+    movedTo: timestamp('moved_to'),
+    titleOverride: varchar('title_override', { length: 500 }),
+    descriptionOverride: text('description_override'),
+    linkOverride: text('link_override'),
+    note: text('note'),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull()
+  },
+  (table) => [
+    uniqueIndex('task_recurrence_exceptions_task_date_idx').on(table.taskId, table.instanceDate)
+  ]
+);
+
+export const taskRecurrenceExceptionsRelations = relations(taskRecurrenceExceptions, ({ one }) => ({
+  task: one(tasks, {
+    fields: [taskRecurrenceExceptions.taskId],
+    references: [tasks.id]
+  }),
+  user: one(users, {
+    fields: [taskRecurrenceExceptions.userId],
+    references: [users.id]
+  })
+}));
 
 // Add relation to tasks
 export const taskCompletionsRelations = relations(taskCompletions, ({ one }) => ({

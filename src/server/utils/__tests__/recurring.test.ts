@@ -1,5 +1,9 @@
 import { describe, it, expect } from 'vitest';
-import { expandRecurringTasks } from '../recurring';
+import {
+  expandRecurringTasks,
+  resolveRecurringInstances,
+  buildExceptionsMap
+} from '../recurring';
 import type { Task } from '../../../shared/types/board';
 
 describe('expandRecurringTasks', () => {
@@ -213,5 +217,202 @@ describe('expandRecurringTasks', () => {
     const events = expandRecurringTasks([task], start, end, new Map());
 
     expect(events.map((event) => event.instanceDate)).toEqual(['2026-12-21']);
+  });
+
+  describe('resolveRecurringInstances radio fixtures', () => {
+    const pureRaji: Task = {
+      ...baseTask,
+      id: '032def85-bdcf-441a-b19f-fc5225bade55',
+      title: 'Pure Raji',
+      space: 'personal',
+      dueDate: new Date('2026-03-01T16:00:00Z').toISOString(),
+      recurringPattern: 'weekly',
+      recurringEndDate: new Date('2026-12-22T14:59:59Z').toISOString(),
+      columnName: 'Done',
+      labels: ['ended']
+    };
+
+    const tteshiteru: Task = {
+      ...baseTask,
+      id: 'tteshiteru',
+      title: 'Listen + archive tteshiteru radio',
+      space: 'personal',
+      dueDate: new Date('2026-12-01T09:00:00Z').toISOString(), // Tue 18:00 JST
+      recurringPattern: 'weekly'
+    };
+
+    const sasakokoOld: Task = {
+      ...baseTask,
+      id: 'sasakoko-old',
+      title: 'ささここ',
+      space: 'personal',
+      dueDate: new Date('2026-12-08T09:00:00Z').toISOString(), // Tue 18:00 JST
+      recurringPattern: 'biweekly',
+      recurringEndDate: new Date('2027-01-04T14:59:59Z').toISOString() // split effective 2027-01-05
+    };
+
+    const sasakokoNew: Task = {
+      ...baseTask,
+      id: 'sasakoko-new',
+      parentTaskId: 'sasakoko-old',
+      title: 'ささここ',
+      space: 'personal',
+      dueDate: new Date('2027-01-07T09:00:00Z').toISOString(), // Thu 18:00 JST
+      recurringPattern: 'biweekly'
+    };
+
+    const fukumimi: Task = {
+      ...baseTask,
+      id: 'fukumimi',
+      title: 'ふくみみラジオ',
+      space: 'personal',
+      dueDate: new Date('2026-12-09T09:00:00Z').toISOString(), // Wed 18:00 JST
+      recurringPattern: 'biweekly'
+    };
+
+    it('excludes ended Pure Raji from future agenda and overdue', () => {
+      const future = resolveRecurringInstances({
+        tasks: [pureRaji],
+        windowStart: new Date('2026-12-22T15:00:00Z'),
+        windowEnd: new Date('2027-01-22T14:59:59Z'),
+        completionMap: new Map(),
+        mode: 'agenda'
+      });
+      const overdue = resolveRecurringInstances({
+        tasks: [pureRaji],
+        windowStart: new Date('2026-11-22T15:00:00Z'),
+        windowEnd: new Date('2026-12-22T15:00:00Z'),
+        completionMap: new Map(),
+        mode: 'overdue',
+        referenceNow: new Date('2026-12-22T02:00:00Z')
+      });
+
+      expect(future).toHaveLength(0);
+      expect(overdue).toHaveLength(0);
+    });
+
+    it('moves one tteshiteru instance without duplicating old slot and suppresses both when completed', () => {
+      const exceptionsMap = buildExceptionsMap([
+        {
+          taskId: 'tteshiteru',
+          instanceDate: '2026-12-29',
+          kind: 'move',
+          movedTo: new Date('2026-12-31T09:00:00Z'), // Thu 18:00 JST
+          note: 'Special Thursday broadcast'
+        }
+      ]);
+
+      const active = resolveRecurringInstances({
+        tasks: [tteshiteru],
+        windowStart: new Date('2026-12-22T00:00:00Z'),
+        windowEnd: new Date('2027-01-06T14:59:59Z'),
+        completionMap: new Map(),
+        exceptionsMap,
+        mode: 'agenda'
+      });
+
+      expect(active.map((e) => e.instanceDate)).toEqual(['2026-12-22', '2026-12-29', '2027-01-05']);
+      const moved = active.find((e) => e.instanceDate === '2026-12-29')!;
+      expect(new Date(moved.dueDate!).toISOString()).toBe('2026-12-31T09:00:00.000Z');
+      expect(moved.movedFrom).toBe('2026-12-29');
+      expect(moved.exceptionKind).toBe('move');
+
+      const completed = resolveRecurringInstances({
+        tasks: [tteshiteru],
+        windowStart: new Date('2026-12-22T00:00:00Z'),
+        windowEnd: new Date('2027-01-06T14:59:59Z'),
+        completionMap: new Map([['tteshiteru', new Set(['2026-12-29'])]]),
+        exceptionsMap,
+        mode: 'agenda'
+      });
+      const movedDone = completed.find((e) => e.instanceDate === '2026-12-29')!;
+      expect(movedDone.completed).toBe(true);
+      expect(movedDone.completionState).toBe('completed');
+    });
+
+    it('pulls moved-in instance when original instanceDate is outside the window', () => {
+      const exceptionsMap = buildExceptionsMap([
+        {
+          taskId: 'tteshiteru',
+          instanceDate: '2026-12-22',
+          kind: 'move',
+          movedTo: new Date('2026-12-24T09:00:00Z')
+        }
+      ]);
+
+      const narrowWindow = resolveRecurringInstances({
+        tasks: [tteshiteru],
+        windowStart: new Date('2026-12-23T15:00:00Z'),
+        windowEnd: new Date('2026-12-25T14:59:59Z'),
+        completionMap: new Map(),
+        exceptionsMap,
+        mode: 'agenda'
+      });
+
+      expect(narrowWindow).toHaveLength(1);
+      expect(narrowWindow[0].instanceDate).toBe('2026-12-22');
+      expect(narrowWindow[0].movedFrom).toBe('2026-12-22');
+    });
+
+    it('splits sasakoko cleanly onto a new weekday with zero overlap', () => {
+      const events = resolveRecurringInstances({
+        tasks: [sasakokoOld, sasakokoNew],
+        windowStart: new Date('2026-12-01T00:00:00Z'),
+        windowEnd: new Date('2027-01-25T14:59:59Z'),
+        completionMap: new Map(),
+        mode: 'agenda'
+      });
+
+      expect(events.map((e) => `${e.id}:${e.instanceDate}`)).toEqual([
+        'sasakoko-old:2026-12-08',
+        'sasakoko-old:2026-12-22',
+        'sasakoko-new:2027-01-07',
+        'sasakoko-new:2027-01-21'
+      ]);
+    });
+
+    it('skips one fukumimi instance and keeps adjacent biweekly instances', () => {
+      const exceptionsMap = buildExceptionsMap([
+        { taskId: 'fukumimi', instanceDate: '2026-12-23', kind: 'skip', note: 'Year-end break' }
+      ]);
+
+      const agenda = resolveRecurringInstances({
+        tasks: [fukumimi],
+        windowStart: new Date('2026-12-01T00:00:00Z'),
+        windowEnd: new Date('2027-01-25T14:59:59Z'),
+        completionMap: new Map(),
+        exceptionsMap,
+        mode: 'agenda'
+      });
+      const overdue = resolveRecurringInstances({
+        tasks: [fukumimi],
+        windowStart: new Date('2026-12-01T00:00:00Z'),
+        windowEnd: new Date('2026-12-30T00:00:00Z'),
+        completionMap: new Map(),
+        exceptionsMap,
+        mode: 'overdue'
+      });
+
+      expect(agenda.map((e) => e.instanceDate)).toEqual(['2026-12-09', '2027-01-06', '2027-01-20']);
+      expect(overdue.map((e) => e.instanceDate)).toEqual(['2026-12-09']);
+    });
+
+    it('handles early completion, overdue cap, and idempotency', () => {
+      const completionMap = new Map([['tteshiteru', new Set(['2026-12-29'])]]);
+      const opts = {
+        tasks: [tteshiteru],
+        windowStart: new Date('2026-12-01T00:00:00Z'),
+        windowEnd: new Date('2026-12-31T00:00:00Z'),
+        completionMap,
+        mode: 'overdue' as const,
+        maxOverduePerTask: 2
+      };
+
+      const run1 = resolveRecurringInstances(opts);
+      const run2 = resolveRecurringInstances(opts);
+
+      expect(run1.map((e) => e.instanceDate)).toEqual(['2026-12-22', '2026-12-15']);
+      expect(run2.map((e) => e.instanceDate)).toEqual(run1.map((e) => e.instanceDate));
+    });
   });
 });
