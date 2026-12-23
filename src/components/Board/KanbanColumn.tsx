@@ -30,7 +30,7 @@ import { Box, VStack, HStack } from 'styled-system/jsx';
 import { css } from 'styled-system/css';
 import { isColumnDone, isTaskCompleted } from '../../shared/utils/taskCompletion';
 
-const RECENT_DONE_COUNT = 20;
+const DONE_STEP = 20;
 
 interface KanbanColumnProps {
   column: Column;
@@ -63,7 +63,7 @@ export function KanbanColumn({
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [columnName, setColumnName] = useState(column.name);
   const [wipLimit, setWipLimit] = useState(column.wipLimit?.toString() || '');
-  const [showOlder, setShowOlder] = useState(false);
+  const [doneLimit, setDoneLimit] = useState(DONE_STEP);
 
   // Make the column itself sortable
   const {
@@ -82,8 +82,8 @@ export function KanbanColumn({
   };
 
   const isOverWipLimit = column.wipLimit && tasks.length > column.wipLimit;
-  const visibleTasks =
-    showOlder || !isColumnDone(column.name) ? tasks : tasks.slice(0, RECENT_DONE_COUNT);
+  const visibleTasks = isColumnDone(column.name) ? tasks.slice(0, doneLimit) : tasks;
+  const hiddenCount = tasks.length - visibleTasks.length;
 
   const openEditDialog = () => {
     setColumnName(column.name);
@@ -242,9 +242,14 @@ export function KanbanColumn({
                   onMove={onMoveTask}
                 />
               ))}
-              {tasks.length > visibleTasks.length && (
-                <Button variant="ghost" size="sm" w="full" onClick={() => setShowOlder(true)}>
-                  Show {tasks.length - visibleTasks.length} older
+              {hiddenCount > 0 && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  w="full"
+                  onClick={() => setDoneLimit(doneLimit + DONE_STEP)}
+                >
+                  Show {Math.min(DONE_STEP, hiddenCount)} older
                 </Button>
               )}
             </VStack>

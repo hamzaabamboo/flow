@@ -72,8 +72,8 @@ describe('KanbanColumn', () => {
     expect(screen.getByText('Over WIP')).toBeInTheDocument();
   });
 
-  it('should show the latest 20 cards of a Done column until asked for more', () => {
-    const doneTasks = Array.from({ length: 25 }, (_, i) => ({ id: `t${i}`, title: `Done ${i}` }));
+  it('should show a Done column in steps of 20 cards', () => {
+    const doneTasks = Array.from({ length: 45 }, (_, i) => ({ id: `t${i}`, title: `Done ${i}` }));
     render(
       <KanbanColumn
         column={{ ...mockColumn, name: 'Done' } as unknown as Column}
@@ -83,8 +83,12 @@ describe('KanbanColumn', () => {
     );
 
     expect(screen.queryByText('Done 20')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 20 older' }));
+    expect(screen.getByText('Done 39')).toBeInTheDocument();
+    expect(screen.queryByText('Done 40')).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Show 5 older' }));
-    expect(screen.getByText('Done 24')).toBeInTheDocument();
+    expect(screen.getByText('Done 44')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /older/ })).not.toBeInTheDocument();
   });
 
   it('should call onAddTask when plus button is clicked', () => {
