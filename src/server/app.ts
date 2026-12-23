@@ -21,6 +21,7 @@ import { inboxRoutes } from './routes/inbox';
 import { pomodoroRoutes } from './routes/pomodoro';
 import { habitsRoutes } from './routes/habits';
 import { commandRoutes } from './routes/command';
+import { chatRoutes } from './routes/chat';
 import { searchRoutes } from './routes/search';
 import { settingsRoutes } from './routes/settings';
 import { autoOrganizeRoutes } from './routes/autoOrganize';
@@ -31,6 +32,7 @@ import { externalCalendarsRoutes } from './routes/external-calendars';
 import { notesRoutes } from './routes/notes';
 import { oidcAuth } from './auth/oidc';
 import { readSessionUser, sessionCookie, sessionJwt } from './auth/session';
+import { socketRoutes } from './auth/socket';
 import { cronJobs } from './cron';
 import { users } from 'drizzle/schema';
 
@@ -95,6 +97,7 @@ const app = _app
       .use(pomodoroRoutes)
       .use(habitsRoutes)
       .use(commandRoutes)
+      .use(chatRoutes)
       .use(searchRoutes)
       .use(settingsRoutes)
       .use(calendarRoutes)
@@ -106,84 +109,7 @@ const app = _app
       .use(notesRoutes)
   )
   // WebSocket for real-time updates
-  .ws('/ws', {
-    async open(ws) {
-      const url = new URL(ws.data.request.url);
-      const token = url.searchParams.get('token');
-
-      let userId: string | null = null;
-
-      // Authenticate user from token
-      if (token) {
-        try {
-          // Simple JWT decode (header.payload.signature)
-          const parts = token.split('.');
-          if (parts.length === 3) {
-            const payload = JSON.parse(atob(parts[1]));
-            if (payload.userId) {
-              userId = payload.userId as string;
-            }
-          }
-        } catch {
-          logger.warn('Invalid WebSocket token');
-        }
-      }
-
-      logger.info(`WebSocket client connected${userId ? ` (user: ${userId})` : ' (anonymous)'}`);
-
-      // Subscribe to user-specific channel if authenticated
-      if (userId) {
-        ws.subscribe(`user:${userId}`);
-        logger.info(`Subscribed to channel: user:${userId}`);
-      }
-
-      // Also subscribe to global channel for system-wide messages
-      ws.subscribe('global');
-
-      // Send a ping every 30 seconds to keep connection alive
-      const pingInterval = setInterval(() => {
-        if (ws.readyState === 1) {
-          // OPEN state
-          ws.ping();
-        } else {
-          clearInterval(pingInterval);
-        }
-      }, 30000);
-
-      // Store interval ID and userId for cleanup
-      (ws as unknown as { data?: { pingInterval: NodeJS.Timeout; userId?: string } }).data = {
-        pingInterval,
-        userId: userId || undefined
-      };
-    },
-    message(ws, message) {
-      // Echo messages back (optional, can be removed)
-      const wsData = (ws as unknown as { data?: { userId?: string } }).data;
-      if (wsData?.userId) {
-        ws.publish(`user:${wsData.userId}`, message);
-      }
-    },
-    close(ws, code, reason) {
-      const wsData = (ws as unknown as { data?: { pingInterval: NodeJS.Timeout; userId?: string } })
-        .data;
-
-      logger.info(`WebSocket client disconnected (code: ${code}, reason: ${reason})`);
-
-      // Clean up ping interval
-      if (wsData?.pingInterval) {
-        clearInterval(wsData.pingInterval);
-      }
-
-      // Unsubscribe from channels
-      if (wsData?.userId) {
-        ws.unsubscribe(`user:${wsData.userId}`);
-      }
-      ws.unsubscribe('global');
-    },
-    error(ctx) {
-      logger.error(ctx, 'WebSocket error');
-    }
-  })
+  .use(socketRoutes)
   // Catch-all route for SSR (must be last)
   .get('/*', async ({ request, cookie, jwt }) => {
     let user = await readSessionUser(cookie.auth.value, jwt, db);
