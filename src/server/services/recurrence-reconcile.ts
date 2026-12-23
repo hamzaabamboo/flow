@@ -7,14 +7,14 @@ import {
   tasks
 } from '../../../drizzle/schema';
 import type { Database } from '../db';
-import { createJstDate } from '../../shared/utils/timezone';
+import { getJstDayStart, toJstDateKey } from '../../shared/utils/timezone';
 import {
   buildExceptionsMap,
   isSeriesEndedBy,
   resolveRecurringInstances,
   type RecurrenceExceptionRecord
 } from '../utils/recurring';
-import { getTodayJstDateString, normalizeRecurringEndDate } from '../utils/task-dates';
+import { normalizeRecurringEndDate } from '../utils/task-dates';
 import { getTaskCompletionState } from '../utils/taskCompletion';
 
 export interface ReconcileOptions {
@@ -49,9 +49,8 @@ export async function reconcileRecurringTasks(
   const staleDays = options.staleDays ?? 30;
   const maxOverduePerTask = options.maxOverduePerTask ?? 3;
   const now = new Date();
-  const todayJst = getTodayJstDateString();
-  const [ty, tm, td] = todayJst.split('-').map(Number);
-  const todayStartJst = createJstDate(ty, tm, td, 0, 0, 0);
+  const todayJst = toJstDateKey(now);
+  const todayStartJst = getJstDayStart(todayJst);
   const lookbackStart = new Date(todayStartJst.getTime() - 30 * 24 * 60 * 60 * 1000);
 
   const conditions = [eq(tasks.userId, userId)];
