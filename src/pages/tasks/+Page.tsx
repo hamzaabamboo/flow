@@ -8,29 +8,31 @@ import { readTaskForm, type TaskFormValues } from '../../components/Board/taskFo
 import { TaskItem } from '../../components/Agenda/TaskItem';
 import { MoveTaskDialog } from '../../components/MoveTaskDialog';
 import { FilterSelect } from '../../components/Tasks/FilterSelect';
+import { TaskBoardGroup } from '../../components/Tasks/TaskBoardGroup';
+import { TaskSummary } from '../../components/Tasks/TaskSummary';
 import {
-  dueAt,
   groupByBoard,
   listTasks,
   summarizeTasks,
+  toEvent,
   type ListedTask
 } from '../../components/Tasks/taskList';
+import { useNow } from '../../components/Board/useNow';
+import { openQuickAdd } from '../../components/QuickAdd/openQuickAdd';
 import { useQueryState } from '../../hooks/useQueryState';
 import { useTaskActions } from '../../hooks/useTaskActions';
 import { useDialogs } from '../../utils/useDialogs';
 import { Button } from '../../components/ui/button';
 import { Text } from '../../components/ui/text';
-import { Heading } from '../../components/ui/heading';
-import { Badge } from '../../components/ui/badge';
-import { Box, VStack, HStack, Grid } from 'styled-system/jsx';
+import { PageHeader } from '../../components/ui/page-header';
+import * as Card from '../../components/ui/styled/card';
+import { Box, Flex, VStack, HStack, Grid } from 'styled-system/jsx';
 import { Input } from '~/components/ui/input';
-import type { CalendarEvent } from '~/shared/types/calendar';
 import { Spinner } from '~/components/ui/spinner';
-import { PriorityBadge } from '~/components/PriorityBadge';
 import { refreshTaskViews } from '~/shared/queryKeys';
 import { isTaskCompleted } from '~/shared/utils/taskCompletion';
 
-const PAGE_SIZE = 100;
+const PAGE_SIZE = 50;
 
 const PRIORITY_OPTIONS = [
   { label: 'All Priorities', value: 'all' },
@@ -45,6 +47,11 @@ const STATUS_OPTIONS = [
   { label: 'Active', value: 'active' },
   { label: 'Done', value: 'completed' }
 ];
+
+const VIEWS = [
+  { mode: 'list', label: 'List' },
+  { mode: 'kanban', label: 'Boards' }
+] as const;
 
 type TaskUpdate = Partial<TaskFormValues> & { completed?: boolean; instanceDate?: string };
 
@@ -71,6 +78,7 @@ export default function TasksPage() {
   const [filterStatus, setFilterStatus] = useQueryState<string>('status', 'all');
   const [filterBoard, setFilterBoard] = useQueryState<string>('board', 'all');
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const now = useNow();
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [editingTask, setEditingTask] = useState<ListedTask | null>(null);
   const [isTaskDialogOpen, setIsTaskDialogOpen] = useState(false);
@@ -169,174 +177,120 @@ export default function TasksPage() {
     updateTaskMutation.mutate({ taskId: editingTask.id, updates: readTaskForm(e.currentTarget) });
   };
 
-  if (isLoading) {
-    return (
-      <VStack gap="3" justifyContent="center" alignItems="center" minH="60vh" p="8">
-        <Spinner size="lg" />
-        <Text color="fg.muted">Loading tasks...</Text>
-      </VStack>
-    );
-  }
-
-  if (isError && allTasks.length === 0) {
-    return (
-      <VStack gap="3" justifyContent="center" alignItems="center" minH="60vh" p="8">
-        <Text>Could not load your tasks</Text>
-        <Button onClick={() => void refetch()}>Try again</Button>
-      </VStack>
-    );
-  }
-
   return (
-    <>
-      <MoveTaskDialog
-        open={taskActions.isMoveDialogOpen}
-        onOpenChange={taskActions.setIsMoveDialogOpen}
-        task={taskActions.taskToMove}
-        onMove={(taskId, columnId) => taskActions.moveTaskMutation.mutate({ taskId, columnId })}
-        isMoving={taskActions.isMoving}
-      />
+    <VStack gap="4" alignItems="stretch" maxW="1180px">
+      <PageHeader title="Tasks" description={`Every task on your ${currentSpace} boards`} />
 
-      <Box data-space={currentSpace} p={{ base: '2', md: '4' }}>
-        <VStack gap="6" justifyContent="flex-start" alignItems="stretch" w="full">
-          <VStack gap="1" alignItems="start">
-            <Heading size="2xl">Tasks</Heading>
-            <Text color="fg.muted">Comprehensive view of all your tasks across all boards</Text>
-          </VStack>
+      {isLoading ? (
+        <HStack gap="3" justifyContent="center" py="16">
+          <Spinner size="sm" />
+          <Text color="fg.muted">Loading tasks...</Text>
+        </HStack>
+      ) : isError && allTasks.length === 0 ? (
+        <VStack gap="3" py="16">
+          <Text>Could not load your tasks</Text>
+          <Button variant="outline" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        </VStack>
+      ) : (
+        <>
+          <TaskSummary summary={summary} />
 
-          <Grid gap="4" w="full" columns={{ base: 2, sm: 3, md: 5 }}>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Total Tasks
-                </Text>
-                <Text fontSize="2xl" fontWeight="bold">
-                  {summary.total}
-                </Text>
-              </VStack>
-            </Box>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Completed
-                </Text>
-                <Text color="green.default" fontSize="2xl" fontWeight="bold">
-                  {summary.completed}
-                </Text>
-              </VStack>
-            </Box>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Urgent
-                </Text>
-                <Text color="red.default" fontSize="2xl" fontWeight="bold">
-                  {summary.urgent}
-                </Text>
-              </VStack>
-            </Box>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Due Today
-                </Text>
-                <Text color="yellow.default" fontSize="2xl" fontWeight="bold">
-                  {summary.dueToday}
-                </Text>
-              </VStack>
-            </Box>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Overdue
-                </Text>
-                <Text color="red.default" fontSize="2xl" fontWeight="bold">
-                  {summary.overdue}
-                </Text>
-              </VStack>
-            </Box>
-          </Grid>
-
-          <Box borderRadius="lg" w="full" p={{ base: '3', md: '4' }} bg="bg.muted">
-            <HStack gap="2" alignItems="center" flexWrap="wrap">
-              <Input
-                placeholder="Search..."
-                aria-label="Search tasks"
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                flex="1"
-                minW="120px"
+          <Flex gap="2" alignItems="center" flexWrap="wrap">
+            <Input
+              placeholder="Search..."
+              aria-label="Search tasks"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              flex="1 1 200px"
+              minW="0"
+              h={{ base: '11', md: '9' }}
+              fontSize={{ base: 'md', md: 'sm' }}
+            />
+            <Grid gap="2" w={{ base: 'full', md: '420px' }} columns={3}>
+              <FilterSelect
+                placeholder="Priority"
+                options={PRIORITY_OPTIONS}
+                value={filterPriority}
+                onChange={setFilterPriority}
               />
-
-              <HStack gap="2" flexWrap="wrap">
-                <HStack flexWrap="nowrap">
-                  <FilterSelect
-                    placeholder="Priority"
-                    options={PRIORITY_OPTIONS}
-                    value={filterPriority}
-                    onChange={setFilterPriority}
-                  />
-                  <FilterSelect
-                    placeholder="Status"
-                    options={STATUS_OPTIONS}
-                    value={filterStatus}
-                    onChange={setFilterStatus}
-                  />
-                  <FilterSelect
-                    placeholder="Board"
-                    options={[
-                      { label: 'All Boards', value: 'all' },
-                      ...boards.map((board) => ({ label: board.name, value: board.id }))
-                    ]}
-                    value={boardId}
-                    onChange={setFilterBoard}
-                  />
-                </HStack>
-
-                <HStack gap="1">
-                  <Button
-                    variant={viewMode === 'list' ? 'solid' : 'outline'}
-                    onClick={() => setViewMode('list')}
-                    size="sm"
-                  >
-                    List
-                  </Button>
-                  <Button
-                    variant={viewMode === 'kanban' ? 'solid' : 'outline'}
-                    onClick={() => setViewMode('kanban')}
-                    size="sm"
-                  >
-                    Boards
-                  </Button>
-                </HStack>
-
-                {activeHobbyTasks.length > 0 && (
-                  <Button
-                    variant="solid"
-                    colorPalette="green"
-                    onClick={() => void handleMarkAllHobbyAsDone()}
-                    size="sm"
-                    loading={bulkCompleteMutation.isPending}
-                  >
-                    Mark all hobby as done ({activeHobbyTasks.length})
-                  </Button>
-                )}
-              </HStack>
+              <FilterSelect
+                placeholder="Status"
+                options={STATUS_OPTIONS}
+                value={filterStatus}
+                onChange={setFilterStatus}
+              />
+              <FilterSelect
+                placeholder="Board"
+                options={[
+                  { label: 'All Boards', value: 'all' },
+                  ...boards.map((board) => ({ label: board.name, value: board.id }))
+                ]}
+                value={boardId}
+                onChange={setFilterBoard}
+              />
+            </Grid>
+            <HStack role="group" aria-label="View" gap="1">
+              {VIEWS.map(({ mode, label }) => (
+                <Button
+                  key={mode}
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={viewMode === mode}
+                  onClick={() => setViewMode(mode)}
+                  h={{ base: '11', md: '9' }}
+                  color="fg.muted"
+                  css={{ '&[aria-pressed=true]': { color: 'fg.default', bg: 'bg.muted' } }}
+                >
+                  {label}
+                </Button>
+              ))}
             </HStack>
-          </Box>
+            {activeHobbyTasks.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleMarkAllHobbyAsDone()}
+                loading={bulkCompleteMutation.isPending}
+                h={{ base: '11', md: '9' }}
+              >
+                Mark all hobby as done ({activeHobbyTasks.length})
+              </Button>
+            )}
+          </Flex>
 
           {otherSpaceMatches > 0 && (
-            <Button variant="outline" size="sm" onClick={toggleSpace} alignSelf="flex-start">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleSpace}
+              alignSelf="flex-start"
+              h={{ base: '11', md: '9' }}
+            >
               {otherSpaceMatches} more in your {otherSpace} space
             </Button>
           )}
 
-          {viewMode === 'list' ? (
-            <VStack gap="2" justifyContent="flex-start" w="full">
+          {filteredTasks.length === 0 ? (
+            <Card.Root alignItems="center" gap="3" p="8">
+              <Text color="fg.muted">
+                {allTasks.length === 0
+                  ? `No tasks in your ${currentSpace} space yet.`
+                  : 'No tasks found matching your filters.'}
+              </Text>
+              {allTasks.length === 0 && (
+                <Button variant="outline" onClick={openQuickAdd}>
+                  Add task
+                </Button>
+              )}
+            </Card.Root>
+          ) : viewMode === 'list' ? (
+            <Card.Root as="section" aria-label="Task list" overflow="visible">
               {visibleTasks.map((task) => (
                 <TaskItem
                   key={task.id}
-                  event={{ ...task, type: 'task', dueDate: dueAt(task) } as CalendarEvent}
+                  event={toEvent(task)}
                   onToggleComplete={() =>
                     updateTaskMutation.mutate({
                       taskId: task.id,
@@ -350,86 +304,56 @@ export default function TasksPage() {
                   onDuplicate={() => taskActions.handleDuplicate(task)}
                   onDelete={() => taskActions.handleDelete(task)}
                   onMove={() => taskActions.handleMove(task)}
-                  extraBadges={
-                    <>
-                      <Badge size="sm" variant="outline">
-                        {task.boardName}
-                      </Badge>
-                      <Badge size="sm" variant="subtle">
-                        {task.columnName}
-                      </Badge>
-                    </>
-                  }
                   extraActions={taskActions.extraActions}
                 />
               ))}
-
               {filteredTasks.length > visibleTasks.length && (
                 <Button
-                  variant="outline"
+                  variant="ghost"
+                  size="sm"
                   onClick={() => setVisibleCount(visibleCount + PAGE_SIZE)}
                   w="full"
+                  h={{ base: '11', md: '9' }}
                 >
                   Show more ({filteredTasks.length - visibleTasks.length} left)
                 </Button>
               )}
-
-              {filteredTasks.length === 0 && (
-                <Box w="full" p="8" textAlign="center">
-                  <Text color="fg.muted">No tasks found matching your filters.</Text>
-                </Box>
-              )}
-            </VStack>
+            </Card.Root>
           ) : (
-            <HStack gap="6" justifyContent="flex-start" alignItems="flex-start" flexWrap="wrap">
-              {groupByBoard(filteredTasks).map(({ boardId, name, tasks }) => (
-                <Box key={boardId} borderRadius="lg" minW="300px" p="4" bg="bg.muted">
-                  <Text mb="4" fontWeight="semibold">
-                    {name} ({tasks.length})
-                  </Text>
-                  <VStack gap="2">
-                    {tasks.map((task) => (
-                      <Box
-                        as="button"
-                        key={task.id}
-                        onClick={() => openEditDialog(task)}
-                        cursor="pointer"
-                        borderColor="border.default"
-                        borderRadius="md"
-                        borderWidth="1px"
-                        w="full"
-                        p="3"
-                        textAlign="start"
-                        bg="bg.default"
-                      >
-                        <VStack gap="2" justifyContent="flex-start" alignItems="start">
-                          <Text fontSize="sm" fontWeight="medium">
-                            {task.title}
-                          </Text>
-                          <HStack gap="2">
-                            {task.priority && <PriorityBadge priority={task.priority} size="sm" />}
-                            <Badge size="sm" variant="subtle">
-                              {task.columnName}
-                            </Badge>
-                          </HStack>
-                        </VStack>
-                      </Box>
-                    ))}
-                  </VStack>
-                </Box>
+            <Box
+              display="grid"
+              gap="3"
+              gridTemplateColumns="repeat(auto-fill, minmax(min(100%, 280px), 1fr))"
+              alignItems="start"
+            >
+              {groupByBoard(filteredTasks).map((group) => (
+                <TaskBoardGroup
+                  key={group.boardId}
+                  name={group.name}
+                  tasks={group.tasks}
+                  now={now}
+                  onTaskClick={openEditDialog}
+                />
               ))}
-            </HStack>
+            </Box>
           )}
-        </VStack>
+        </>
+      )}
 
-        <TaskDialog
-          open={isTaskDialogOpen}
-          onOpenChange={setIsTaskDialogOpen}
-          task={editingTask as Task | null}
-          onSubmit={handleTaskSubmit}
-          mode="edit"
-        />
-      </Box>
-    </>
+      <MoveTaskDialog
+        open={taskActions.isMoveDialogOpen}
+        onOpenChange={taskActions.setIsMoveDialogOpen}
+        task={taskActions.taskToMove}
+        onMove={(taskId, columnId) => taskActions.moveTaskMutation.mutate({ taskId, columnId })}
+        isMoving={taskActions.isMoving}
+      />
+      <TaskDialog
+        open={isTaskDialogOpen}
+        onOpenChange={setIsTaskDialogOpen}
+        task={editingTask as Task | null}
+        onSubmit={handleTaskSubmit}
+        mode="edit"
+      />
+    </VStack>
   );
 }

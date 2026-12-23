@@ -16,8 +16,13 @@ export function FilterSelect({ placeholder, options, value, onChange }: FilterSe
       onValueChange={(details) => onChange(details.value[0])}
     >
       <Select.Control>
-        <Select.Trigger>
-          <Select.ValueText placeholder={placeholder} whiteSpace="nowrap" />
+        <Select.Trigger h={{ base: '11', md: '9' }} fontSize="sm">
+          <Select.ValueText
+            placeholder={placeholder}
+            textOverflow="ellipsis"
+            whiteSpace="nowrap"
+            overflow="hidden"
+          />
         </Select.Trigger>
       </Select.Control>
       <Portal>

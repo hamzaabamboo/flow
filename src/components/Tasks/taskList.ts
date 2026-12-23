@@ -1,4 +1,4 @@
-import type { ExtendedTask } from '../../shared/types/calendar';
+import type { CalendarEvent, ExtendedTask } from '../../shared/types/calendar';
 import { isTaskCompleted } from '../../shared/utils/taskCompletion';
 
 export type ListedTask = ExtendedTask & {
@@ -19,6 +19,12 @@ const PRIORITY_WEIGHT: Record<string, number> = { urgent: 4, high: 3, medium: 2,
 export const dueAt = (
   task: Pick<ListedTask, 'recurringPattern' | 'dueDate' | 'nextDueDate'>
 ): string | undefined => (task.recurringPattern ? task.nextDueDate : task.dueDate) ?? undefined;
+
+export const toEvent = (task: ListedTask): CalendarEvent => ({
+  ...task,
+  type: 'task',
+  dueDate: dueAt(task)
+});
 
 const dueTime = (task: ListedTask) => {
   const due = dueAt(task);

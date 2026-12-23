@@ -140,12 +140,25 @@ describe('TasksPage', () => {
   });
 
   it('should show a long list in steps', async () => {
-    tasks = Array.from({ length: 110 }, (_, index) => task(String(index)));
+    tasks = Array.from({ length: 60 }, (_, index) => task(String(index)));
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderPage();
 
-    await user.click(await screen.findByRole('button', { name: 'Show more (10 left)' }));
+    expect(await screen.findAllByRole('checkbox', { name: /Complete task/ })).toHaveLength(50);
+    await user.click(screen.getByRole('button', { name: 'Show more (10 left)' }));
 
     expect(screen.queryByRole('button', { name: /Show more/ })).not.toBeInTheDocument();
   }, 30_000);
+
+  it('should show ten tasks of each board first in the board view', async () => {
+    tasks = Array.from({ length: 12 }, (_, index) => task(String(index)));
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderPage();
+
+    await user.click(await screen.findByRole('button', { name: 'Boards' }));
+    expect(screen.getAllByText(/^Task \d+$/)).toHaveLength(10);
+
+    await user.click(screen.getByRole('button', { name: 'Show 2 more' }));
+    expect(screen.getAllByText(/^Task \d+$/)).toHaveLength(12);
+  });
 });
