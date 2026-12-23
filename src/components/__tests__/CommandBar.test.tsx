@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
@@ -17,8 +17,15 @@ vi.mock('vike/client/router', () => ({
 const mockSpeechStart = vi.fn();
 const mockSpeechStop = vi.fn();
 class MockSpeechRecognition {
-  start = mockSpeechStart;
-  stop = mockSpeechStop;
+  start = () => {
+    mockSpeechStart();
+    this.onstart?.();
+  };
+  stop = () => {
+    mockSpeechStop();
+    this.onend?.();
+  };
+  abort = vi.fn();
   lang = '';
   interimResults = false;
   maxAlternatives = 1;
@@ -138,12 +145,9 @@ describe('CommandBar', () => {
     await user.click(micBtn);
     expect(mockSpeechStart).toHaveBeenCalled();
 
-    // Simulate speech result using the mock instance stored in window?
-    // Since usage is `recognitionRef.current`, we can't easily access the exact instance unless we spy on constructor.
-    // But we know `new MockSpeechRecognition()` is called.
-    // Testing component interaction:
-    // The component creates an instance. To simulate 'onresult', we need access to that instance.
-    // We can spy on window.SpeechRecognition construction.
+    await user.click(await screen.findByLabelText('Stop voice input'));
+    expect(mockSpeechStop).toHaveBeenCalled();
+    expect(await screen.findByLabelText('Voice input')).toBeEnabled();
   });
 
   it('should show suggestion and allow confirmation', async () => {
@@ -232,6 +236,154 @@ describe('CommandBar', () => {
           data: expect.objectContaining({ title: 'Inbox Task' })
         })
       );
+    });
+  });
+
+  describe('refining and confirming', () => {
+    const boards = [
+      {
+        id: 'b1',
+        name: 'Engineering',
+        columnOrder: ['todo', 'done'],
+        columns: [
+          { id: 'done', name: 'Done' },
+          { id: 'todo', name: 'To Do' }
+        ]
+      }
+    ];
+    const suggestion = {
+      action: 'create_task',
+      data: { title: 'Buy milk', boardId: 'b1', columnId: 'todo', directToBoard: true },
+      description: 'Task "Buy milk" will be added to Engineering → To Do'
+    };
+
+    const Harness = () => {
+      const [open, setOpen] = React.useState(true);
+      return (
+        <>
+          <button type="button" onClick={() => setOpen(!open)}>
+            Toggle
+          </button>
+          <CommandBar open={open} onOpenChange={setOpen} />
+        </>
+      );
+    };
+
+    const start = async (response: unknown = suggestion) => {
+      mockGetBoards.mockResolvedValue({ data: boards, error: null });
+      mockPost.mockResolvedValueOnce({ data: response, error: null });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      render(<Harness />, { wrapper });
+      await user.type(
+        screen.getByPlaceholderText(/Type a command or click the mic/i),
+        'buy milk{Enter}'
+      );
+      return user;
+    };
+
+    it('should send a follow-up as typed, with the pending result as context', async () => {
+      const user = await start();
+      mockPost.mockResolvedValueOnce({ data: suggestion, error: null });
+
+      await user.type(await screen.findByPlaceholderText(/follow-up/i), 'high priority{Enter}');
+
+      await waitFor(() =>
+        expect(mockPost).toHaveBeenLastCalledWith({
+          command: 'high priority',
+          space: 'work',
+          conversationHistory: [
+            {
+              command: 'buy milk',
+              response: { action: 'create_task', data: suggestion.data }
+            }
+          ]
+        })
+      );
+    });
+
+    it('should keep the result when a follow-up is not understood', async () => {
+      const user = await start();
+      mockPost.mockResolvedValueOnce({
+        data: { ...suggestion, understood: false },
+        error: null
+      });
+
+      await user.type(await screen.findByPlaceholderText(/follow-up/i), 'hmm{Enter}');
+
+      await waitFor(() =>
+        expect(mockToast).toHaveBeenCalledWith(
+          expect.stringMatching(/not understood/i),
+          expect.anything()
+        )
+      );
+      expect(screen.getByText('Buy milk')).toBeInTheDocument();
+      expect(screen.getByPlaceholderText(/follow-up/i)).toHaveValue('hmm');
+    });
+
+    it('should accept with the keyboard once and report the board', async () => {
+      await start();
+      mockExecutePost.mockResolvedValue({ data: { success: true, boardId: 'b1' }, error: null });
+
+      const input = await screen.findByPlaceholderText(/follow-up/i);
+      await waitFor(() => expect(input).toHaveFocus());
+      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.keyDown(input, { key: 'Enter' });
+
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/board/b1'));
+      expect(mockExecutePost).toHaveBeenCalledTimes(1);
+      expect(mockToast).toHaveBeenCalledWith('Task added to Engineering', { type: 'success' });
+    });
+
+    it('should open the inbox after adding a task without a board', async () => {
+      const user = await start({ action: 'create_task', data: { title: 'Buy milk' } });
+      mockExecutePost.mockResolvedValue({ data: { success: true }, error: null });
+
+      await user.click(await screen.findByText('Confirm'));
+
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/inbox'));
+    });
+
+    it('should show why a command could not run', async () => {
+      const user = await start({ action: 'complete_task', data: { taskId: 't1', title: 'Milk' } });
+      mockExecutePost.mockResolvedValue({
+        data: null,
+        error: { value: { error: 'Engineering has no Done column' } }
+      });
+
+      await user.click(await screen.findByText('Confirm'));
+
+      await waitFor(() =>
+        expect(mockToast).toHaveBeenCalledWith('Engineering has no Done column', { type: 'error' })
+      );
+    });
+
+    it('should open a task list without asking to confirm', async () => {
+      await start({ action: 'list_tasks', data: { path: '/tasks' } });
+
+      await waitFor(() => expect(mockNavigate).toHaveBeenCalledWith('/tasks'));
+      expect(mockExecutePost).not.toHaveBeenCalled();
+    });
+
+    it('should drop an answer that arrives after the bar was closed', async () => {
+      mockGetBoards.mockResolvedValue({ data: boards, error: null });
+      mockPost.mockImplementation(
+        () =>
+          new Promise((resolve) => {
+            setTimeout(() => resolve({ data: suggestion, error: null }), 1000);
+          })
+      );
+      render(<Harness />, { wrapper });
+      const input = screen.getByPlaceholderText(/Type a command or click the mic/i);
+      fireEvent.change(input, { target: { value: 'buy milk' } });
+      fireEvent.keyDown(input, { key: 'Enter' });
+      fireEvent.click(screen.getByText('Toggle'));
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      fireEvent.click(screen.getByText('Toggle'));
+
+      expect(
+        await screen.findByPlaceholderText(/Type a command or click the mic/i)
+      ).toBeInTheDocument();
+      expect(screen.queryByText('Buy milk')).toBeNull();
     });
   });
 });
