@@ -80,7 +80,11 @@ export function applyFollowUp(
   const destination = { boardId, columnId, directToBoard };
   const hasNewDestination = Object.keys(destination).some((key) => key in intent);
 
-  return { ...details, ...(hasNewDestination ? {} : destination), ...intent };
+  return {
+    ...details,
+    ...(hasNewDestination ? {} : destination),
+    ...intent
+  } as CommandIntent;
 }
 
 export function resolveCommandTarget(
