@@ -44,8 +44,8 @@ export function ChatSuggestion({ suggestion, status, space, onSettle }: ChatSugg
 
   return (
     <Box
-      borderColor="border.default"
-      borderRadius="lg"
+      borderColor="border.subtle"
+      borderRadius="l3"
       borderWidth="1px"
       w="full"
       p="4"
@@ -61,15 +61,23 @@ export function ChatSuggestion({ suggestion, status, space, onSettle }: ChatSugg
         </Text>
         {status === 'open' ? (
           <HStack gap="2">
-            <Button variant="solid" size="sm" onClick={() => void confirm()} disabled={isSaving}>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => void confirm()}
+              disabled={isSaving}
+              h={{ base: '11', lg: '9' }}
+              color="colorPalette.text"
+            >
               <Check width="16" height="16" />
               Confirm
             </Button>
             <Button
-              variant="outline"
+              variant="ghost"
               size="sm"
               onClick={() => onSettle('dismissed')}
               disabled={isSaving}
+              h={{ base: '11', lg: '9' }}
             >
               <X width="16" height="16" />
               Dismiss

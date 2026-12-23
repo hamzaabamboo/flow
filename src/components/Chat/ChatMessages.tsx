@@ -55,7 +55,7 @@ export function ChatMessages({
           >
             <LinkifiedText
               data-role={role}
-              borderRadius="lg"
+              borderRadius="l3"
               py="2"
               px="4"
               bg="bg.muted"
@@ -88,7 +88,7 @@ export function ChatMessages({
             <Text color="fg.muted" fontSize="sm">
               No answer arrived.
             </Text>
-            <Button variant="outline" size="sm" onClick={onRetry}>
+            <Button variant="outline" size="sm" onClick={onRetry} h={{ base: '11', lg: '9' }}>
               <RotateCcw width="16" height="16" />
               Try again
             </Button>

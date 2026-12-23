@@ -45,6 +45,9 @@ export function ChatInput({ isWaiting, onSend }: ChatInputProps) {
             size="sm"
             onClick={() => onSend(prompt)}
             disabled={isWaiting}
+            h={{ base: '11', lg: '8' }}
+            px={{ base: '3', lg: '2.5' }}
+            fontWeight="medium"
           >
             {prompt}
           </Button>
@@ -60,6 +63,7 @@ export function ChatInput({ isWaiting, onSend }: ChatInputProps) {
           rows={2}
           maxLength={TEXT_LIMIT}
           flex="1"
+          fontSize={{ base: 'md', lg: 'sm' }}
           bg="bg.default"
           resize="none"
         />
@@ -68,10 +72,19 @@ export function ChatInput({ isWaiting, onSend }: ChatInputProps) {
           variant={isListening ? 'solid' : 'outline'}
           colorPalette={isListening ? 'red' : undefined}
           aria-label={isListening ? 'Stop voice input' : 'Voice input'}
+          w="11"
+          h="11"
         >
           {isListening ? <Circle fill="currentColor" /> : <Mic />}
         </IconButton>
-        <IconButton onClick={submit} disabled={isWaiting || !text.trim()} aria-label="Send">
+        <IconButton
+          onClick={submit}
+          variant="outline"
+          disabled={isWaiting || !text.trim()}
+          aria-label="Send"
+          w="11"
+          h="11"
+        >
           <Send />
         </IconButton>
       </HStack>
