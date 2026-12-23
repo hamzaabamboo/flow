@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, or, sql, ilike, desc, asc, inArray, ne } from 'drizzle-orm';
+import { eq, and, or, sql, ilike, desc, asc, gte, inArray, lte, ne } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import {
   boards,
@@ -10,7 +10,6 @@ import {
   pomodoroActiveState
 } from '../../../drizzle/schema';
 import type { Database } from '../db';
-import { wsManager } from '../websocket';
 import { logger } from '../logger';
 import { reconcileRecurringTasks } from '../services/recurrence-reconcile';
 import {
@@ -24,7 +23,7 @@ import {
   splitSeries,
   withNextOccurrence
 } from '../services/task-recurrence';
-import { touchBoards } from '../utils/board-activity';
+import { announceTaskChange } from '../utils/board-activity';
 import { badRequest } from '../utils/errors';
 import { verifyColumnOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
@@ -56,6 +55,7 @@ const taskFields = {
   reminderMinutesBefore: tasks.reminderMinutesBefore,
   noteId: tasks.noteId,
   metadata: tasks.metadata,
+  completedAt: tasks.completedAt,
   createdAt: tasks.createdAt,
   updatedAt: tasks.updatedAt,
   columnName: columns.name,
@@ -104,20 +104,6 @@ async function withSubtasks<T extends { id: string }>(db: Database, rows: T[]) {
     byTask.set(subtask.taskId, [...(byTask.get(subtask.taskId) ?? []), subtask]);
   }
   return rows.map((row) => ({ ...row, subtasks: byTask.get(row.id) ?? [] }));
-}
-
-async function announce(
-  db: Database,
-  userId: string,
-  taskId: string,
-  action: 'created' | 'updated' | 'deleted',
-  columnIds: string[]
-) {
-  await touchBoards(db, columnIds);
-  wsManager.broadcastToUser(userId, {
-    type: 'task-update',
-    data: { taskId, columnId: columnIds[0], action }
-  });
 }
 
 async function findDefaultColumnId(db: Database, userId: string, space?: 'work' | 'personal') {
@@ -184,10 +170,10 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
 
       // Due date filter
       if (query.dueBefore) {
-        conditions.push(sql`${tasks.dueDate} <= ${new Date(query.dueBefore)}`);
+        conditions.push(lte(tasks.dueDate, new Date(query.dueBefore)));
       }
       if (query.dueAfter) {
-        conditions.push(sql`${tasks.dueDate} >= ${new Date(query.dueAfter)}`);
+        conditions.push(gte(tasks.dueDate, new Date(query.dueAfter)));
       }
 
       // Build order by
@@ -341,7 +327,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       await syncTaskReminders(db, newTask);
-      await announce(db, user.id, newTask.id, 'created', [newTask.columnId]);
+      await announceTaskChange(db, user.id, newTask.id, 'created', [newTask.columnId]);
 
       return {
         ...newTask,
@@ -435,7 +421,10 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       await syncTaskReminders(db, updated);
-      await announce(db, user.id, updated.id, 'updated', [updated.columnId, currentTask.columnId]);
+      await announceTaskChange(db, user.id, updated.id, 'updated', [
+        updated.columnId,
+        currentTask.columnId
+      ]);
 
       return {
         ...updated,
@@ -482,7 +471,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body.instanceDate
       );
 
-      await announce(db, user.id, task.id, 'updated', [task.columnId]);
+      await announceTaskChange(db, user.id, task.id, 'updated', [task.columnId]);
 
       if (instanceDate) {
         return {
@@ -546,7 +535,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
           .returning();
       });
 
-      await announce(db, user.id, deleted.id, 'deleted', [deleted.columnId]);
+      await announceTaskChange(db, user.id, deleted.id, 'deleted', [deleted.columnId]);
 
       return deleted;
     },
@@ -579,7 +568,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       if (updated.length > 0) {
-        await announce(
+        await announceTaskChange(
           db,
           user.id,
           '',
@@ -645,7 +634,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       await Promise.all(moved.map((task) => syncTaskReminders(db, task)));
-      await announce(db, user.id, moved[0]?.id ?? '', 'updated', [
+      await announceTaskChange(db, user.id, moved[0]?.id ?? '', 'updated', [
         columnId,
         ...arriving.map((task) => task.columnId)
       ]);
@@ -684,7 +673,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body
       );
 
-      await announce(db, user.id, currentTask.id, 'updated', [currentTask.columnId]);
+      await announceTaskChange(db, user.id, currentTask.id, 'updated', [currentTask.columnId]);
       return result;
     },
     {
@@ -731,7 +720,9 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body
       );
 
-      await announce(db, user.id, newTask.id, 'created', [newTask.columnId]);
+      await syncTaskReminders(db, previousTask);
+      if (newTask.id !== previousTask.id) await syncTaskReminders(db, newTask);
+      await announceTaskChange(db, user.id, newTask.id, 'created', [newTask.columnId]);
 
       return {
         previousTask: { ...previousTask, link: previousTask.metadata?.link },

@@ -1,8 +1,18 @@
 import { and, eq, gte, inArray } from 'drizzle-orm';
-import { taskCompletions, taskRecurrenceExceptions, tasks } from '../../../drizzle/schema';
+import {
+  subtasks,
+  taskCompletions,
+  taskRecurrenceExceptions,
+  tasks
+} from '../../../drizzle/schema';
 import type { Database } from '../db';
 import type { Task } from '../../shared/types/board';
-import { createJstDate, getJstDayStart, toJstDateKey } from '../../shared/utils/timezone';
+import {
+  getJstDayEnd,
+  getJstDayStart,
+  shiftDateKey,
+  toJstDateKey
+} from '../../shared/utils/timezone';
 import { buildExceptionsMap, resolveRecurringInstances } from '../utils/recurring';
 import { normalizeRecurringEndDate, resolveInstanceDate } from '../utils/task-dates';
 
@@ -108,41 +118,56 @@ export async function splitSeries(
   effectiveDate: string,
   split: SeriesSplit
 ) {
-  const [year, month, day] = effectiveDate.split('-').map(Number);
-  const dayBefore = new Date(Date.UTC(year, month - 1, day - 1));
-  const oldEndDate = createJstDate(
-    dayBefore.getUTCFullYear(),
-    dayBefore.getUTCMonth() + 1,
-    dayBefore.getUTCDate(),
-    23,
-    59,
-    59
-  );
+  const changes = {
+    title: split.title ?? task.title,
+    description: split.description ?? task.description,
+    dueDate: resolveInstanceDate(split.newDueDate ?? effectiveDate, task.dueDate),
+    recurringPattern: split.newPattern ?? task.recurringPattern,
+    recurringEndDate:
+      split.newEndDate === undefined
+        ? task.recurringEndDate
+        : normalizeRecurringEndDate(split.newEndDate)
+  };
+
+  if (task.dueDate && toJstDateKey(task.dueDate) >= effectiveDate) {
+    const [changed] = await db
+      .update(tasks)
+      .set({ ...changes, updatedAt: new Date() })
+      .where(eq(tasks.id, task.id))
+      .returning();
+    return { previousTask: changed, newTask: changed };
+  }
 
   return db.transaction(async (tx) => {
     const [previousTask] = await tx
       .update(tasks)
-      .set({ recurringEndDate: oldEndDate, updatedAt: new Date() })
+      .set({
+        recurringEndDate: getJstDayEnd(shiftDateKey(effectiveDate, -1)),
+        updatedAt: new Date()
+      })
       .where(eq(tasks.id, task.id))
       .returning();
 
     const [newTask] = await tx
       .insert(tasks)
       .values({
+        ...changes,
         columnId: task.columnId,
         userId: task.userId,
-        title: split.title ?? task.title,
-        description: split.description ?? task.description,
-        dueDate: resolveInstanceDate(split.newDueDate ?? effectiveDate, task.dueDate),
         priority: task.priority,
         labels: task.labels ?? [],
-        recurringPattern: split.newPattern ?? task.recurringPattern,
-        recurringEndDate: normalizeRecurringEndDate(split.newEndDate),
         parentTaskId: task.id,
         reminderMinutesBefore: task.reminderMinutesBefore,
         metadata: task.metadata ?? {}
       })
       .returning();
+
+    const steps = await tx.select().from(subtasks).where(eq(subtasks.taskId, task.id));
+    if (steps.length > 0) {
+      await tx
+        .insert(subtasks)
+        .values(steps.map(({ title, order }) => ({ taskId: newTask.id, title, order })));
+    }
 
     return { previousTask, newTask };
   });

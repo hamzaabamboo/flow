@@ -747,4 +747,72 @@ describe('Task Routes', () => {
       expect(db.update).not.toHaveBeenCalled();
     });
   });
+
+  describe('POST /tasks/:id/split', () => {
+    const series = {
+      id: 't1',
+      columnId: 'c1',
+      title: 'Water plants',
+      dueDate: new Date('2026-12-01T01:00:00Z'),
+      recurringPattern: 'weekly',
+      recurringEndDate: new Date('2027-03-31T14:59:59Z')
+    };
+
+    const split = (effectiveDate: string) =>
+      app.handle(
+        new Request('http://localhost/tasks/t1/split', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ effectiveDate, newPattern: 'biweekly' })
+        })
+      );
+
+    it('should start a new series that keeps the end date and the subtasks', async () => {
+      const taskInsert = {
+        values: vi.fn().mockReturnThis(),
+        returning: vi.fn().mockResolvedValue([{ ...series, id: 't2' }])
+      };
+      const subtaskInsert = { values: vi.fn().mockResolvedValue([]) };
+      vi.mocked(db.select)
+        .mockReturnValueOnce(createMockQueryBuilder([series]))
+        .mockReturnValueOnce(
+          createMockQueryBuilder([{ id: 's1', title: 'Fill can', order: 0, completed: true }])
+        );
+      const seriesUpdate = createMockUpdateBuilder([series]);
+      vi.mocked(db.update).mockReturnValueOnce(seriesUpdate);
+      vi.mocked(db.insert)
+        .mockReturnValueOnce(taskInsert as unknown as ReturnType<PostgresJsDatabase['insert']>)
+        .mockReturnValueOnce(subtaskInsert as unknown as ReturnType<PostgresJsDatabase['insert']>);
+
+      await split('2026-12-22');
+
+      expect(seriesUpdate.set).toHaveBeenCalledWith(
+        expect.objectContaining({ recurringEndDate: new Date('2026-12-21T14:59:59Z') })
+      );
+      expect(taskInsert.values).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dueDate: new Date('2026-12-22T01:00:00Z'),
+          recurringPattern: 'biweekly',
+          recurringEndDate: series.recurringEndDate
+        })
+      );
+      expect(subtaskInsert.values).toHaveBeenCalledWith([
+        { taskId: 't2', title: 'Fill can', order: 0 }
+      ]);
+    });
+
+    it('should change the series itself when it is split at its first date', async () => {
+      vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([series]));
+      const seriesUpdate = createMockUpdateBuilder([series]);
+      vi.mocked(db.update).mockReturnValueOnce(seriesUpdate);
+
+      const response = await split('2026-12-01');
+
+      expect((await response.json()).newTask.id).toBe('t1');
+      expect(seriesUpdate.set).toHaveBeenCalledWith(
+        expect.objectContaining({ recurringPattern: 'biweekly' })
+      );
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+  });
 });
