@@ -45,6 +45,7 @@ ${JSON.stringify(z.toJSONSchema(ChatAnswerSchema), null, 2)}
 - Be short: a few sentences, or lines that start with "- " for a list. Plain text, no Markdown headings, bold or tables.
 - Use only the tasks and boards you were given. When they do not hold the answer, say so. Never invent a task, date or link.
 - Name tasks by their title. Never show an ID.
+- A note in square brackets at the end of an earlier answer was added by the app. It says what became of the offered action. Never write such a note.
 - A task with "repeats" is a series: "firstDue" is when the series began, so it is never overdue because of that date.
 
 ## Action

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { Check, Inbox, CalendarClock, MoveRight, Timer } from 'lucide-react';
+import { Check, Inbox, CalendarClock, List, MoveRight, Timer } from 'lucide-react';
 
 export interface CommandSuggestion {
   action: string;
@@ -43,6 +43,11 @@ const COMMAND_ACTIONS: Record<string, CommandAction> = {
     label: 'Move Task',
     icon: <MoveRight width="20" height="20" />,
     success: 'Task moved'
+  },
+  list_tasks: {
+    label: 'Open Tasks',
+    icon: <List width="20" height="20" />,
+    success: 'Tasks opened'
   },
   start_pomodoro: { label: 'Start Timer', icon: timerIcon, success: 'Focus timer started' },
   stop_pomodoro: { label: 'Pause Timer', icon: timerIcon, success: 'Focus timer paused' }

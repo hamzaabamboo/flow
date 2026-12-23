@@ -1,6 +1,7 @@
 import React from 'react';
 import {
   LayoutGrid,
+  MessageCircle,
   Calendar,
   Inbox,
   Target,
@@ -38,6 +39,7 @@ const navItems: SidebarNavItem[] = [
   { label: 'Boards', href: '/boards', icon: LayoutGrid },
   { label: 'Tasks', href: '/tasks', icon: CheckSquare, badgeKey: 'tasks' },
   { label: 'Inbox', href: '/inbox', icon: Inbox, badgeKey: 'inbox' },
+  { label: 'Chat', href: '/chat', icon: MessageCircle },
   { label: 'Habits', href: '/habits', icon: Target },
   { label: 'Analytics', href: '/analytics', icon: BarChart3 }
 ];

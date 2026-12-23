@@ -40,6 +40,14 @@ describe('SidebarContent', () => {
     expect(onNavigate).toHaveBeenCalledTimes(1);
   });
 
+  it('should link to the chat page', () => {
+    const link = screen.getByRole('link', { name: 'Chat' });
+    fireEvent.click(link);
+
+    expect(link).toHaveAttribute('href', '/chat');
+    expect(onNavigate).toHaveBeenCalledTimes(1);
+  });
+
   it('should bring back the focus timer', () => {
     const listener = vi.fn();
     const unsubscribe = onOpenTimer(listener);
