@@ -1,9 +1,10 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest';
 import { Elysia } from 'elysia';
 import type { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../../../../drizzle/schema';
 import { db } from '../../db';
 import { commandRoutes } from '../command';
+import { commandProcessor } from '../../../mastra/agents/commandProcessor';
 
 const createMockQueryBuilder = (resolvedValue: unknown) => {
   const builder = {
@@ -89,6 +90,53 @@ describe('Command Routes', () => {
         body: JSON.stringify(body)
       })
     );
+
+  const mockIntent = (intent: Record<string, unknown>) =>
+    vi.mocked(commandProcessor.generate).mockResolvedValue({
+      text: JSON.stringify(intent)
+    } as Awaited<ReturnType<typeof commandProcessor.generate>>);
+
+  const promptText = () => {
+    const [messages] = vi.mocked(commandProcessor.generate).mock.calls.at(-1)!;
+    return (messages as Array<{ content: string }>)[0].content;
+  };
+
+  describe('on a server that runs in UTC', () => {
+    const originalTimezone = process.env.TZ;
+
+    beforeEach(() => {
+      process.env.TZ = 'UTC';
+      vi.useFakeTimers({ now: new Date('2026-12-24T07:30:00Z'), toFake: ['Date'] });
+    });
+
+    afterEach(() => {
+      process.env.TZ = originalTimezone;
+      vi.useRealTimers();
+    });
+
+    it('should tell the parser the current time in Japan', async () => {
+      mockIntent({ action: 'create_task', title: 'Buy milk' });
+
+      await post('/', { command: 'buy milk tomorrow', space: 'work' });
+
+      expect(promptText()).toContain('Current time (JST): 2026-12-24T16:30:00+09:00');
+      expect(promptText()).toContain('Day of week: Thursday');
+    });
+
+    it('should read a reminder without an offset as Japan time', async () => {
+      mockIntent({
+        action: 'create_reminder',
+        message: 'call dentist',
+        reminderTime: '2026-12-24T17:00:00'
+      });
+
+      const response = await post('/', { command: 'remind me at 5pm', space: 'work' });
+      const { data, description } = await response.json();
+
+      expect(data.reminderTime).toBe('2026-12-24T08:00:00.000Z');
+      expect(description).toContain('Dec 24, 2026, 5:00');
+    });
+  });
 
   it.each(['create_task', 'create_inbox_item'])(
     'should keep every captured field when %s goes to the inbox',

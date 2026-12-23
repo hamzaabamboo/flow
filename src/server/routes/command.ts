@@ -5,11 +5,19 @@ import { withAuth } from '../auth/withAuth';
 import { inboxItems, reminders, boards, columns, tasks } from '../../../drizzle/schema';
 import type { CommandIntentSchema } from '../../mastra/agents/commandProcessor';
 import { commandProcessor } from '../../mastra/agents/commandProcessor';
-import { jstToUtc, nowInJst, getJstDateComponents } from '../../shared/utils/timezone';
+import { APP_TIMEZONE } from '../../shared/constants';
+import { jstToUtc, getJstDateComponents } from '../../shared/utils/timezone';
 import type { Database } from '../db';
-import { encodeCaptureDetails, splitCaptureText } from '../utils/capture';
+import { encodeCaptureDetails, parseCaptureDate, splitCaptureText } from '../utils/capture';
 import { resolveCompletionColumnId } from '../utils/taskCompletion';
 import { wsManager } from '../websocket';
+
+const formatInJst = (date: Date) =>
+  date.toLocaleString('en-US', {
+    timeZone: APP_TIMEZONE,
+    dateStyle: 'medium',
+    timeStyle: 'short'
+  });
 
 async function addToInbox(
   db: Database,
@@ -42,9 +50,7 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
       const { command, space, conversationHistory = [] } = body;
 
       try {
-        // Get current JST time for date calculations
-        const jstNow = nowInJst();
-        const { year, month, day, hours, minutes, dayOfWeek } = getJstDateComponents(jstNow);
+        const { year, month, day, hours, minutes, dayOfWeek } = getJstDateComponents(new Date());
         const dayNames = [
           'Sunday',
           'Monday',
@@ -211,7 +217,7 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
                   title: intent.title || command,
                   description: intent.description,
                   priority: intent.priority,
-                  deadline: intent.deadline,
+                  deadline: parseCaptureDate(intent.deadline)?.toISOString(),
                   labels: intent.labels,
                   link: intent.link,
                   boardId: intent.boardId,
@@ -228,7 +234,7 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
                 title: intent.title || command,
                 description: intent.description,
                 priority: intent.priority,
-                deadline: intent.deadline,
+                deadline: parseCaptureDate(intent.deadline)?.toISOString(),
                 labels: intent.labels,
                 link: intent.link
               },
@@ -244,16 +250,15 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
 
           case 'create_reminder':
             const reminderTime =
-              intent.reminderTime || new Date(Date.now() + 30 * 60 * 1000).toISOString();
-            const reminderDate = new Date(reminderTime);
+              parseCaptureDate(intent.reminderTime) ?? new Date(Date.now() + 30 * 60 * 1000);
 
             return {
               action: 'create_reminder',
               data: {
                 message: intent.message || command,
-                reminderTime
+                reminderTime: reminderTime.toISOString()
               },
-              description: `Reminder "${intent.message}" will be sent at ${reminderDate.toLocaleString()}`
+              description: `Reminder "${intent.message || command}" will be sent on ${formatInJst(reminderTime)}`
             };
 
           case 'complete_task':
@@ -372,7 +377,8 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
               .insert(reminders)
               .values({
                 message: data.message as string,
-                reminderTime: new Date(data.reminderTime as string),
+                reminderTime:
+                  parseCaptureDate(data.reminderTime) ?? new Date(Date.now() + 30 * 60 * 1000),
                 userId: user.id,
                 sent: false
               })
