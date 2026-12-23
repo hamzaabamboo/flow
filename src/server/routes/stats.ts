@@ -4,13 +4,8 @@ import { db as database } from '../db';
 import { tasks, columns, boards, inboxItems } from '../../../drizzle/schema';
 import { withAuth } from '../auth/withAuth';
 import { getTaskCompletionState } from '../utils/taskCompletion';
-import { jstToUtc, getJstDateComponents } from '../../shared/utils/timezone';
-
-interface Habit {
-  id: string;
-  name: string;
-  completedToday: boolean;
-}
+import { countOpenHabits } from '../services/habit-queries';
+import { jstToUtc, getJstDateComponents, toJstDateKey } from '../../shared/utils/timezone';
 
 export const statsRoutes = new Elysia({ prefix: '/stats' })
   .decorate('db', database)
@@ -22,7 +17,7 @@ export const statsRoutes = new Elysia({ prefix: '/stats' })
     '/badges',
     async ({ query, db, user }) => {
       const { space = 'all' } = query;
-      const today = new Date().toISOString().split('T')[0];
+      const today = toJstDateKey(new Date());
 
       // Fetch inbox count (only unprocessed items)
       const inboxWhere =
@@ -57,34 +52,16 @@ export const statsRoutes = new Elysia({ prefix: '/stats' })
         columnName: taskWithColumn.columnName ?? null
       }));
 
-      // Count incomplete tasks (due today or overdue)
-      const incompleteTasks = tasksWithColumns.filter((task) => {
-        if (getTaskCompletionState(task)) return false;
-        if (!task.dueDate) return false;
-        // Compare dates only (strip time)
-        const dueDate = new Date(task.dueDate);
-        const dueDateOnly = new Date(dueDate.getFullYear(), dueDate.getMonth(), dueDate.getDate());
-        const todayDateOnly = new Date(today);
-        return dueDateOnly <= todayDateOnly; // Today or overdue
-      });
-
-      // Fetch habits for today
-      const habitsResponse = await fetch(
-        `${process.env.BASE_URL || 'http://localhost:3000'}/api/habits?date=${today}&space=${space}`,
-        {
-          headers: { 'x-user-id': user.id }
-        }
+      const openTasks = tasksWithColumns.filter((task) => !getTaskCompletionState(task));
+      const dueTasks = openTasks.filter(
+        (task) => task.dueDate && toJstDateKey(task.dueDate) <= today
       );
-      const habits = (habitsResponse.ok ? await habitsResponse.json() : []) as Habit[];
-      const incompleteHabits = habits.filter((h) => !h.completedToday);
-
-      // Count all incomplete tasks (for Tasks badge)
-      const allIncompleteTasks = tasksWithColumns.filter((task) => !getTaskCompletionState(task));
+      const openHabits = await countOpenHabits(db, user.id, space, today);
 
       return {
         inbox: inboxCount,
-        agenda: incompleteTasks.length + incompleteHabits.length,
-        tasks: allIncompleteTasks.length
+        agenda: dueTasks.length + openHabits,
+        tasks: openTasks.length
       };
     },
     {
