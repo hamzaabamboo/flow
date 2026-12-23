@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { act, render, screen, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -281,10 +281,7 @@ describe('SettingsPage', () => {
     renderWithProviders(<SettingsPage />);
     await screen.findByText('Daily Summaries (HamBot)');
 
-    // Toggle Evening summary
-    const switches = screen.getAllByRole('checkbox');
-    // Index 4 should be Evening Summary
-    await user.click(switches[4]);
+    await user.click(screen.getByRole('checkbox', { name: 'Evening summary' }));
     expect(api.api.settings.patch).toHaveBeenCalledWith(
       expect.objectContaining({
         notifications: expect.objectContaining({ eveningSummary: false })
@@ -299,6 +296,33 @@ describe('SettingsPage', () => {
         notifications: expect.objectContaining({ summarySpaces: ['work', 'personal'] })
       })
     );
+  });
+
+  it('should turn on notifications for this device and send a test', async () => {
+    const user = userEvent.setup();
+    const shown = vi.fn(function () {
+      return new EventTarget();
+    });
+    const browser = Object.assign(shown, {
+      permission: 'default',
+      requestPermission: vi.fn(async () => {
+        browser.permission = 'granted';
+      })
+    });
+    vi.stubGlobal('Notification', browser);
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Turn on' }));
+    await user.click(await screen.findByRole('button', { name: 'Send a test' }));
+
+    expect(browser.requestPermission).toHaveBeenCalledTimes(1);
+    expect(shown).toHaveBeenCalledWith('HamFlow', expect.objectContaining({ tag: 'test' }));
+
+    browser.permission = 'denied';
+    act(() => void window.dispatchEvent(new Event('focus')));
+    expect(await screen.findByText(/^Blocked/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Send a test' })).toBeNull();
+    vi.unstubAllGlobals();
   });
 
   it('should test HamBot summaries', async () => {
@@ -437,10 +461,12 @@ describe('SettingsPage', () => {
     renderWithProviders(<SettingsPage />);
     await screen.findByText('Daily Summaries (HamBot)');
 
-    await user.click(screen.getAllByRole('checkbox')[4]);
+    await user.click(screen.getByRole('checkbox', { name: 'Evening summary' }));
 
     await waitFor(() => expect(api.api.settings.get).toHaveBeenCalledTimes(2));
-    await waitFor(() => expect(screen.getAllByRole('checkbox')[4]).toBeChecked());
+    await waitFor(() =>
+      expect(screen.getByRole('checkbox', { name: 'Evening summary' })).toBeChecked()
+    );
   });
 
   it('should offer a retry when the settings cannot be loaded', async () => {

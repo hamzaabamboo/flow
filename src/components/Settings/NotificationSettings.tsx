@@ -5,6 +5,7 @@ import { api } from '../../api/client';
 import { useToaster } from '../../contexts/ToasterContext';
 import { Button } from '../ui/button';
 import { ChoiceButton } from './ChoiceButton';
+import { DeviceNotifications } from './DeviceNotifications';
 import { PageSection } from './PageSection';
 import { SettingGroupTitle, SettingRow } from './SettingRow';
 import { SettingSwitch } from './SettingSwitch';
@@ -50,28 +51,7 @@ export function NotificationSettings({ notifications, onChange }: NotificationSe
 
   return (
     <PageSection title="Notifications">
-      <SettingGroupTitle
-        title="General Notifications"
-        description="Configure how you want to receive notifications"
-      />
-      <SettingSwitch
-        title="Enable notifications"
-        description="Receive in-app notifications (Coming soon)"
-        checked={notifications.enabled}
-        disabled
-      />
-      <SettingSwitch
-        title="Task reminders"
-        description="Get notified before tasks are due (Coming soon)"
-        checked={notifications.reminders}
-        disabled
-      />
-      <SettingSwitch
-        title="Pomodoro complete"
-        description="Notify when a Pomodoro session ends (Coming soon)"
-        checked={notifications.pomodoroComplete}
-        disabled
-      />
+      <DeviceNotifications />
 
       <SettingGroupTitle
         title="Daily Summaries (HamBot)"
