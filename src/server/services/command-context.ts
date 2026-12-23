@@ -1,8 +1,12 @@
 import { and, eq, inArray } from 'drizzle-orm';
+import type { z } from 'zod';
 import { boards, columns } from '../../../drizzle/schema';
+import type { CommandIntentSchema } from '../../mastra/agents/commandProcessor';
 import type { Database } from '../db';
 import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
 import { getJstDateComponents } from '../../shared/utils/timezone';
+
+export type CommandIntent = z.infer<typeof CommandIntentSchema>;
 
 export type Space = 'work' | 'personal';
 
@@ -66,6 +70,19 @@ export async function loadCommandBoards(
   }));
 }
 
+export function applyFollowUp(
+  previous: Record<string, unknown> | undefined,
+  intent: CommandIntent
+): CommandIntent {
+  if (!previous) return intent;
+
+  const { boardId, columnId, directToBoard, ...details } = previous;
+  const destination = { boardId, columnId, directToBoard };
+  const hasNewDestination = Object.keys(destination).some((key) => key in intent);
+
+  return { ...details, ...(hasNewDestination ? {} : destination), ...intent };
+}
+
 export function resolveCommandTarget(
   userBoards: CommandBoard[],
   intent: { boardId?: string; columnId?: string; directToBoard?: boolean }
@@ -123,7 +140,7 @@ function describeHistory(history: CommandTurn[]): string {
   return `## Previous Commands (for follow-up context)
 ${turns.join('\n\n')}
 
-Use this conversation history to understand follow-up commands. For example, if the user says "change it to tomorrow" or "make it high priority", refer to the most recent command.`;
+Use this conversation history to understand follow-up commands. For example, if the user says "change it to tomorrow" or "make it high priority", refer to the most recent command. When the new command changes the most recent result, answer with that whole result and change only what was asked. Set a field to null to remove it.`;
 }
 
 export const buildCommandPrompt = (

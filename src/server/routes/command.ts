@@ -1,17 +1,17 @@
 import { Elysia, t } from 'elysia';
-import type { z } from 'zod';
 import { eq, and } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import { inboxItems, reminders, boards, columns, tasks } from '../../../drizzle/schema';
-import type { CommandIntentSchema } from '../../mastra/agents/commandProcessor';
 import { commandProcessor } from '../../mastra/agents/commandProcessor';
 import { APP_TIMEZONE } from '../../shared/constants';
 import type { Database } from '../db';
 import {
+  applyFollowUp,
   buildCommandPrompt,
   isSpace,
   loadCommandBoards,
   resolveCommandTarget,
+  type CommandIntent,
   type Space
 } from '../services/command-context';
 import {
@@ -102,6 +102,16 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
     async ({ body, db, user }) => {
       const { command, conversationHistory = [] } = body;
       const space = isSpace(body.space) ? body.space : undefined;
+      const previous = conversationHistory.at(-1)?.response;
+      const notUnderstood = (description: string) =>
+        previous
+          ? { ...previous, description: 'That change was not understood', understood: false }
+          : {
+              action: 'create_inbox_item',
+              data: { title: command, space },
+              description,
+              understood: false
+            };
 
       try {
         const userBoards = await loadCommandBoards(db, user.id, space);
@@ -123,7 +133,7 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
         );
 
         // AI returns structured output via Zod schema
-        let intent: z.infer<typeof CommandIntentSchema> | null = null;
+        let intent: CommandIntent | null = null;
         if (result.text) {
           // Strip markdown code blocks if present (defensive)
           const cleanedText = result.text
@@ -133,27 +143,7 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
             .trim();
 
           try {
-            intent = JSON.parse(cleanedText) as z.infer<typeof CommandIntentSchema>;
-
-            // Validate that required fields are present for the action
-            if (intent.action === 'create_task' && !intent.title) {
-              console.warn(
-                'Command parsing: create_task action missing title, using command as fallback'
-              );
-              intent.title = command;
-            }
-            if (intent.action === 'create_inbox_item' && !intent.content) {
-              console.warn(
-                'Command parsing: create_inbox_item action missing content, using command as fallback'
-              );
-              intent.content = command;
-            }
-            if (intent.action === 'create_reminder' && !intent.message) {
-              console.warn(
-                'Command parsing: create_reminder action missing message, using command as fallback'
-              );
-              intent.message = command;
-            }
+            intent = applyFollowUp(previous?.data, JSON.parse(cleanedText) as CommandIntent);
           } catch (parseError) {
             console.error('Command parsing: JSON parse failed', {
               error: parseError,
@@ -168,12 +158,9 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
 
         if (!intent || intent.action === 'unknown') {
           console.log('Command parsing: Unknown action or failed to parse', { command, intent });
-          return {
-            action: 'create_inbox_item',
-            data: { title: command },
-            description:
-              'Could not understand command. Will be added to inbox for manual processing.'
-          };
+          return notUnderstood(
+            'Could not understand command. Will be added to inbox for manual processing.'
+          );
         }
 
         // Build response based on action
@@ -202,12 +189,14 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
             };
           }
 
-          case 'create_inbox_item':
+          case 'create_inbox_item': {
+            const title = intent.content || intent.title || command;
             return {
               action: 'create_inbox_item',
-              data: { title: intent.content || command, space: space ?? intent.space },
-              description: `Note will be added to inbox: "${intent.content || command}"`
+              data: { title, space: space ?? intent.space },
+              description: `Note will be added to inbox: "${title}"`
             };
+          }
 
           case 'create_reminder':
             const reminderTime =
@@ -288,19 +277,11 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
             return { action: intent.action, data: {}, description: 'Pause the focus timer' };
 
           default:
-            return {
-              action: 'create_inbox_item',
-              data: { title: command },
-              description: 'Will be added to inbox for processing'
-            };
+            return notUnderstood('Will be added to inbox for processing');
         }
       } catch (error) {
         console.error('Command processing error:', error);
-        return {
-          action: 'create_inbox_item',
-          data: { title: command },
-          description: 'Failed to parse command. Will be added to inbox.'
-        };
+        return notUnderstood('Failed to parse command. Will be added to inbox.');
       }
     },
     {

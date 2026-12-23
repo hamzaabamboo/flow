@@ -457,6 +457,53 @@ describe('Command Routes', () => {
     });
   });
 
+  describe('follow-up commands', () => {
+    const conversationHistory = [
+      {
+        command: 'buy milk',
+        response: {
+          action: 'create_task',
+          data: {
+            title: 'Buy milk',
+            priority: 'medium',
+            deadline: '2026-12-27T15:00:00.000Z',
+            link: 'https://shop.example',
+            directToBoard: false
+          }
+        }
+      }
+    ];
+
+    it('should keep everything the parser does not mention', async () => {
+      mockIntent({ action: 'create_task', priority: 'high', link: null });
+
+      const response = await post('/', {
+        command: 'high priority',
+        space: 'work',
+        conversationHistory
+      });
+
+      expect((await response.json()).data).toMatchObject({
+        title: 'Buy milk',
+        priority: 'high',
+        deadline: '2026-12-27T15:00:00.000Z',
+        link: null
+      });
+      expect(promptText()).toMatch(/^high priority\n/);
+    });
+
+    it('should return the previous result when the change is not understood', async () => {
+      vi.mocked(commandProcessor.generate).mockRejectedValue(new Error('timeout'));
+
+      const response = await post('/', { command: 'hmm', space: 'work', conversationHistory });
+
+      expect(await response.json()).toMatchObject({
+        ...conversationHistory[0].response,
+        understood: false
+      });
+    });
+  });
+
   it('should start the focus timer from a command', async () => {
     const state = { userId: 'user-1', isRunning: true };
     vi.mocked(db.insert).mockReturnValue(
