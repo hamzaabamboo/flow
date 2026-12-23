@@ -68,7 +68,8 @@ vi.mock('../../db', () => ({
     limit: vi.fn(),
     leftJoin: vi.fn(),
     groupBy: vi.fn(),
-    orderBy: vi.fn()
+    orderBy: vi.fn(),
+    transaction: vi.fn()
   }
 }));
 
@@ -112,6 +113,10 @@ describe('Task Routes', () => {
     vi.mocked(db.insert).mockReturnValue(createMockQueryBuilder([]));
     vi.mocked(db.update).mockImplementation(() => createMockUpdateBuilder([]));
     vi.mocked(db.delete).mockImplementation(() => createMockDeleteBuilder([]));
+
+    vi.mocked(db.transaction).mockImplementation((run) =>
+      run(db as unknown as Parameters<typeof run>[0])
+    );
 
     // Default select
     vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([]));
@@ -163,7 +168,8 @@ describe('Task Routes', () => {
             columnName: 'To Do',
             link: undefined,
             completed: false,
-            completionState: 'active'
+            completionState: 'active',
+            subtasks: []
           },
           {
             id: 'task-2',
@@ -173,10 +179,23 @@ describe('Task Routes', () => {
             columnName: 'Completed',
             link: undefined,
             completed: true,
-            completionState: 'completed'
+            completionState: 'completed',
+            subtasks: []
           }
         ])
       );
+    });
+
+    it('should return each task with its own subtasks', async () => {
+      const subtask = { id: 's1', taskId: 'task-2', title: 'Pack', completed: false, order: 0 };
+      vi.mocked(db.select)
+        .mockReturnValueOnce(createMockQueryBuilder([{ id: 'task-1' }, { id: 'task-2' }]))
+        .mockReturnValueOnce(createMockQueryBuilder([subtask]));
+
+      const response = await app.handle(new Request('http://localhost/tasks?boardId=board-1'));
+      const data = await response.json();
+
+      expect(data.map((task: { subtasks: unknown[] }) => task.subtasks)).toEqual([[], [subtask]]);
     });
 
     it('should apply search, priority, label filters', async () => {
@@ -239,7 +258,8 @@ describe('Task Routes', () => {
             metadata: {},
             link: undefined,
             completed: true,
-            completionState: 'completed'
+            completionState: 'completed',
+            subtasks: []
           },
           {
             id: 'task-2',
@@ -249,7 +269,8 @@ describe('Task Routes', () => {
             metadata: {},
             link: undefined,
             completed: true,
-            completionState: 'completed'
+            completionState: 'completed',
+            subtasks: []
           }
         ])
       );
@@ -295,7 +316,7 @@ describe('Task Routes', () => {
       expect(wsManager.broadcastTaskUpdate).toHaveBeenCalledWith('task-new', 'col-1', 'created');
     });
 
-    it('should handle subtasks and labels in creation', async () => {
+    it('should save subtasks and labels in creation', async () => {
       const apiMock = db;
       vi.mocked(apiMock.select).mockReturnValue(createMockQueryBuilder([{ id: 'col-1' }]));
       const mockInsertChain = {
@@ -322,6 +343,9 @@ describe('Task Routes', () => {
       );
 
       expect(response.status).toBe(200);
+      expect(mockInsertChain.values).toHaveBeenCalledWith([
+        { taskId: 't1', title: 'Sub 1', completed: false, order: 0 }
+      ]);
     });
   });
 
@@ -407,6 +431,23 @@ describe('Task Routes', () => {
       expect(response.status).toBe(200);
       expect(db.delete).toHaveBeenCalled(); // subtasks delete
       expect(db.insert).toHaveBeenCalled(); // subtasks insert
+    });
+
+    it('should leave subtasks alone when an edit does not send them', async () => {
+      const mockTask = { id: 't1', columnId: 'c1', title: 'T' };
+
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([mockTask]));
+      vi.mocked(db.update).mockReturnValue(createMockUpdateBuilder([mockTask]));
+
+      await app.handle(
+        new Request('http://localhost/tasks/t1', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'Renamed' })
+        })
+      );
+
+      expect(db.delete).not.toHaveBeenCalled();
     });
 
     it('should handle recurring task completion (create log)', async () => {

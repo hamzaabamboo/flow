@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, or, sql, ilike, desc, asc } from 'drizzle-orm';
+import { eq, and, or, sql, ilike, desc, asc, inArray } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import {
   boards,
@@ -10,6 +10,7 @@ import {
   pomodoroSessions,
   pomodoroActiveState
 } from '../../../drizzle/schema';
+import type { Database } from '../db';
 import { wsManager } from '../websocket';
 import { reconcileRecurringTasks } from '../services/recurrence-reconcile';
 import { ReminderSyncService } from '../services/reminder-sync';
@@ -28,6 +29,65 @@ function withCompletionState<T extends { columnName?: string | null; completed?:
   };
 }
 
+const taskFields = {
+  id: tasks.id,
+  title: tasks.title,
+  description: tasks.description,
+  dueDate: tasks.dueDate,
+  priority: tasks.priority,
+  columnId: tasks.columnId,
+  labels: tasks.labels,
+  recurringPattern: tasks.recurringPattern,
+  recurringEndDate: tasks.recurringEndDate,
+  parentTaskId: tasks.parentTaskId,
+  reminderMinutesBefore: tasks.reminderMinutesBefore,
+  noteId: tasks.noteId,
+  metadata: tasks.metadata,
+  createdAt: tasks.createdAt,
+  updatedAt: tasks.updatedAt,
+  columnName: columns.name,
+  boardName: boards.name,
+  boardId: boards.id,
+  boardSpace: boards.space
+};
+
+const subtasksSchema = t.Array(
+  t.Object({
+    title: t.String(),
+    completed: t.Optional(t.Boolean()),
+    order: t.Optional(t.Number())
+  })
+);
+
+const toSubtaskRows = (taskId: string, items: typeof subtasksSchema.static) =>
+  items.map((item, index) => ({
+    taskId,
+    title: item.title,
+    completed: item.completed ?? false,
+    order: item.order ?? index
+  }));
+
+async function withSubtasks<T extends { id: string }>(db: Database, rows: T[]) {
+  const found = rows.length
+    ? await db
+        .select()
+        .from(subtasks)
+        .where(
+          inArray(
+            subtasks.taskId,
+            rows.map((row) => row.id)
+          )
+        )
+        .orderBy(asc(subtasks.order))
+    : [];
+
+  const byTask = new Map<string, typeof found>();
+  for (const subtask of found) {
+    byTask.set(subtask.taskId, [...(byTask.get(subtask.taskId) ?? []), subtask]);
+  }
+  return rows.map((row) => ({ ...row, subtasks: byTask.get(row.id) ?? [] }));
+}
+
 export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   .use(withAuth())
   .get(
@@ -39,6 +99,10 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       // Space filter
       if (query.space && query.space !== 'all') {
         conditions.push(eq(boards.space, query.space as 'work' | 'personal'));
+      }
+
+      if (query.boardId) {
+        conditions.push(eq(boards.id, query.boardId));
       }
 
       // Search filter
@@ -98,37 +162,16 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
           break;
       }
 
-      const userTasksRaw = await db
-        .select({
-          id: tasks.id,
-          title: tasks.title,
-          description: tasks.description,
-          dueDate: tasks.dueDate,
-          priority: tasks.priority,
-          columnId: tasks.columnId,
-          labels: tasks.labels,
-          recurringPattern: tasks.recurringPattern,
-          recurringEndDate: tasks.recurringEndDate,
-          parentTaskId: tasks.parentTaskId,
-          metadata: tasks.metadata,
-          createdAt: tasks.createdAt,
-          updatedAt: tasks.updatedAt,
-          columnName: columns.name,
-          boardName: boards.name,
-          boardId: boards.id,
-          boardSpace: boards.space
-        })
+      const rows = await db
+        .select(taskFields)
         .from(tasks)
         .leftJoin(columns, eq(tasks.columnId, columns.id))
         .leftJoin(boards, eq(columns.boardId, boards.id))
         .where(and(...conditions))
         .orderBy(...orderByClause);
 
-      const userTasks = userTasksRaw.map((task) =>
-        withCompletionState({
-          ...task,
-          link: task.metadata?.link
-        })
+      const userTasks = (await withSubtasks(db, rows)).map((task) =>
+        withCompletionState({ ...task, link: task.metadata?.link })
       );
 
       if (query.completed === 'true' || query.completed === 'false') {
@@ -141,6 +184,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
     {
       query: t.Object({
         space: t.Optional(t.String()),
+        boardId: t.Optional(t.String()),
         search: t.Optional(t.String()),
         priority: t.Optional(t.String()),
         label: t.Optional(t.String()),
@@ -165,14 +209,13 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         .leftJoin(boards, eq(columns.boardId, boards.id))
         .where(
           and(eq(tasks.columnId, params.id), eq(tasks.userId, user.id), eq(boards.userId, user.id))
-        );
+        )
+        .orderBy(asc(tasks.createdAt));
 
-      return columnTasks.map((item) =>
-        withCompletionState({
-          ...item.task,
-          columnName: item.columnName,
-          link: item.task.metadata?.link
-        })
+      const rows = columnTasks.map((item) => ({ ...item.task, columnName: item.columnName }));
+
+      return (await withSubtasks(db, rows)).map((task) =>
+        withCompletionState({ ...task, link: task.metadata?.link })
       );
     },
     {
@@ -182,49 +225,21 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   .get(
     '/:id',
     async ({ params, db, user, set }) => {
-      const [task] = await db
-        .select({
-          id: tasks.id,
-          title: tasks.title,
-          description: tasks.description,
-          dueDate: tasks.dueDate,
-          priority: tasks.priority,
-          columnId: tasks.columnId,
-          labels: tasks.labels,
-          recurringPattern: tasks.recurringPattern,
-          recurringEndDate: tasks.recurringEndDate,
-          parentTaskId: tasks.parentTaskId,
-          metadata: tasks.metadata,
-          createdAt: tasks.createdAt,
-          updatedAt: tasks.updatedAt,
-          columnName: columns.name,
-          boardName: boards.name,
-          boardId: boards.id,
-          boardSpace: boards.space,
-          noteId: tasks.noteId
-        })
+      const rows = await db
+        .select(taskFields)
         .from(tasks)
         .leftJoin(columns, eq(tasks.columnId, columns.id))
         .leftJoin(boards, eq(columns.boardId, boards.id))
         .where(and(eq(tasks.id, params.id), eq(tasks.userId, user.id)));
+
+      const [task] = await withSubtasks(db, rows);
 
       if (!task) {
         set.status = 404;
         return { error: 'Task not found' };
       }
 
-      // Fetch subtasks
-      const taskSubtasks = await db
-        .select()
-        .from(subtasks)
-        .where(eq(subtasks.taskId, task.id))
-        .orderBy(asc(subtasks.order));
-
-      return withCompletionState({
-        ...task,
-        subtasks: taskSubtasks,
-        link: task.metadata?.link
-      });
+      return withCompletionState({ ...task, link: task.metadata?.link });
     },
     {
       params: t.Object({ id: t.String() })
@@ -273,22 +288,31 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         }
       }
 
-      const [newTask] = await db
-        .insert(tasks)
-        .values({
-          ...body,
-          columnId,
-          userId: user.id,
-          priority: body.priority as 'low' | 'medium' | 'high' | 'urgent',
-          dueDate: body.dueDate ? new Date(body.dueDate) : null,
-          labels: body.labels || [],
-          recurringPattern: body.recurringPattern,
-          recurringEndDate: normalizeRecurringEndDate(body.recurringEndDate),
-          parentTaskId: body.parentTaskId,
-          reminderMinutesBefore: body.reminderMinutesBefore,
-          metadata
-        })
-        .returning();
+      const newTask = await db.transaction(async (tx) => {
+        const [created] = await tx
+          .insert(tasks)
+          .values({
+            columnId,
+            userId: user.id,
+            title: body.title,
+            description: body.description,
+            priority: body.priority,
+            dueDate: body.dueDate ? new Date(body.dueDate) : null,
+            labels: body.labels || [],
+            recurringPattern: body.recurringPattern,
+            recurringEndDate: normalizeRecurringEndDate(body.recurringEndDate),
+            parentTaskId: body.parentTaskId,
+            reminderMinutesBefore: body.reminderMinutesBefore,
+            metadata
+          })
+          .returning();
+
+        if (body.subtasks?.length) {
+          await tx.insert(subtasks).values(toSubtaskRows(created.id, body.subtasks));
+        }
+
+        return created;
+      });
 
       // Auto-create reminder using sync service
       const reminderSync = new ReminderSyncService(db);
@@ -318,15 +342,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         priority: t.Optional(t.String()),
         completed: t.Optional(t.Boolean()),
         labels: t.Optional(t.Array(t.String())),
-        subtasks: t.Optional(
-          t.Array(
-            t.Object({
-              title: t.String(),
-              completed: t.Optional(t.Boolean()),
-              order: t.Optional(t.Number())
-            })
-          )
-        ),
+        subtasks: t.Optional(subtasksSchema),
         recurringPattern: t.Optional(t.Union([t.String(), t.Null()])),
         recurringEndDate: t.Optional(t.Union([t.String(), t.Null()])),
         parentTaskId: t.Optional(t.String()),
@@ -417,31 +433,22 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         updateData.metadata = { ...currentTask.metadata, link: body.link };
       }
 
-      const [updated] = await db
-        .update(tasks)
-        .set(updateData)
-        .where(eq(tasks.id, params.id))
-        .returning();
+      const updated = await db.transaction(async (tx) => {
+        const [saved] = await tx
+          .update(tasks)
+          .set(updateData)
+          .where(eq(tasks.id, params.id))
+          .returning();
 
-      // Handle subtasks separately (foreign key relation)
-      if (body.subtasks !== undefined) {
-        // Delete existing subtasks
-        await db.delete(subtasks).where(eq(subtasks.taskId, params.id));
-
-        // Insert new subtasks
-        if (Array.isArray(body.subtasks) && body.subtasks.length > 0) {
-          await db.insert(subtasks).values(
-            body.subtasks.map(
-              (subtask: { title: string; completed?: boolean; order?: number }, index: number) => ({
-                taskId: params.id,
-                title: subtask.title,
-                completed: subtask.completed ?? false,
-                order: subtask.order ?? index
-              })
-            )
-          );
+        if (body.subtasks) {
+          await tx.delete(subtasks).where(eq(subtasks.taskId, params.id));
+          if (body.subtasks.length > 0) {
+            await tx.insert(subtasks).values(toSubtaskRows(params.id, body.subtasks));
+          }
         }
-      }
+
+        return saved;
+      });
 
       // Sync reminders when task changes
       const reminderSync = new ReminderSyncService(db);
@@ -472,15 +479,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         priority: t.Optional(t.String()),
         completed: t.Optional(t.Boolean()),
         labels: t.Optional(t.Array(t.String())),
-        subtasks: t.Optional(
-          t.Array(
-            t.Object({
-              title: t.String(),
-              completed: t.Optional(t.Boolean()),
-              order: t.Optional(t.Number())
-            })
-          )
-        ),
+        subtasks: t.Optional(subtasksSchema),
         recurringPattern: t.Optional(t.Union([t.String(), t.Null()])),
         recurringEndDate: t.Optional(t.Union([t.String(), t.Null()])),
         reminderMinutesBefore: t.Optional(t.Number()),
