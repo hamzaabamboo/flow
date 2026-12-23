@@ -6,7 +6,32 @@ import { inboxItems, reminders, boards, columns, tasks } from '../../../drizzle/
 import type { CommandIntentSchema } from '../../mastra/agents/commandProcessor';
 import { commandProcessor } from '../../mastra/agents/commandProcessor';
 import { jstToUtc, nowInJst, getJstDateComponents } from '../../shared/utils/timezone';
+import type { Database } from '../db';
+import { encodeCaptureDetails, splitCaptureText } from '../utils/capture';
 import { resolveCompletionColumnId } from '../utils/taskCompletion';
+import { wsManager } from '../websocket';
+
+async function addToInbox(
+  db: Database,
+  userId: string,
+  space: 'work' | 'personal',
+  data: Record<string, unknown>
+) {
+  const { title, description } = splitCaptureText(String(data.title ?? ''));
+  const [item] = await db
+    .insert(inboxItems)
+    .values({
+      title,
+      description: encodeCaptureDetails({ ...data, description: data.description || description }),
+      space,
+      source: 'command',
+      userId
+    })
+    .returning();
+
+  wsManager.broadcastToUser(userId, { type: 'inbox-update', data: { userId, space } });
+  return item;
+}
 
 export const commandRoutes = new Elysia({ prefix: '/command' })
   .use(withAuth())
@@ -331,53 +356,15 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
               };
             }
 
-            // Otherwise add to inbox with metadata
-            const inboxData: {
-              title: string;
-              space: 'work' | 'personal';
-              source: string;
-              userId: string;
-              description?: string;
-            } = {
-              title: data.title as string,
-              space: space as 'work' | 'personal',
-              source: 'command',
-              userId: user.id
-            };
-
-            // Store task metadata in description for later processing
-            if (data.description || data.priority || data.deadline || data.labels || data.link) {
-              const metadata = {
-                description: data.description,
-                priority: data.priority,
-                deadline: data.deadline,
-                labels: data.labels,
-                link: data.link
-              };
-              inboxData.description = JSON.stringify(metadata);
-            }
-
-            const [taskInbox] = await db.insert(inboxItems).values(inboxData).returning();
-
             return {
               success: true,
-              data: taskInbox
+              data: await addToInbox(db, user.id, space as 'work' | 'personal', data)
             };
 
           case 'create_inbox_item':
-            const [inboxItem] = await db
-              .insert(inboxItems)
-              .values({
-                title: data.title as string,
-                space: space as 'work' | 'personal',
-                source: 'command',
-                userId: user.id
-              })
-              .returning();
-
             return {
               success: true,
-              data: inboxItem
+              data: await addToInbox(db, user.id, space as 'work' | 'personal', data)
             };
 
           case 'create_reminder':

@@ -55,6 +55,12 @@ vi.mock('../../auth/withAuth', async () => {
   };
 });
 
+const createInsertSpy = (row: unknown = { id: 'new-1' }) => {
+  const values = vi.fn(() => ({ returning: () => Promise.resolve([row]) }));
+  vi.mocked(db.insert).mockReturnValue({ values } as unknown as ReturnType<typeof db.insert>);
+  return values;
+};
+
 vi.mock('../../../mastra/agents/commandProcessor', () => ({
   commandProcessor: {
     generate: vi.fn()
@@ -74,6 +80,48 @@ describe('Command Routes', () => {
       .derive(() => ({ user: { id: 'user-1', email: 'test@test.com' } }))
       .use(commandRoutes);
   });
+
+  const post = (path: string, body: unknown) =>
+    app.handle(
+      new Request(`http://localhost/command${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+    );
+
+  it.each(['create_task', 'create_inbox_item'])(
+    'should keep every captured field when %s goes to the inbox',
+    async (action) => {
+      const values = createInsertSpy();
+
+      const response = await post('/execute', {
+        action,
+        data: {
+          title: 'Check docs',
+          deadline: '2026-12-28T00:00:00+09:00',
+          priority: 'high',
+          labels: ['docs'],
+          link: 'https://example.com'
+        },
+        space: 'work'
+      });
+
+      expect(response.status).toBe(200);
+      expect(values).toHaveBeenCalledWith({
+        title: 'Check docs',
+        description: JSON.stringify({
+          priority: 'high',
+          deadline: '2026-12-28T00:00:00+09:00',
+          labels: ['docs'],
+          link: 'https://example.com'
+        }),
+        space: 'work',
+        source: 'command',
+        userId: 'user-1'
+      });
+    }
+  );
 
   it('should execute complete_task by updating explicit completion state', async () => {
     const task = {
