@@ -138,7 +138,7 @@ export function TaskAdvancedFields({
             value={newLabel}
             onChange={(e) => setNewLabel(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === 'Enter') {
+              if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                 e.preventDefault();
                 addLabel();
               }
@@ -159,6 +159,7 @@ export function TaskAdvancedFields({
               <HStack key={subtask.id || subtask.title} gap="2" w="full">
                 <Checkbox
                   size="sm"
+                  aria-label={subtask.title}
                   checked={subtask.completed}
                   onCheckedChange={() =>
                     onSubtasksChange(
@@ -194,7 +195,7 @@ export function TaskAdvancedFields({
                 value={newSubtask}
                 onChange={(e) => setNewSubtask(e.target.value)}
                 onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
+                  if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                     e.preventDefault();
                     addSubtask();
                   }

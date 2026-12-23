@@ -353,6 +353,7 @@ export default function TasksPage() {
         task={editingTask as Task | null}
         onSubmit={handleTaskSubmit}
         mode="edit"
+        isSaving={updateTaskMutation.isPending}
       />
     </VStack>
   );

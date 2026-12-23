@@ -231,6 +231,7 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
         task={editingTask}
         onSubmit={handleTaskSubmit}
         mode={editingTask ? 'edit' : 'create'}
+        isSaving={mutations.createTask.isPending || mutations.updateTask.isPending}
         defaultColumnId={newTaskColumnId || undefined}
         columns={columns}
       />

@@ -317,7 +317,7 @@ describe('TaskDialog', () => {
       await save();
 
       expect(saved).toBeDefined();
-      expect(saved?.priority).toBeUndefined();
+      expect(saved?.priority).toBeNull();
     });
 
     it('should not save the task when a note button is used', async () => {

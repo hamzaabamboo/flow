@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useId } from 'react';
 import { X, Save, Plus, Calendar, Bell, XCircle } from 'lucide-react';
 import { Portal } from '@ark-ui/react/portal';
 import { useQuery } from '@tanstack/react-query';
@@ -20,7 +20,15 @@ import { NotesSection } from '../Notes/NotesSection';
 import { api } from '../../api/client';
 import { TaskAdvancedFields } from './TaskAdvancedFields';
 import { TaskLocationFields, type BoardOption } from './TaskLocationFields';
-import { HOUR_BEFORE } from './taskForm';
+import { HOUR_BEFORE, NO_PRIORITY } from './taskForm';
+
+const PRIORITIES = [
+  { value: NO_PRIORITY, label: 'None', colorPalette: 'gray' },
+  { value: 'low', label: 'Low', colorPalette: 'green' },
+  { value: 'medium', label: 'Medium', colorPalette: 'yellow' },
+  { value: 'high', label: 'High', colorPalette: 'orange' },
+  { value: 'urgent', label: 'Urgent', colorPalette: 'red' }
+] as const;
 
 interface TaskDialogProps {
   open: boolean;
@@ -28,6 +36,7 @@ interface TaskDialogProps {
   task?: (Task & { reminderMinutesBefore?: number | null }) | null;
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   mode: 'create' | 'edit';
+  isSaving?: boolean;
   columns?: Column[];
   defaultColumnId?: string;
 }
@@ -38,10 +47,12 @@ export function TaskDialog({
   task,
   onSubmit,
   mode,
+  isSaving = false,
   columns,
   defaultColumnId
 }: TaskDialogProps) {
   const isEdit = mode === 'edit';
+  const formId = useId();
   const { currentSpace } = useSpace();
   const [labels, setLabels] = useState<string[]>([]);
   const [subtasks, setSubtasks] = useState<SimpleSubtask[] | undefined>([]);
@@ -129,7 +140,7 @@ export function TaskDialog({
               </VStack>
 
               <form
-                id="task-form"
+                id={formId}
                 key={open ? task?.id || 'new' : 'closed'}
                 onSubmit={onSubmit}
                 style={{ width: '100%' }}
@@ -155,9 +166,10 @@ export function TaskDialog({
                 <VStack gap="4">
                   <Box w="full">
                     <Text mb="1" fontSize="sm" fontWeight="medium">
-                      Title
+                      <label htmlFor={`${formId}-title`}>Title</label>
                     </Text>
                     <Input
+                      id={`${formId}-title`}
                       name="title"
                       defaultValue={task?.title}
                       placeholder="Enter task title"
@@ -167,9 +179,10 @@ export function TaskDialog({
 
                   <Box w="full">
                     <Text mb="1" fontSize="sm" fontWeight="medium">
-                      Description
+                      <label htmlFor={`${formId}-description`}>Description</label>
                     </Text>
                     <Textarea
+                      id={`${formId}-description`}
                       name="description"
                       defaultValue={task?.description}
                       placeholder="Enter task description"
@@ -179,9 +192,10 @@ export function TaskDialog({
 
                   <Box w="full">
                     <Text mb="1" fontSize="sm" fontWeight="medium">
-                      Link
+                      <label htmlFor={`${formId}-link`}>Link</label>
                     </Text>
                     <Input
+                      id={`${formId}-link`}
                       name="link"
                       type="url"
                       defaultValue={task?.link}
@@ -204,28 +218,19 @@ export function TaskDialog({
                       </Text>
                       <RadioButtonGroup.Root
                         name="priority"
-                        defaultValue={task?.priority || (isEdit ? undefined : 'medium')}
+                        defaultValue={task ? (task.priority ?? NO_PRIORITY) : 'medium'}
                       >
-                        <RadioButtonGroup.Item value="low" colorPalette="green">
-                          <RadioButtonGroup.ItemText>Low</RadioButtonGroup.ItemText>
-                          <RadioButtonGroup.ItemControl />
-                          <RadioButtonGroup.ItemHiddenInput />
-                        </RadioButtonGroup.Item>
-                        <RadioButtonGroup.Item value="medium" colorPalette="yellow">
-                          <RadioButtonGroup.ItemText>Medium</RadioButtonGroup.ItemText>
-                          <RadioButtonGroup.ItemControl />
-                          <RadioButtonGroup.ItemHiddenInput />
-                        </RadioButtonGroup.Item>
-                        <RadioButtonGroup.Item value="high" colorPalette="orange">
-                          <RadioButtonGroup.ItemText>High</RadioButtonGroup.ItemText>
-                          <RadioButtonGroup.ItemControl />
-                          <RadioButtonGroup.ItemHiddenInput />
-                        </RadioButtonGroup.Item>
-                        <RadioButtonGroup.Item value="urgent" colorPalette="red">
-                          <RadioButtonGroup.ItemText>Urgent</RadioButtonGroup.ItemText>
-                          <RadioButtonGroup.ItemControl />
-                          <RadioButtonGroup.ItemHiddenInput />
-                        </RadioButtonGroup.Item>
+                        {PRIORITIES.map(({ value, label, colorPalette }) => (
+                          <RadioButtonGroup.Item
+                            key={value}
+                            value={value}
+                            colorPalette={colorPalette}
+                          >
+                            <RadioButtonGroup.ItemText>{label}</RadioButtonGroup.ItemText>
+                            <RadioButtonGroup.ItemControl />
+                            <RadioButtonGroup.ItemHiddenInput />
+                          </RadioButtonGroup.Item>
+                        ))}
                       </RadioButtonGroup.Root>
                     </Box>
 
@@ -251,16 +256,15 @@ export function TaskDialog({
                     </Box>
 
                     <Box>
-                      <HStack gap="2">
-                        <Checkbox
-                          checked={createReminder}
-                          onCheckedChange={(details) => setCreateReminder(details.checked === true)}
-                        />
-                        <Text fontSize="sm">
+                      <Checkbox
+                        checked={createReminder}
+                        onCheckedChange={(details) => setCreateReminder(details.checked === true)}
+                      >
+                        <Text as="span" color="fg.default" fontSize="sm">
                           <Bell size={14} style={{ display: 'inline', marginRight: '4px' }} />
                           Remind 1hr before
                         </Text>
-                      </HStack>
+                      </Checkbox>
                     </Box>
                   </Grid>
 
@@ -301,7 +305,7 @@ export function TaskDialog({
                       Cancel
                     </Button>
                   </Dialog.CloseTrigger>
-                  <Button type="submit" variant="solid" form="task-form" size="md">
+                  <Button type="submit" variant="solid" form={formId} size="md" disabled={isSaving}>
                     {isEdit ? (
                       <>
                         <Save size={16} />

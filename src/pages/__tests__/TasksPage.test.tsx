@@ -1,8 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
+import { useState } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import TasksPage from '../tasks/+Page';
+import { QuickAddDialog } from '../../components/QuickAdd/QuickAddDialog';
 import { SpaceContext } from '../../contexts/SpaceContext';
 import { DialogProvider } from '../../utils/useDialogs';
 import { getMockRoute, mockApi } from '../../test/mocks/api';
@@ -30,19 +32,28 @@ const task = (id: string, extra = {}) => ({
   ...extra
 });
 
+const WithQuickAdd = () => {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <TasksPage />
+      <button onClick={() => setOpen(true)}>Open Quick Add</button>
+      <QuickAddDialog open={open} onOpenChange={setOpen} />
+    </>
+  );
+};
+
 describe('TasksPage', () => {
   let tasks: unknown[];
   let personalTasks: unknown[];
 
-  const renderPage = () =>
+  const renderPage = (page = <TasksPage />) =>
     render(
       <QueryClientProvider
         client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
       >
         <SpaceContext.Provider value={space}>
-          <DialogProvider>
-            <TasksPage />
-          </DialogProvider>
+          <DialogProvider>{page}</DialogProvider>
         </SpaceContext.Provider>
       </QueryClientProvider>
     );
@@ -95,6 +106,25 @@ describe('TasksPage', () => {
         dueDate: null
       }
     });
+  });
+
+  it('should create a task from Quick Add options and leave the task opened before alone', async () => {
+    const create = getMockRoute(mockApi.api.tasks).post;
+    create.mockResolvedValue({ data: { id: 'new' }, error: null });
+    tasks = [task('1', { labels: ['hobby'], dueDate: '2026-12-30T00:00:00Z' })];
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderPage(<WithQuickAdd />);
+
+    await user.click(await screen.findByText('Task 1'));
+    await user.click(await screen.findByRole('button', { name: 'Cancel' }));
+    await user.click(screen.getByText('Open Quick Add'));
+    await user.type(await screen.findByLabelText('Task title'), 'Buy strings');
+    await user.click(screen.getByRole('button', { name: 'More options' }));
+    await user.click(await screen.findByRole('button', { name: /Create Task/ }));
+
+    await waitFor(() => expect(create).toHaveBeenCalledTimes(1));
+    expect(create.mock.calls[0][0]).toMatchObject({ title: 'Buy strings', priority: null });
+    expect(sentUpdates()).toEqual([]);
   });
 
   it('should complete the listed date of a repeating task', async () => {
