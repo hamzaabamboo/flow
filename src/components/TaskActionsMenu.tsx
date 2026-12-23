@@ -35,7 +35,7 @@ export function TaskActionsMenu<T extends TaskLike = TaskLike>({
   extraActions
 }: TaskActionsMenuProps<T>) {
   return (
-    <Menu.Root>
+    <Menu.Root lazyMount unmountOnExit>
       <Menu.Trigger asChild>
         <IconButton
           variant="ghost"
