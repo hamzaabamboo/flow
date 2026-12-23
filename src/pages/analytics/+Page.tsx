@@ -3,10 +3,10 @@ import { useQuery } from '@tanstack/react-query';
 import {
   format,
   subDays,
+  startOfDay,
+  endOfDay,
   startOfMonth,
-  endOfMonth,
   startOfWeek,
-  endOfWeek,
   differenceInCalendarDays
 } from 'date-fns';
 import { Box, VStack, HStack, Grid } from '../../../styled-system/jsx';
@@ -19,57 +19,29 @@ import { api } from '../../api/client';
 
 type DateRange = 'today' | 'week' | 'month' | '7days' | '30days';
 
-interface CompletionStatTask {
-  id: string;
-  title: string;
-  priority?: string | null;
-  dueDate?: string | null;
+interface CompletionDay {
+  date: string | Date;
+  count: number;
+  tasks: { id: string; title: string; priority?: string | null }[];
 }
+
+const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'];
+
+const RANGES: Record<DateRange, { label: string; getStart: (now: Date) => Date }> = {
+  today: { label: 'Today', getStart: startOfDay },
+  '7days': { label: 'Last 7 Days', getStart: (now) => startOfDay(subDays(now, 6)) },
+  '30days': { label: 'Last 30 Days', getStart: (now) => startOfDay(subDays(now, 29)) },
+  week: { label: 'This Week', getStart: (now) => startOfWeek(now) },
+  month: { label: 'This Month', getStart: startOfMonth }
+};
 
 export default function AnalyticsPage() {
   const { currentSpace } = useSpace();
   const [dateRange, setDateRange] = useState<DateRange>('7days');
 
-  const { startDate, endDate, label } = useMemo(() => {
+  const { startDate, endDate } = useMemo(() => {
     const now = new Date();
-    let start: Date, end: Date, rangeLabel: string;
-
-    switch (dateRange) {
-      case 'today':
-        start = new Date(now);
-        start.setHours(0, 0, 0, 0);
-        end = new Date(now);
-        end.setHours(23, 59, 59, 999);
-        rangeLabel = 'Today';
-        break;
-      case 'week':
-        start = startOfWeek(now);
-        end = endOfWeek(now);
-        rangeLabel = 'This Week';
-        break;
-      case 'month':
-        start = startOfMonth(now);
-        end = endOfMonth(now);
-        rangeLabel = 'This Month';
-        break;
-      case '7days':
-        start = subDays(now, 6);
-        start.setHours(0, 0, 0, 0);
-        end = new Date(now);
-        end.setHours(23, 59, 59, 999);
-        rangeLabel = 'Last 7 Days';
-        break;
-      case '30days':
-      default:
-        start = subDays(now, 29);
-        start.setHours(0, 0, 0, 0);
-        end = new Date(now);
-        end.setHours(23, 59, 59, 999);
-        rangeLabel = 'Last 30 Days';
-        break;
-    }
-
-    return { startDate: start, endDate: end, label: rangeLabel };
+    return { startDate: RANGES[dateRange].getStart(now), endDate: endOfDay(now) };
   }, [dateRange]);
 
   const {
@@ -78,6 +50,7 @@ export default function AnalyticsPage() {
     isError
   } = useQuery({
     queryKey: ['analytics', 'completions', startDate, endDate, currentSpace],
+    refetchOnMount: 'always',
     queryFn: async () => {
       const startStr = format(startDate, 'yyyy-MM-dd');
       const endStr = format(endDate, 'yyyy-MM-dd');
@@ -85,38 +58,25 @@ export default function AnalyticsPage() {
         query: { startDate: startStr, endDate: endStr, space: currentSpace }
       });
       if (error) throw new Error('Failed to fetch completions');
-      return data as {
-        completions: { date: string; count: number; tasks: CompletionStatTask[] }[];
-      };
+      return data as unknown as { completions: CompletionDay[] };
     }
   });
 
-  const completions = useMemo(() => {
-    if (!analyticsData || !analyticsData.completions) return [];
-    return analyticsData.completions.flatMap((c) => c.tasks) || [];
-  }, [analyticsData]);
-
   const stats = useMemo(() => {
-    const total = completions.length;
-    const daysInRange = Math.max(1, differenceInCalendarDays(endDate, startDate) + 1);
-    const avgPerDay = daysInRange > 0 ? (total / daysInRange).toFixed(1) : '0';
-
-    const byPriority = completions.reduce(
-      (acc, task) => {
-        const priority = task.priority || 'none';
-        acc[priority] = (acc[priority] || 0) + 1;
-        return acc;
-      },
-      {} as Record<string, number>
+    const days = (analyticsData?.completions ?? []).toSorted(
+      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
     );
+    const total = days.reduce((sum, day) => sum + day.count, 0);
+    const daysInRange = differenceInCalendarDays(endDate, startDate) + 1;
 
-    const byDate: Record<string, number> = {};
-    analyticsData?.completions.forEach((c) => {
-      byDate[c.date] = c.count;
-    });
+    const byPriority: Record<string, number> = {};
+    for (const task of days.flatMap((day) => day.tasks)) {
+      const priority = task.priority || 'none';
+      byPriority[priority] = (byPriority[priority] ?? 0) + 1;
+    }
 
-    return { total, avgPerDay, byPriority, byDate, daysInRange };
-  }, [completions, analyticsData, endDate, startDate]);
+    return { days, total, daysInRange, byPriority, avgPerDay: (total / daysInRange).toFixed(1) };
+  }, [analyticsData, endDate, startDate]);
 
   return (
     <Box data-space={currentSpace} p={{ base: '2', md: '4' }}>
@@ -130,25 +90,20 @@ export default function AnalyticsPage() {
           <VStack gap="3" alignItems="stretch">
             <Text fontWeight="medium">Date Range</Text>
             <HStack gap="2" flexWrap="wrap">
-              {[
-                { value: 'today', label: 'Today' },
-                { value: '7days', label: 'Last 7 Days' },
-                { value: '30days', label: 'Last 30 Days' },
-                { value: 'week', label: 'This Week' },
-                { value: 'month', label: 'This Month' }
-              ].map((option) => (
+              {(Object.keys(RANGES) as DateRange[]).map((range) => (
                 <Button
-                  key={option.value}
-                  variant={dateRange === option.value ? 'solid' : 'outline'}
+                  key={range}
+                  variant={dateRange === range ? 'solid' : 'outline'}
                   size="sm"
-                  onClick={() => setDateRange(option.value as DateRange)}
+                  onClick={() => setDateRange(range)}
                 >
-                  {option.label}
+                  {RANGES[range].label}
                 </Button>
               ))}
             </HStack>
             <Text fontSize="sm" color="fg.muted">
-              {label}: {format(startDate, 'MMM d, yyyy')} - {format(endDate, 'MMM d, yyyy')}
+              {RANGES[dateRange].label}: {format(startDate, 'MMM d, yyyy')} -{' '}
+              {format(endDate, 'MMM d, yyyy')}
             </Text>
           </VStack>
         </Box>
@@ -166,7 +121,7 @@ export default function AnalyticsPage() {
           </VStack>
         ) : (
           <>
-            <Grid gap="4" w="full" columns={{ base: 1, sm: 2, md: 4 }}>
+            <Grid gap="4" w="full" columns={{ base: 1, sm: 3 }}>
               <Box borderRadius="lg" p="4" bg="bg.muted">
                 <VStack gap="1" justifyContent="flex-start">
                   <Text color="fg.muted" fontSize="sm">
@@ -197,23 +152,13 @@ export default function AnalyticsPage() {
                   </Text>
                 </VStack>
               </Box>
-              <Box borderRadius="lg" p="4" bg="bg.muted">
-                <VStack gap="1" justifyContent="flex-start">
-                  <Text color="fg.muted" fontSize="sm">
-                    Completion Rate
-                  </Text>
-                  <Text fontSize="2xl" fontWeight="bold">
-                    {stats.total > 0 ? ((stats.total / stats.daysInRange) * 100).toFixed(0) : 0}%
-                  </Text>
-                </VStack>
-              </Box>
             </Grid>
 
             <Box borderRadius="lg" w="full" p="4" bg="bg.muted">
               <VStack gap="3" alignItems="stretch">
                 <Heading size="md">Completions by Priority</Heading>
                 <Grid gap="3" columns={{ base: 2, sm: 4 }}>
-                  {Object.entries(stats.byPriority).map(([priority, count]) => {
+                  {PRIORITIES.filter((priority) => stats.byPriority[priority]).map((priority) => {
                     const bgMap: Record<string, string> = {
                       urgent: 'red.subtle',
                       high: 'orange.subtle',
@@ -230,7 +175,7 @@ export default function AnalyticsPage() {
                       >
                         <VStack gap="1">
                           <Text fontSize="2xl" fontWeight="bold">
-                            {count}
+                            {stats.byPriority[priority]}
                           </Text>
                           <Text fontSize="sm" textTransform="capitalize">
                             {priority}
@@ -246,24 +191,22 @@ export default function AnalyticsPage() {
             <Box borderRadius="lg" w="full" p="4" bg="bg.muted">
               <VStack gap="3" alignItems="stretch">
                 <Heading size="md">Daily Breakdown</Heading>
-                {Object.keys(stats.byDate).length > 0 ? (
+                {stats.days.length > 0 ? (
                   <VStack gap="2" alignItems="stretch">
-                    {Object.entries(stats.byDate)
-                      .toSorted(([a], [b]) => b.localeCompare(a))
-                      .map(([date, count]) => (
-                        <HStack
-                          key={date}
-                          justifyContent="space-between"
-                          p="2"
-                          borderRadius="md"
-                          bg="bg.default"
-                        >
-                          <Text>{format(new Date(date), 'EEE, MMM d, yyyy')}</Text>
-                          <Text fontWeight="bold" color="green.default">
-                            {count} tasks
-                          </Text>
-                        </HStack>
-                      ))}
+                    {stats.days.map(({ date, count }) => (
+                      <HStack
+                        key={String(date)}
+                        justifyContent="space-between"
+                        p="2"
+                        borderRadius="md"
+                        bg="bg.default"
+                      >
+                        <Text>{format(new Date(date), 'EEE, MMM d, yyyy')}</Text>
+                        <Text fontWeight="bold" color="green.default">
+                          {count} {count === 1 ? 'task' : 'tasks'}
+                        </Text>
+                      </HStack>
+                    ))}
                   </VStack>
                 ) : (
                   <Text color="fg.muted" textAlign="center" p="4">
