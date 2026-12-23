@@ -1,4 +1,5 @@
 import { and, asc, desc, eq, inArray } from 'drizzle-orm';
+import type { z } from 'zod';
 import { tasks } from '../../../drizzle/schema';
 import { ChatAnswerSchema } from '../../mastra/agents/chatAssistant';
 import type { Database } from '../db';
@@ -15,10 +16,9 @@ import { selectMatches, type TaskMatch } from './command-tasks';
 
 export const OPEN_TASK_LIMIT = 30;
 
-export interface ChatTurn {
-  role: 'user' | 'assistant';
-  content: string;
-}
+export type ChatTurn = { role: 'user'; content: string } | { role: 'assistant'; content: string };
+
+type ChatAnswer = z.infer<typeof ChatAnswerSchema>;
 
 export async function loadOpenTasks(
   db: Database,
@@ -74,7 +74,7 @@ export const buildChatPrompt = (
     .filter(Boolean)
     .join('\n\n');
 
-export function readChatAnswer(text: string) {
+export function readChatAnswer(text: string): ChatAnswer {
   const answer: unknown = JSON.parse(stripCodeFence(text), (_key, value) => value ?? undefined);
   const parsed = ChatAnswerSchema.safeParse(answer);
   if (parsed.success) return parsed.data;
