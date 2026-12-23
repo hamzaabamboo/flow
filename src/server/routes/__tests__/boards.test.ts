@@ -85,6 +85,15 @@ import { boardRoutes } from '../boards';
 import { db } from '../../db'; // Mocked
 import { asMock } from '../../../test/mocks/api';
 
+const listedBoard = (id: string, updatedAt: string, columnOrder: string[] = []) => ({
+  id,
+  name: id,
+  userId: 'user-1',
+  space: 'work',
+  columnOrder,
+  updatedAt: new Date(updatedAt)
+});
+
 describe('Board Routes', () => {
   let app: { handle: (request: Request) => Promise<Response> };
   const mockUser = { id: 'user-1', email: 'test@example.com' };
@@ -106,15 +115,6 @@ describe('Board Routes', () => {
   });
 
   describe('GET /boards', () => {
-    const board = (id: string, updatedAt: string, columnOrder: string[] = []) => ({
-      id,
-      name: id,
-      userId: 'user-1',
-      space: 'work',
-      columnOrder,
-      updatedAt: new Date(updatedAt)
-    });
-
     const listBoards = async (
       userBoards: unknown[],
       userColumns: unknown[] = [],
@@ -130,7 +130,10 @@ describe('Board Routes', () => {
 
     it('should list the board whose tasks changed last first', async () => {
       const data = await listBoards(
-        [board('renamed', '2026-12-20T00:00:00Z'), board('busy', '2026-01-01T00:00:00Z')],
+        [
+          listedBoard('renamed', '2026-12-20T00:00:00Z'),
+          listedBoard('busy', '2026-01-01T00:00:00Z')
+        ],
         [{ id: 'busy-todo', boardId: 'busy', name: 'To Do' }],
         [{ columnId: 'busy-todo', taskCount: 2, changedAt: new Date('2026-12-24T00:00:00Z') }]
       );
@@ -141,7 +144,7 @@ describe('Board Routes', () => {
 
     it('should return columns in board order with the number of open tasks', async () => {
       const [data] = await listBoards(
-        [board('b1', '2026-12-20T00:00:00Z', ['todo', 'done'])],
+        [listedBoard('b1', '2026-12-20T00:00:00Z', ['todo', 'done'])],
         [
           { id: 'done', boardId: 'b1', name: 'Done' },
           { id: 'todo', boardId: 'b1', name: 'To Do' }

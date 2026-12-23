@@ -63,6 +63,14 @@ vi.mock('../../../mastra/agents/autoOrganizer', () => ({
   AutoOrganizeOutputSchema: {}
 }));
 
+const moveSuggestion = (taskId: string, suggestedColumnId: string) => ({
+  taskId,
+  taskTitle: 'made up',
+  reason: 'r',
+  confidence: 90,
+  details: { type: 'column_move', currentColumnName: 'made up', suggestedColumnId }
+});
+
 describe('Auto Organize Routes', () => {
   let app: { handle: (request: Request) => Promise<Response> };
 
@@ -148,22 +156,15 @@ describe('Auto Organize Routes', () => {
   });
 
   it('should only suggest changes to real tasks and columns, once each', async () => {
-    const move = (taskId: string, suggestedColumnId: string) => ({
-      taskId,
-      taskTitle: 'made up',
-      reason: 'r',
-      confidence: 90,
-      details: { type: 'column_move', currentColumnName: 'made up', suggestedColumnId }
-    });
     asMock(autoOrganizer.generate).mockResolvedValueOnce({
       text: JSON.stringify({
         summary: 's',
         suggestions: [
-          move('t1', 'doing'),
-          move('t1', 'doing'),
-          move('t1', 'todo'),
-          move('t1', 'no-such-column'),
-          move('no-such-task', 'doing'),
+          moveSuggestion('t1', 'doing'),
+          moveSuggestion('t1', 'doing'),
+          moveSuggestion('t1', 'todo'),
+          moveSuggestion('t1', 'no-such-column'),
+          moveSuggestion('no-such-task', 'doing'),
           { taskId: 't1', reason: 'r', confidence: 90 }
         ]
       })
