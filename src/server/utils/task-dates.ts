@@ -1,31 +1,22 @@
-import { nowInJst, getJstDateComponents, createJstDate } from '../../shared/utils/timezone';
+import {
+  createJstDate,
+  getJstDateComponents,
+  getJstDayEnd,
+  toJstDateKey
+} from '../../shared/utils/timezone';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
-const toDateKey = (date: Date) => {
-  const { year, month, day } = getJstDateComponents(date);
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-};
-
 export function normalizeRecurringEndDate(value?: string | null): Date | null {
   if (!value) return null;
-  if (DATE_ONLY.test(value)) {
-    const [year, month, day] = value.split('-').map(Number);
-    return createJstDate(year, month, day, 23, 59, 59);
-  }
-  return new Date(value);
+  return DATE_ONLY.test(value) ? getJstDayEnd(value) : new Date(value);
 }
 
-export function getTodayJstDateString() {
-  return toDateKey(nowInJst());
-}
+export function normalizeCompletionDate(instanceDate?: string): string {
+  if (instanceDate && DATE_ONLY.test(instanceDate)) return instanceDate;
 
-export function normalizeCompletionDate(instanceDate?: string) {
-  if (!instanceDate) return getTodayJstDateString();
-  if (DATE_ONLY.test(instanceDate)) return instanceDate;
-
-  const parsed = new Date(instanceDate);
-  return Number.isNaN(parsed.getTime()) ? getTodayJstDateString() : toDateKey(parsed);
+  const parsed = instanceDate ? new Date(instanceDate) : new Date();
+  return toJstDateKey(Number.isNaN(parsed.getTime()) ? new Date() : parsed);
 }
 
 export function resolveInstanceDate(value: string, anchor: Date | null): Date {
