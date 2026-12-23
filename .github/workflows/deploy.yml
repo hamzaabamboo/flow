@@ -48,7 +48,7 @@ jobs:
     needs: build-push
     steps:
       - uses: actions/checkout@v4
-      - name: Upload compose file and release script
+      - name: Upload compose file and release scripts
         env:
           SSH_KEY: ${{ secrets.PRIVATE_KEY }}
           SSH_HOST: ${{ secrets.HOST }}
@@ -56,7 +56,7 @@ jobs:
         run: |
           install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
           printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy_key"
-          scp -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=accept-new docker-compose.prod.yml .github/workflows/release.sh "$SSH_USER@$SSH_HOST:/home/hamweb/hamflow/"
+          scp -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=accept-new docker-compose.prod.yml .github/workflows/release.sh .github/workflows/check-pages.sh "$SSH_USER@$SSH_HOST:/home/hamweb/hamflow/"
           rm -f "$RUNNER_TEMP/deploy_key"
       - uses: appleboy/ssh-action@v1
         with:

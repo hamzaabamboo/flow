@@ -31,6 +31,12 @@ health_path() {
   docker inspect --format '{{if .Config.Healthcheck}}/healthz{{else}}/login{{end}}' "$1"
 }
 
+# Images from before /healthz existed do not have every page either
+check_pages() {
+  [ "$1" = /healthz ] || return 0
+  compose exec -T hamflow sh -s http://127.0.0.1:3000 <check-pages.sh
+}
+
 wait_until_healthy() {
   attempt=0
   while [ "$attempt" -lt "${HEALTH_ATTEMPTS:-60}" ]; do
@@ -45,7 +51,7 @@ wait_until_healthy() {
 
 start_image() {
   path=$(health_path "$1") && docker tag "$1" "$image:latest" &&
-    compose up -d --no-build hamflow && wait_until_healthy "$path"
+    compose up -d --no-build hamflow && wait_until_healthy "$path" && check_pages "$path"
 }
 
 umask 077
