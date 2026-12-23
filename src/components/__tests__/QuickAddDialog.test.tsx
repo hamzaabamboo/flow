@@ -1,352 +1,243 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import React from 'react';
-import { QuickAddDialog } from '../QuickAdd/QuickAddDialog';
-// oxlint-disable-next-line no-unassigned-import
-import '@testing-library/jest-dom';
-import { useToaster } from '../../contexts/ToasterContext';
-import { asMock } from '../../test/mocks/api';
+import { useState, type FormEventHandler } from 'react';
 import type { Task } from '../../shared/types';
+import { QuickAddDialog } from '../QuickAdd/QuickAddDialog';
 
-// Mocks
-vi.mock('../../contexts/SpaceContext', () => ({
-  useSpace: vi.fn(() => ({
-    currentSpace: 'work'
-  }))
-}));
+vi.mock('../../contexts/SpaceContext', () => ({ useSpace: () => ({ currentSpace: 'personal' }) }));
 
-vi.mock('../../contexts/ToasterContext', () => ({
-  useToaster: vi.fn()
-}));
+const mockToast = vi.fn();
+vi.mock('../../contexts/ToasterContext', () => ({ useToaster: () => ({ toast: mockToast }) }));
 
-// Mirrors the field names and encodings the real TaskDialog submits
 vi.mock('../Board/TaskDialog', () => ({
-  TaskDialog: ({
-    open,
-    onSubmit,
-    task
-  }: {
-    open: boolean;
-    onSubmit: React.FormEventHandler;
-    task: Task;
-  }) =>
-    open ? (
-      <div data-testid="task-dialog" data-title={task.title} data-due={task.dueDate}>
-        <form onSubmit={onSubmit}>
-          <input type="hidden" name="title" defaultValue={task.title} />
-          <input type="hidden" name="description" defaultValue={task.description ?? ''} />
-          <input type="hidden" name="link" defaultValue={task.link ?? ''} />
-          <input type="hidden" name="columnId" defaultValue={task.columnId} />
-          <input type="hidden" name="priority" defaultValue={task.priority} />
-          <input type="hidden" name="dueDate" defaultValue={task.dueDate ?? ''} />
-          <input type="hidden" name="labels" defaultValue={JSON.stringify(task.labels ?? [])} />
-          <input type="hidden" name="subtasks" defaultValue="[]" />
-          <input type="hidden" name="recurringPattern" defaultValue="" />
-          <input type="hidden" name="recurringEndDate" defaultValue="" />
-          <input type="hidden" name="reminderMinutesBefore" defaultValue="60" />
-          <button type="submit">Submit Task</button>
-        </form>
-      </div>
-    ) : null
+  TaskDialog: ({ task, onSubmit }: { task: Task; onSubmit: FormEventHandler }) => (
+    <form aria-label="All options" onSubmit={onSubmit}>
+      <input name="title" defaultValue={task.title} />
+      <input name="columnId" defaultValue={task.columnId} />
+      <input name="dueDate" defaultValue={task.dueDate} />
+      <input name="link" defaultValue={task.link} />
+      <button type="submit">Create Task</button>
+    </form>
+  )
 }));
 
-// Mock API client for tasks
-const mockPost = vi.fn();
-const mockTaskPost = vi.fn();
+const mockCommand = vi.fn();
+const mockCreate = vi.fn();
+const mockBoards = vi.fn();
 vi.mock('../../api/client', () => ({
   api: {
     api: {
-      command: {
-        post: (...args: unknown[]) => mockPost(...args)
-      },
-      tasks: {
-        post: (...args: unknown[]) => mockTaskPost(...args)
-      }
+      command: { post: (...args: unknown[]) => mockCommand(...args) },
+      tasks: { post: (...args: unknown[]) => mockCreate(...args) },
+      boards: { get: (...args: unknown[]) => mockBoards(...args) }
     }
   }
 }));
 
-const createDeferred = () => {
-  let settle: (value: unknown) => void;
-  const promise = new Promise((resolve) => {
-    settle = resolve;
-  });
-  return { promise, resolve: (value: unknown) => settle(value) };
+const boards = [
+  {
+    id: 'b1',
+    name: 'Lives',
+    columnOrder: ['c1', 'c2'],
+    columns: [
+      { id: 'c2', name: 'Done' },
+      { id: 'c1', name: 'To Do' }
+    ]
+  },
+  { id: 'b2', name: 'Home', columnOrder: ['c3'], columns: [{ id: 'c3', name: 'To Do' }] }
+];
+
+const Harness = () => {
+  const [open, setOpen] = useState(true);
+  return <QuickAddDialog open={open} onOpenChange={setOpen} />;
+};
+
+const setup = async () => {
+  const user = userEvent.setup({ pointerEventsCheck: 0 });
+  render(
+    <QueryClientProvider
+      client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+    >
+      <Harness />
+    </QueryClientProvider>
+  );
+  await waitFor(() => expect(screen.getByLabelText('Board and column')).toHaveValue('c1'));
+  return { user, title: screen.getByLabelText('Task title') };
 };
 
 describe('QuickAddDialog', () => {
-  const mockOnOpenChange = vi.fn();
-  const mockToast = vi.fn();
-  let queryClient: QueryClient;
-
   beforeEach(() => {
     vi.clearAllMocks();
-    mockPost.mockReset();
-    mockTaskPost.mockReset();
-    queryClient = new QueryClient();
-
-    // Inject mock toast
-    asMock(useToaster).mockReturnValue({
-      toast: mockToast
-    });
+    vi.useFakeTimers({ now: new Date('2026-12-24T01:30:00Z'), toFake: ['Date'] });
+    mockBoards.mockResolvedValue({ data: boards, error: null });
+    mockCreate.mockResolvedValue({ data: { id: 't1' }, error: null });
   });
 
-  const wrapper = ({ children }: { children: React.ReactNode }) =>
-    React.createElement(QueryClientProvider, { client: queryClient }, children);
+  afterEach(() => vi.useRealTimers());
 
-  const Harness = () => {
-    const [open, setOpen] = React.useState(true);
-    return (
-      <>
-        <button type="button" onClick={() => setOpen(false)}>
-          Close from outside
-        </button>
-        <QuickAddDialog open={open} onOpenChange={setOpen} />
-      </>
-    );
-  };
+  it('should save with Enter, due tomorrow at 9 in the latest board', async () => {
+    const { user, title } = await setup();
 
-  it('should render input when open', () => {
-    render(<QuickAddDialog open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
-    expect(screen.getByPlaceholderText(/Type something quick/i)).toBeTruthy();
+    await user.type(title, 'Check the lockers{Enter}');
+
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledTimes(1));
+    expect(mockCreate).toHaveBeenCalledWith({
+      title: 'Check the lockers',
+      priority: undefined,
+      columnId: 'c1',
+      dueDate: '2026-12-25T00:00:00.000Z',
+      space: 'personal'
+    });
+    expect(mockToast).toHaveBeenCalledWith('Task added to Lives', { type: 'success' });
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
-  it('should not render when closed', () => {
-    render(<QuickAddDialog open={false} onOpenChange={mockOnOpenChange} />, { wrapper });
-    expect(screen.queryByPlaceholderText(/Type something quick/i)).toBeNull();
-  });
+  it('should save the chosen due time, column and priority', async () => {
+    const { user, title } = await setup();
 
-  describe('Parsing Logic', () => {
-    it('should parse successfully and open TaskDialog', async () => {
-      const mockParseResult = {
-        action: 'create_task',
-        data: { title: 'Parsed Task', priority: 'high' }
-      };
-      mockPost.mockResolvedValue({ data: mockParseResult, error: null });
+    await user.type(title, 'Pay the rent');
+    await user.click(screen.getByRole('button', { name: 'Tonight 8 PM' }));
+    await user.selectOptions(screen.getByLabelText('Board and column'), 'c3');
+    await user.selectOptions(screen.getByLabelText('Priority'), 'high');
+    await user.click(screen.getByRole('button', { name: /^Add task/ }));
 
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<QuickAddDialog open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
-
-      const input = screen.getByPlaceholderText(/Type something quick/i);
-      await user.type(input, 'Buy milk');
-      await user.click(screen.getByText(/Open Task Dialog/i));
-
-      await waitFor(() => {
-        expect(mockPost).toHaveBeenCalledWith(
-          expect.objectContaining({
-            command: expect.stringContaining('Buy milk')
-          })
-        );
-      });
-
-      await waitFor(() => {
-        expect(screen.getByTestId('task-dialog')).toBeTruthy();
-      });
-    });
-
-    it('should handle API errors by using raw input', async () => {
-      mockPost.mockResolvedValue({ data: null, error: { message: 'Fail' } });
-
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<QuickAddDialog open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
-
-      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'Raw Task');
-      await user.click(screen.getByText(/Open Task Dialog/i));
-
-      await waitFor(() => {
-        expect(mockToast).toHaveBeenCalledWith(
-          expect.stringContaining('Failed to parse'),
-          expect.anything()
-        );
-        expect(screen.getByTestId('task-dialog')).toHaveAttribute('data-title', 'Raw Task');
-      });
-    });
-
-    it('should handle unmanaged actions by using parsing fallback', async () => {
-      // API returns something valid but unknown action
-      mockPost.mockResolvedValue({
-        data: { action: 'unknown_action', data: {} },
-        error: null
-      });
-
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<QuickAddDialog open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
-
-      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'Fallback Task');
-      await user.click(screen.getByText(/Open Task Dialog/i));
-
-      await waitFor(() => {
-        expect(screen.getByTestId('task-dialog')).toHaveAttribute('data-title', 'Fallback Task');
-      });
-    });
-  });
-
-  describe('With a parent that closes the dialog', () => {
-    it('should still open the task dialog with the parsed task', async () => {
-      mockPost.mockResolvedValue({
-        data: { action: 'create_task', data: { title: 'Buy milk' } },
-        error: null
-      });
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<Harness />, { wrapper });
-
-      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'buy milk{Enter}');
-
-      await waitFor(() =>
-        expect(screen.getByTestId('task-dialog')).toHaveAttribute('data-title', 'Buy milk')
-      );
-      expect(screen.queryByPlaceholderText(/Type something quick/i)).toBeNull();
-    });
-
-    it('should use the typed text when the parser falls back to the inbox', async () => {
-      mockPost.mockResolvedValue({
-        data: { action: 'create_inbox_item', data: { title: 'Add task: buy milk' } },
-        error: null
-      });
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<Harness />, { wrapper });
-
-      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'buy milk{Enter}');
-
-      await waitFor(() =>
-        expect(screen.getByTestId('task-dialog')).toHaveAttribute('data-title', 'buy milk')
-      );
-    });
-
-    it('should not open the task dialog after a cancelled parse', async () => {
-      const parse = createDeferred();
-      mockPost.mockReturnValue(parse.promise);
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<Harness />, { wrapper });
-
-      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'buy milk{Enter}');
-      await user.click(screen.getByText('Close from outside'));
-      parse.resolve({ data: { action: 'create_task', data: { title: 'Buy milk' } }, error: null });
-      await new Promise((resolve) => setTimeout(resolve, 200));
-
-      expect(screen.queryByTestId('task-dialog')).toBeNull();
-    });
-
-    it('should save every field the task dialog submits', async () => {
-      mockPost.mockResolvedValue({
-        data: {
-          action: 'create_task',
-          data: {
-            title: 'Check docs',
-            deadline: '2026-12-28T15:00:00+09:00',
-            labels: ['docs', 'review'],
-            link: 'https://example.com',
-            columnId: 'col-1'
-          }
-        },
-        error: null
-      });
-      mockTaskPost.mockResolvedValue({ data: { id: 't1' }, error: null });
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<Harness />, { wrapper });
-
-      await user.type(
-        screen.getByPlaceholderText(/Type something quick/i),
-        'check docs https://example.com{Enter}'
-      );
-      await user.click(await screen.findByText('Submit Task'));
-
-      await waitFor(() =>
-        expect(mockTaskPost).toHaveBeenCalledWith({
-          title: 'Check docs',
-          description: '',
-          dueDate: '2026-12-28T15:00:00+09:00',
-          priority: 'medium',
-          labels: ['docs', 'review'],
-          subtasks: [],
-          columnId: 'col-1',
-          space: 'work',
-          reminderMinutesBefore: 60,
-          recurringPattern: null,
-          recurringEndDate: null,
-          link: 'https://example.com'
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          dueDate: '2026-12-24T11:00:00.000Z',
+          columnId: 'c3',
+          priority: 'high'
         })
-      );
-    });
+      )
+    );
   });
 
-  describe('Task Submission', () => {
-    it('should submit task via TaskDialog', async () => {
-      // Setup: get to TaskDialog state first
-      mockPost.mockResolvedValue({
-        data: { action: 'create_task', data: { title: 'Submitted Task' } },
-        error: null
-      });
-      mockTaskPost.mockResolvedValue({ data: { id: 't1' }, error: null });
+  it('should save without a date once the chosen due time is tapped again', async () => {
+    const { user, title } = await setup();
 
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<QuickAddDialog open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
+    await user.type(title, 'Someday');
+    await user.click(screen.getByRole('button', { name: 'Tomorrow 9 AM' }));
+    await user.click(screen.getByRole('button', { name: /^Add task/ }));
 
-      // Trigger parsing
-      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'Submitted Task');
-      await user.click(screen.getByText(/Open Task Dialog/i));
-
-      await waitFor(() => expect(screen.getByTestId('task-dialog')).toBeTruthy());
-
-      // Click mocked submit
-      await user.click(screen.getByText('Submit Task'));
-
-      await waitFor(() => {
-        expect(mockTaskPost).toHaveBeenCalledWith(
-          expect.objectContaining({
-            title: 'Submitted Task',
-            priority: 'medium',
-            labels: []
-          })
-        );
-        expect(mockToast).toHaveBeenCalledWith(
-          expect.stringMatching(/success/i),
-          expect.anything()
-        );
-      });
-    });
-
-    it('should handle submission errors', async () => {
-      // Setup: get to TaskDialog state
-      mockPost.mockResolvedValue({
-        data: { action: 'create_task', data: { title: 'Failed Task' } },
-        error: null
-      });
-      mockTaskPost.mockResolvedValue({ data: null, error: 'Create Failed' }); // Error
-
-      const user = userEvent.setup({ pointerEventsCheck: 0 });
-      render(<QuickAddDialog open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
-
-      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'Failed Task');
-      await user.click(screen.getByText(/Open Task Dialog/i));
-      await waitFor(() => expect(screen.getByTestId('task-dialog')).toBeTruthy());
-
-      await user.click(screen.getByText('Submit Task'));
-
-      await waitFor(() => {
-        expect(mockToast).toHaveBeenCalledWith(expect.stringMatching(/failed/i), expect.anything());
-      });
-    });
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ dueDate: null }))
+    );
   });
 
-  it('should handle enter key to submit', async () => {
-    const mockParseResult = { action: 'create_task', data: { title: 'Keyboard Task' } };
-    mockPost.mockResolvedValue({
-      data: mockParseResult,
+  it('should save a custom date without a time as an all-day task', async () => {
+    const { user, title } = await setup();
+
+    await user.type(title, 'New year');
+    await user.click(screen.getByRole('button', { name: 'Custom' }));
+    fireEvent.change(screen.getByLabelText('Due date'), { target: { value: '2027-01-01' } });
+    fireEvent.change(screen.getByLabelText(/Due time/), { target: { value: '' } });
+    await user.click(screen.getByRole('button', { name: /^Add task/ }));
+
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({ dueDate: '2026-12-31T15:00:00.000Z' })
+      )
+    );
+  });
+
+  it('should keep the dialog and say why when saving fails', async () => {
+    mockCreate.mockResolvedValue({
+      data: null,
+      error: { value: { error: 'Create a board first.' } }
+    });
+    const { user, title } = await setup();
+
+    await user.type(title, 'Buy milk{Enter}');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Create a board first.');
+    expect(title).toHaveValue('Buy milk');
+    expect(screen.getByRole('button', { name: /^Add task/ })).toBeEnabled();
+  });
+
+  it('should not save twice while the first request runs', async () => {
+    mockCreate.mockReturnValue(new Promise(() => {}));
+    const { user, title } = await setup();
+
+    await user.type(title, 'Once{Enter}{Enter}');
+
+    expect(mockCreate).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('button', { name: /Add task/ })).toBeDisabled();
+  });
+
+  it('should fill the fields from the text and save everything it found', async () => {
+    mockCommand.mockResolvedValue({
+      data: {
+        action: 'create_task',
+        data: {
+          title: 'Check docs',
+          deadline: '2026-12-28T06:00:00.000Z',
+          priority: 'urgent',
+          columnId: 'c3',
+          labels: ['docs'],
+          link: 'https://example.com'
+        }
+      },
       error: null
     });
+    const { user, title } = await setup();
 
-    const user = userEvent.setup({ pointerEventsCheck: 0 });
-    render(<QuickAddDialog open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
+    await user.type(title, 'urgent check docs https://example.com monday 3pm');
+    await user.click(screen.getByRole('button', { name: 'Fill from text' }));
 
-    const input = screen.getByPlaceholderText(/Type something quick/i);
-    await user.type(input, 'Keyboard Task');
-    await user.keyboard('{Enter}');
+    await waitFor(() => expect(title).toHaveValue('Check docs'));
+    expect(screen.getByLabelText('Due date')).toHaveValue('2026-12-28');
+    expect(screen.getByLabelText(/Due time/)).toHaveValue('15:00');
+    expect(screen.getByText(/Also filled: link https:\/\/example.com · labels docs/)).toBeTruthy();
 
-    await waitFor(() => {
-      expect(mockPost).toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /^Add task/ }));
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith({
+        title: 'Check docs',
+        priority: 'urgent',
+        columnId: 'c3',
+        dueDate: '2026-12-28T06:00:00.000Z',
+        labels: ['docs'],
+        link: 'https://example.com',
+        space: 'personal'
+      })
+    );
+  });
+
+  it('should change nothing when the text cannot be read', async () => {
+    mockCommand.mockResolvedValue({
+      data: { action: 'create_inbox_item', data: { title: 'Add task: hmm' }, understood: false },
+      error: null
     });
+    const { user, title } = await setup();
+
+    await user.type(title, 'hmm');
+    await user.click(screen.getByRole('button', { name: 'Fill from text' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Nothing was changed');
+    expect(title).toHaveValue('hmm');
+  });
+
+  it('should carry the entered values into all options and save from there', async () => {
+    const { user, title } = await setup();
+
+    await user.type(title, 'Plan the trip');
+    await user.click(screen.getByRole('button', { name: 'More options' }));
+
+    expect(await screen.findByRole('form', { name: 'All options' })).toBeTruthy();
+    expect(screen.getByDisplayValue('Plan the trip')).toBeTruthy();
+    await user.click(screen.getByText('Create Task'));
+
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Plan the trip',
+          columnId: 'c1',
+          dueDate: '2026-12-25T00:00:00.000Z',
+          space: 'personal'
+        })
+      )
+    );
   });
 });
