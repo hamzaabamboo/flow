@@ -11,8 +11,6 @@ export const useBoards = (space?: Space) => {
   const query = useQuery({
     queryKey: ['boards', space],
     queryFn: async (): Promise<Board[]> => {
-      console.log('[useBoards] Fetching boards for space:', space);
-
       const { data, error } = await api.api.boards.get({
         query: space ? { space } : undefined
       });
@@ -29,7 +27,6 @@ export const useBoards = (space?: Space) => {
         throw new Error(`Failed to fetch boards: ${error.status}`);
       }
 
-      console.log('[useBoards] Received boards:', data?.length ?? 0);
       return (data ?? []) as Board[];
     },
     retry: (failureCount, error) => {

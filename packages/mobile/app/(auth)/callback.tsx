@@ -16,11 +16,8 @@ export default function CallbackScreen() {
   const [timeoutReached, setTimeoutReached] = useState(false);
 
   useEffect(() => {
-    console.log('[Callback] Screen mounted, auth state:', isAuthenticated);
-
     // Check auth state immediately
     if (isAuthenticated) {
-      console.log('[Callback] Already authenticated, redirecting to tabs');
       router.replace('/(tabs)');
       return;
     }
@@ -28,10 +25,8 @@ export default function CallbackScreen() {
     // Give expo-auth-session time to complete (up to 5 seconds)
     const checkInterval = setInterval(() => {
       const currentAuthState = useAuthStore.getState().isAuthenticated;
-      console.log('[Callback] Checking auth state:', currentAuthState);
 
       if (currentAuthState) {
-        console.log('[Callback] Auth completed, redirecting to tabs');
         clearInterval(checkInterval);
         router.replace('/(tabs)');
       }
@@ -43,7 +38,6 @@ export default function CallbackScreen() {
       const finalAuthState = useAuthStore.getState().isAuthenticated;
 
       if (!finalAuthState) {
-        console.log('[Callback] Timeout reached, auth not completed');
         setTimeoutReached(true);
       }
     }, 5000);
@@ -55,7 +49,6 @@ export default function CallbackScreen() {
   }, [router, isAuthenticated]);
 
   const handleRetry = () => {
-    console.log('[Callback] Retrying login...');
     router.replace('/(auth)/login');
   };
 

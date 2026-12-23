@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import * as SecureStore from 'expo-secure-store';
 import { refreshAccessToken, revokeToken, type HamAuthTokens } from '@/auth/hamauth';
 
+export type RefreshResult = 'refreshed' | 'rejected' | 'unreachable';
+
 interface AuthState {
   accessToken: string | null;
   refreshToken: string | null;
@@ -12,8 +14,7 @@ interface AuthState {
   setTokens: (tokens: HamAuthTokens, userInfo?: { email: string; name?: string }) => Promise<void>;
   loadTokens: () => Promise<void>;
   logout: () => Promise<void>;
-  refreshAccessToken: () => Promise<boolean>;
-  checkAndRefreshToken: () => Promise<boolean>;
+  refreshAccessToken: () => Promise<RefreshResult>;
 }
 
 const STORAGE_KEYS = {
@@ -24,6 +25,38 @@ const STORAGE_KEYS = {
   TOKEN_EXPIRY: 'token_expiry'
 };
 
+const REFUSED_REFRESH_CODES = new Set([
+  'invalid_grant',
+  'invalid_client',
+  'invalid_request',
+  'unauthorized_client'
+]);
+
+const SIGNED_OUT = {
+  accessToken: null,
+  refreshToken: null,
+  isAuthenticated: false,
+  isLoading: false,
+  userEmail: null,
+  userName: null
+};
+
+const storeTokens = async (tokens: HamAuthTokens) => {
+  await SecureStore.setItemAsync(STORAGE_KEYS.ACCESS_TOKEN, tokens.accessToken);
+  if (tokens.refreshToken) {
+    await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, tokens.refreshToken);
+  }
+  if (tokens.expiresIn) {
+    const expiryTime = Date.now() + tokens.expiresIn * 1000;
+    await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN_EXPIRY, expiryTime.toString());
+  }
+};
+
+const clearStoredTokens = () =>
+  Promise.all(Object.values(STORAGE_KEYS).map((key) => SecureStore.deleteItemAsync(key)));
+
+let pendingRefresh: Promise<RefreshResult> | null = null;
+
 export const useAuthStore = create<AuthState>((set, get) => ({
   accessToken: null,
   refreshToken: null,
@@ -33,54 +66,27 @@ export const useAuthStore = create<AuthState>((set, get) => ({
   userName: null,
 
   setTokens: async (tokens: HamAuthTokens, userInfo?: { email: string; name?: string }) => {
-    try {
-      console.log('[AuthStore] Setting tokens...', {
-        userEmail: userInfo?.email,
-        expiresIn: tokens.expiresIn
-      });
-      // Store access token
-      await SecureStore.setItemAsync(STORAGE_KEYS.ACCESS_TOKEN, tokens.accessToken);
+    await storeTokens(tokens);
 
-      // Store refresh token if available
-      if (tokens.refreshToken) {
-        await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, tokens.refreshToken);
+    if (userInfo) {
+      await SecureStore.setItemAsync(STORAGE_KEYS.USER_EMAIL, userInfo.email);
+      if (userInfo.name) {
+        await SecureStore.setItemAsync(STORAGE_KEYS.USER_NAME, userInfo.name);
       }
-
-      // Store token expiry time (current time + expiresIn seconds)
-      if (tokens.expiresIn) {
-        const expiryTime = Date.now() + tokens.expiresIn * 1000;
-        await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN_EXPIRY, expiryTime.toString());
-        console.log('[AuthStore] Token will expire at:', new Date(expiryTime).toISOString());
-      }
-
-      // Store user info if provided
-      if (userInfo) {
-        await SecureStore.setItemAsync(STORAGE_KEYS.USER_EMAIL, userInfo.email);
-        if (userInfo.name) {
-          await SecureStore.setItemAsync(STORAGE_KEYS.USER_NAME, userInfo.name);
-        }
-      }
-
-      set({
-        accessToken: tokens.accessToken,
-        refreshToken: tokens.refreshToken || null,
-        isAuthenticated: true,
-        isLoading: false,
-        userEmail: userInfo?.email || null,
-        userName: userInfo?.name || null
-      });
-      console.log('[AuthStore] Tokens saved successfully, isAuthenticated: true, isLoading: false');
-    } catch (error) {
-      console.error('[AuthStore] Failed to store tokens:', error);
-      throw error;
     }
+
+    set({
+      accessToken: tokens.accessToken,
+      refreshToken: tokens.refreshToken || null,
+      isAuthenticated: true,
+      isLoading: false,
+      userEmail: userInfo?.email || null,
+      userName: userInfo?.name || null
+    });
   },
 
   loadTokens: async () => {
     try {
-      console.log('[AuthStore] Loading tokens from SecureStore...');
-      set({ isLoading: true });
-
       const [accessToken, refreshToken, userEmail, userName, tokenExpiry] = await Promise.all([
         SecureStore.getItemAsync(STORAGE_KEYS.ACCESS_TOKEN),
         SecureStore.getItemAsync(STORAGE_KEYS.REFRESH_TOKEN),
@@ -89,158 +95,53 @@ export const useAuthStore = create<AuthState>((set, get) => ({
         SecureStore.getItemAsync(STORAGE_KEYS.TOKEN_EXPIRY)
       ]);
 
-      // Check if token is expired
-      const isExpired = tokenExpiry ? Date.now() > parseInt(tokenExpiry) : false;
-      console.log('[AuthStore] Token status:', {
-        hasAccessToken: !!accessToken,
-        hasRefreshToken: !!refreshToken,
-        isExpired,
-        expiresAt: tokenExpiry ? new Date(parseInt(tokenExpiry)).toISOString() : 'unknown',
-        userEmail
-      });
-
-      // If token is expired and we have a refresh token, refresh in background
-      if (isExpired && refreshToken) {
-        console.log('[AuthStore] Token expired, will refresh in background');
-        // Set auth state immediately to unblock UI, then refresh in background
-        const isAuthenticated = !!accessToken;
-        set({
-          accessToken,
-          refreshToken,
-          isAuthenticated,
-          isLoading: false,
-          userEmail,
-          userName
-        });
-
-        // Refresh token in background without blocking
-        const { refreshAccessToken } = get();
-        refreshAccessToken()
-          .then((refreshed) => {
-            if (!refreshed) {
-              console.log('[AuthStore] Background token refresh failed, clearing auth state');
-              set({
-                accessToken: null,
-                refreshToken: null,
-                isAuthenticated: false,
-                isLoading: false,
-                userEmail: null,
-                userName: null
-              });
-            }
-            return refreshed;
-          })
-          .catch((error) => {
-            console.error('[AuthStore] Background token refresh error:', error);
-          });
+      const isExpired = tokenExpiry ? Date.now() > parseInt(tokenExpiry, 10) : false;
+      if (!accessToken || (isExpired && !refreshToken)) {
+        set(SIGNED_OUT);
         return;
       }
 
-      // If token is expired and no refresh token, clear auth
-      if (isExpired) {
-        console.log('[AuthStore] Token expired with no refresh token, clearing auth');
-        set({
-          accessToken: null,
-          refreshToken: null,
-          isAuthenticated: false,
-          isLoading: false,
-          userEmail: null,
-          userName: null
-        });
-        return;
-      }
-
-      const isAuthenticated = !!accessToken;
       set({
         accessToken,
         refreshToken,
-        isAuthenticated,
+        isAuthenticated: true,
         isLoading: false,
         userEmail,
         userName
       });
+
+      if (isExpired) void get().refreshAccessToken();
     } catch (error) {
       console.error('[AuthStore] Failed to load tokens:', error);
-      set({
-        accessToken: null,
-        refreshToken: null,
-        isAuthenticated: false,
-        isLoading: false,
-        userEmail: null,
-        userName: null
-      });
+      set(SIGNED_OUT);
     }
   },
 
-  refreshAccessToken: async () => {
-    const { refreshToken: storedRefreshToken } = get();
+  refreshAccessToken: () => {
+    const refresh = async (): Promise<RefreshResult> => {
+      const { refreshToken: storedRefreshToken } = get();
+      if (!storedRefreshToken) return 'rejected';
 
-    if (!storedRefreshToken) {
-      console.error('[AuthStore] No refresh token available');
-      return false;
-    }
-
-    try {
-      console.log('[AuthStore] Refreshing access token...');
-      const newTokens = await refreshAccessToken(storedRefreshToken);
-
-      if (!newTokens) {
-        console.error('[AuthStore] Failed to refresh token - no tokens returned');
-        return false;
+      try {
+        const tokens = await refreshAccessToken(storedRefreshToken);
+        await storeTokens(tokens);
+        set({
+          accessToken: tokens.accessToken,
+          refreshToken: tokens.refreshToken || storedRefreshToken,
+          isAuthenticated: true,
+          isLoading: false
+        });
+        return 'refreshed';
+      } catch (error) {
+        const { code = '' } = error as { code?: string };
+        return REFUSED_REFRESH_CODES.has(code) ? 'rejected' : 'unreachable';
       }
+    };
 
-      // Update stored tokens
-      await SecureStore.setItemAsync(STORAGE_KEYS.ACCESS_TOKEN, newTokens.accessToken);
-      if (newTokens.refreshToken) {
-        await SecureStore.setItemAsync(STORAGE_KEYS.REFRESH_TOKEN, newTokens.refreshToken);
-      }
-
-      // Update expiry time
-      if (newTokens.expiresIn) {
-        const expiryTime = Date.now() + newTokens.expiresIn * 1000;
-        await SecureStore.setItemAsync(STORAGE_KEYS.TOKEN_EXPIRY, expiryTime.toString());
-        console.log('[AuthStore] New token will expire at:', new Date(expiryTime).toISOString());
-      }
-
-      set({
-        accessToken: newTokens.accessToken,
-        refreshToken: newTokens.refreshToken || storedRefreshToken,
-        isAuthenticated: true,
-        isLoading: false
-      });
-
-      console.log('[AuthStore] Token refreshed successfully');
-      return true;
-    } catch (error) {
-      console.error('[AuthStore] Error refreshing access token:', error);
-      return false;
-    }
-  },
-
-  checkAndRefreshToken: async () => {
-    const tokenExpiry = await SecureStore.getItemAsync(STORAGE_KEYS.TOKEN_EXPIRY);
-
-    if (!tokenExpiry) {
-      console.log('[AuthStore] No token expiry found, attempting refresh anyway');
-      const { refreshAccessToken } = get();
-      return await refreshAccessToken();
-    }
-
-    const expiryTime = parseInt(tokenExpiry);
-    const now = Date.now();
-    const timeUntilExpiry = expiryTime - now;
-
-    // If token is expired or expires in less than 5 minutes, refresh it
-    if (timeUntilExpiry < 5 * 60 * 1000) {
-      console.log('[AuthStore] Token expired or expiring soon, refreshing...', {
-        timeUntilExpiry: Math.round(timeUntilExpiry / 1000) + 's'
-      });
-      const { refreshAccessToken } = get();
-      return await refreshAccessToken();
-    }
-
-    console.log('[AuthStore] Token still valid, no refresh needed');
-    return true;
+    pendingRefresh ??= refresh().finally(() => {
+      pendingRefresh = null;
+    });
+    return pendingRefresh;
   },
 
   logout: async () => {
@@ -254,37 +155,17 @@ export const useAuthStore = create<AuthState>((set, get) => ({
       await revokeToken(storedRefreshToken);
     }
 
-    // Clear all stored data
-    await Promise.all([
-      SecureStore.deleteItemAsync(STORAGE_KEYS.ACCESS_TOKEN),
-      SecureStore.deleteItemAsync(STORAGE_KEYS.REFRESH_TOKEN),
-      SecureStore.deleteItemAsync(STORAGE_KEYS.TOKEN_EXPIRY),
-      SecureStore.deleteItemAsync(STORAGE_KEYS.USER_EMAIL),
-      SecureStore.deleteItemAsync(STORAGE_KEYS.USER_NAME)
-    ]);
-
-    set({
-      accessToken: null,
-      refreshToken: null,
-      isAuthenticated: false,
-      isLoading: false,
-      userEmail: null,
-      userName: null
-    });
+    await clearStoredTokens();
+    set(SIGNED_OUT);
   }
 }));
 
 // Helper function for API client
 export const getStoredAccessToken = async (): Promise<string | null> => {
   try {
-    const token = await SecureStore.getItemAsync(STORAGE_KEYS.ACCESS_TOKEN);
-    console.log(
-      '[getStoredAccessToken] Token retrieved:',
-      token ? `${token.substring(0, 20)}...` : 'NULL'
-    );
-    return token;
+    return await SecureStore.getItemAsync(STORAGE_KEYS.ACCESS_TOKEN);
   } catch (error) {
-    console.error('[getStoredAccessToken] Error:', error);
+    console.error('[AuthStore] Failed to read the access token:', error);
     return null;
   }
 };

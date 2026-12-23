@@ -15,8 +15,6 @@ export const useTaskDetail = (taskId: string | undefined) => {
         throw new Error('Task ID is required');
       }
 
-      console.log('[useTaskDetail] Fetching task:', taskId);
-
       const { data, error } = await api.api.tasks[taskId].get();
 
       if (error) {
@@ -31,7 +29,6 @@ export const useTaskDetail = (taskId: string | undefined) => {
         throw new Error(`Failed to fetch task: ${error.status}`);
       }
 
-      console.log('[useTaskDetail] Received task:', data);
       return data as Task;
     },
     enabled: !!taskId,
