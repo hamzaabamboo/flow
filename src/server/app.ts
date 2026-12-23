@@ -3,11 +3,10 @@ import { Elysia } from 'elysia';
 import { cors } from '@elysiajs/cors';
 import { staticPlugin } from '@elysiajs/static';
 import { cookie as cookiePlugin } from '@elysiajs/cookie';
-import { jwt as jwtPlugin } from '@elysiajs/jwt';
 import { wrap } from '@bogeychan/elysia-logger';
 import { renderPage } from 'vike/server';
 import { connect } from 'elysia-connect-middleware';
-import { eq, sql } from 'drizzle-orm';
+import { sql } from 'drizzle-orm';
 
 import { db } from './db';
 import { handleRequestError } from './error-handler';
@@ -31,6 +30,7 @@ import { apiTokensRoutes } from './routes/api-tokens';
 import { externalCalendarsRoutes } from './routes/external-calendars';
 import { notesRoutes } from './routes/notes';
 import { oidcAuth } from './auth/oidc';
+import { readSessionUser, sessionCookie, sessionJwt } from './auth/session';
 import { cronJobs } from './cron';
 import { users } from 'drizzle/schema';
 
@@ -74,12 +74,7 @@ const app = _app
     })
   )
   .use(cookiePlugin())
-  .use(
-    jwtPlugin({
-      name: 'jwt',
-      secret: process.env.JWT_SECRET || 'your-secret-key'
-    })
-  )
+  .use(sessionJwt())
   .state('db', db)
   // OAuth/OIDC auth routes (public)
   .use(oidcAuth)
@@ -191,66 +186,18 @@ const app = _app
   })
   // Catch-all route for SSR (must be last)
   .get('/*', async ({ request, cookie, jwt }) => {
-    // Check for authentication and add user to pageContext
-    let user = null;
-    let token = cookie.auth.value;
+    let user = await readSessionUser(cookie.auth.value, jwt, db);
 
-    // Auto-login in development if no token
-    if (!token && !isProduction) {
-      logger.info('No auth token found - auto-logging in as first user (development mode)');
-
-      // Get the first user from database
+    // Auto-login in development if no session
+    if (!user && !isProduction) {
       const [firstUser] = await db.select().from(users).limit(1);
 
       if (firstUser) {
-        // Create JWT token for this user
-        const autoToken = await jwt.sign({
-          userId: firstUser.id,
-          email: firstUser.email,
-          name: firstUser.name
-        });
-
-        // Set cookie
-        cookie.auth.set({
-          value: autoToken,
-          httpOnly: true,
-          secure: false, // Development
-          sameSite: 'lax',
-          maxAge: 30 * 86400, // 30 days
-          path: '/'
-        });
-
+        user = { id: firstUser.id, email: firstUser.email, name: firstUser.name };
+        cookie.auth.set(
+          sessionCookie(await jwt.sign({ userId: user.id, email: user.email, name: user.name }))
+        );
         logger.info(`Auto-logged in as: ${firstUser.email}`);
-
-        user = {
-          id: firstUser.id,
-          email: firstUser.email,
-          name: firstUser.name
-        };
-
-        token = autoToken;
-      }
-    }
-
-    if (token && !user) {
-      try {
-        const payload = await jwt.verify(token as string);
-        if (payload) {
-          const [dbUser] = await db
-            .select()
-            .from(users)
-            .where(eq(users.id, payload.userId as string));
-
-          if (dbUser) {
-            user = {
-              id: dbUser.id,
-              email: dbUser.email,
-              name: dbUser.name
-            };
-          }
-        }
-      } catch {
-        // Invalid token, continue as unauthenticated
       }
     }
 

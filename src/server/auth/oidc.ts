@@ -1,10 +1,10 @@
 import { createHash, randomBytes } from 'crypto';
 import { Elysia, t } from 'elysia';
-import { jwt as jwtPlugin } from '@elysiajs/jwt';
-import { eq } from 'drizzle-orm';
 import { db as database } from '../db';
-import { users } from '../../../drizzle/schema';
+import { HTTPError } from '../utils/errors';
+import { resolveHamAuthUser } from './accounts';
 import { HAMAUTH_CONFIG, validateHamAuthToken } from './hamauth-utils';
+import { readSessionUser, sessionCookie, sessionJwt } from './session';
 
 // OIDC configuration for web login flow
 const OIDC_CONFIG = {
@@ -22,30 +22,41 @@ function generatePKCE() {
   return { verifier, challenge };
 }
 
-// OAuth state store (in production, use Redis or database)
-const stateStore = new Map<string, { verifier: string; space: string; returnUrl: string }>();
+const LOGIN_MAX_AGE_SECONDS = 10 * 60;
+const LOCAL_ORIGIN = 'http://hamflow.local';
+
+export function toLocalPath(returnUrl: string): string {
+  if (!URL.canParse(returnUrl, LOCAL_ORIGIN)) return '/';
+
+  const { origin, pathname, search, hash } = new URL(returnUrl, LOCAL_ORIGIN);
+  return origin === LOCAL_ORIGIN ? `${pathname.replace(/^\/+/, '/')}${search}${hash}` : '/';
+}
 
 export const oidcAuth = new Elysia()
   .decorate('db', database)
-  .use(
-    jwtPlugin({
-      name: 'jwt',
-      secret: process.env.JWT_SECRET || 'your-secret-key',
-      exp: '7d'
-    })
-  )
+  .use(sessionJwt())
   // Initiate OAuth flow
   .get(
     '/api/auth/login',
-    ({ query, set, cookie: _cookie }) => {
+    async ({ query, set, cookie, jwt }) => {
       const { space = 'work', returnUrl = '/' } = query;
 
       // Generate state and PKCE
       const state = randomBytes(16).toString('base64url');
       const { verifier, challenge } = generatePKCE();
 
-      // Store state data
-      stateStore.set(state, { verifier, space, returnUrl });
+      cookie.oidc_login.set({
+        ...sessionCookie(
+          await jwt.sign({
+            state,
+            verifier,
+            space,
+            returnUrl: toLocalPath(returnUrl),
+            exp: `${LOGIN_MAX_AGE_SECONDS}s`
+          })
+        ),
+        maxAge: LOGIN_MAX_AGE_SECONDS
+      });
 
       // Build authorization URL
       const params = new URLSearchParams({
@@ -82,15 +93,13 @@ export const oidcAuth = new Elysia()
         return { error: 'Missing code or state' };
       }
 
-      // Verify state
-      const stateData = stateStore.get(state);
-      if (!stateData) {
+      const pendingLogin = await jwt.verify(cookie.oidc_login.value as string | undefined);
+      cookie.oidc_login.remove();
+
+      if (!pendingLogin || pendingLogin.state !== state) {
         set.status = 400;
         return { error: 'Invalid state' };
       }
-
-      stateStore.delete(state);
-      const { verifier, space, returnUrl } = stateData;
 
       try {
         // Exchange code for tokens
@@ -105,7 +114,7 @@ export const oidcAuth = new Elysia()
             redirect_uri: OIDC_CONFIG.redirectUri,
             client_id: OIDC_CONFIG.clientId,
             client_secret: OIDC_CONFIG.clientSecret,
-            code_verifier: verifier
+            code_verifier: String(pendingLogin.verifier)
           })
         });
 
@@ -122,18 +131,7 @@ export const oidcAuth = new Elysia()
           throw new Error('Failed to fetch user info from HamAuth');
         }
 
-        // Find or create user
-        let [user] = await db.select().from(users).where(eq(users.email, userInfo.email));
-
-        if (!user) {
-          [user] = await db
-            .insert(users)
-            .values({
-              email: userInfo.email,
-              name: userInfo.name || userInfo.email
-            })
-            .returning();
-        }
+        const user = await resolveHamAuthUser(db, userInfo);
 
         // Create JWT token
         const token = await jwt.sign({
@@ -143,27 +141,22 @@ export const oidcAuth = new Elysia()
         });
 
         // Set cookie
-        cookie.auth.set({
-          value: token,
-          httpOnly: true,
-          secure: process.env.NODE_ENV === 'production',
-          sameSite: 'lax',
-          maxAge: 7 * 86400, // 7 days
-          path: '/'
-        });
+        cookie.auth.set(sessionCookie(token));
 
         // Store user preference
         cookie.space.set({
-          value: space,
+          value: String(pendingLogin.space),
           maxAge: 30 * 86400,
           path: '/'
         });
 
         // Redirect to return URL
         set.status = 302;
-        set.headers['Location'] = returnUrl;
+        set.headers['Location'] = toLocalPath(String(pendingLogin.returnUrl));
         return;
       } catch (error) {
+        if (error instanceof HTTPError) throw error;
+
         console.error('OAuth error:', error);
         set.status = 500;
         return { error: 'Authentication failed' };
@@ -179,13 +172,12 @@ export const oidcAuth = new Elysia()
   )
   // Logout
   .post('/api/auth/logout', ({ cookie, set }) => {
-    const token = cookie.auth.value;
     cookie.auth.remove();
+    cookie.ws_token.remove();
 
-    // Build OIDC logout URL
     const logoutUrl = `${OIDC_CONFIG.issuer}/protocol/openid-connect/logout?${new URLSearchParams({
-      post_logout_redirect_uri: process.env.FRONTEND_URL || 'http://localhost:3000',
-      id_token_hint: token as string
+      client_id: OIDC_CONFIG.clientId,
+      post_logout_redirect_uri: process.env.FRONTEND_URL || 'http://localhost:3000'
     })}`;
 
     // Redirect to OIDC logout
@@ -195,78 +187,27 @@ export const oidcAuth = new Elysia()
   })
   // Get current user
   .get('/api/auth/me', async ({ cookie, jwt, db, set }) => {
-    const token = cookie.auth.value;
+    const user = await readSessionUser(cookie.auth.value, jwt, db);
 
-    if (!token) {
+    if (!user) {
       set.status = 401;
       return { error: 'Not authenticated' };
     }
 
-    try {
-      const payload = await jwt.verify(token as string);
-
-      if (!payload) {
-        set.status = 401;
-        return { error: 'Invalid token' };
-      }
-
-      // Get fresh user data
-      const [user] = await db
-        .select()
-        .from(users)
-        .where(eq(users.id, payload.userId as string));
-
-      if (!user) {
-        set.status = 401;
-        return { error: 'User not found' };
-      }
-
-      return {
-        id: user.id,
-        email: user.email,
-        name: user.name
-      };
-    } catch {
-      set.status = 401;
-      return { error: 'Invalid token' };
-    }
+    return user;
   })
   // Refresh token
-  .post('/api/auth/refresh', async ({ cookie, jwt, set }) => {
-    const token = cookie.auth.value;
+  .post('/api/auth/refresh', async ({ cookie, jwt, db, set }) => {
+    const user = await readSessionUser(cookie.auth.value, jwt, db);
 
-    if (!token) {
+    if (!user) {
       set.status = 401;
       return { error: 'Not authenticated' };
     }
 
-    try {
-      const payload = await jwt.verify(token as string);
+    cookie.auth.set(
+      sessionCookie(await jwt.sign({ userId: user.id, email: user.email, name: user.name }))
+    );
 
-      if (!payload) {
-        set.status = 401;
-        return { error: 'Invalid token' };
-      }
-
-      // Issue new token
-      const newToken = await jwt.sign({
-        userId: payload.userId,
-        email: payload.email,
-        name: payload.name
-      });
-
-      cookie.auth.set({
-        value: newToken,
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'lax',
-        maxAge: 7 * 86400,
-        path: '/'
-      });
-
-      return { success: true };
-    } catch {
-      set.status = 401;
-      return { error: 'Invalid token' };
-    }
+    return { success: true };
   });

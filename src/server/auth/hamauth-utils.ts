@@ -50,8 +50,8 @@ export async function validateHamAuthToken(accessToken: string): Promise<HamAuth
     const userInfo = (await userInfoResponse.json()) as HamAuthUserInfo;
 
     // Basic validation
-    if (!userInfo.email) {
-      console.error('HamAuth userinfo missing email');
+    if (!userInfo.email || !userInfo.sub) {
+      console.error('HamAuth userinfo missing email or subject');
       return null;
     }
 
