@@ -88,15 +88,10 @@ export const oidcAuth = new Elysia()
     async ({ query, set, cookie, db, jwt }) => {
       const { code, state } = query;
 
-      if (!code || !state) {
-        set.status = 400;
-        return { error: 'Missing code or state' };
-      }
-
       const pendingLogin = await jwt.verify(cookie.oidc_login.value as string | undefined);
 
-      // Signing in from a second tab replaces the cookie, so the first tab starts again
-      if (!pendingLogin || pendingLogin.state !== state) {
+      // A refused sign-in has no code. A second tab replaces the cookie, so the first starts again
+      if (!code || !state || !pendingLogin || pendingLogin.state !== state) {
         set.status = 302;
         set.headers['Location'] = '/login';
         return;

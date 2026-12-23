@@ -154,7 +154,9 @@ async function start() {
     })
   );
   $('retry').addEventListener('click', async () => {
+    $('retry').disabled = true;
     const { sent, left } = await resend();
+    $('retry').disabled = false;
     say(left ? `Sent ${sent}. ${left} still waiting.` : `Sent ${sent}.`, Boolean(left));
     await showQueue();
   });

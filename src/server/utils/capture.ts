@@ -99,6 +99,6 @@ export async function announceCapturedTask(
   db: Database,
   task: typeof tasks.$inferSelect
 ): Promise<void> {
-  await syncTaskReminders(db, task).catch(() => undefined);
+  await syncTaskReminders(db, task);
   announceTaskChange(task.userId, task.id, 'created', task.columnId);
 }

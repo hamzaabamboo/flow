@@ -60,18 +60,19 @@ export async function keep(item) {
   });
 }
 
+const forget = async (id) =>
+  chrome.storage.local.set({ queue: (await unsent()).filter((item) => item.id !== id) });
+
 export async function resend() {
-  const sent = new Set();
+  let sent = 0;
   for (const item of await unsent()) {
     try {
       await send(item);
-      sent.add(item.id);
+      await forget(item.id);
+      sent += 1;
     } catch {
       // Stays in the queue
     }
   }
-  // Read again: an item may have been added while the others were sent
-  const left = (await unsent()).filter((item) => !sent.has(item.id));
-  await chrome.storage.local.set({ queue: left });
-  return { sent: sent.size, left: left.length };
+  return { sent, left: (await unsent()).length };
 }

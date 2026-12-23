@@ -57,28 +57,33 @@ const recentFailures = new Map<string, { error: unknown; retryAt: number }>();
 
 const toHttpUrl = (url: string) => url.replace(/^webcals?:/i, 'https:');
 
-const readLimited = (response: Response): Promise<string> => {
+const readLimited = (response: Response, stop: AbortController): Promise<string> => {
   let size = 0;
   const limit = new TransformStream<Uint8Array, Uint8Array>({
     transform: (chunk, controller) => {
       size += chunk.byteLength;
-      if (size > MAX_FEED_BYTES) controller.error(new Error('The calendar is larger than 10 MB'));
-      else controller.enqueue(chunk);
+      if (size <= MAX_FEED_BYTES) {
+        controller.enqueue(chunk);
+        return;
+      }
+      controller.error(new Error('The calendar is larger than 10 MB'));
+      stop.abort();
     }
   });
   return new Response(response.body?.pipeThrough(limit)).text();
 };
 
 async function downloadIcal(url: string): Promise<ICalData> {
+  const stop = new AbortController();
   const response = await fetchPublic(toHttpUrl(url), {
     headers: { 'User-Agent': 'HamFlow/1.0' },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT)
+    signal: AbortSignal.any([AbortSignal.timeout(FETCH_TIMEOUT), stop.signal])
   });
   if (!response.ok) {
     throw new Error(`Failed to fetch iCal feed: ${response.status} ${response.statusText}`);
   }
 
-  const data = ical.parseICS(await readLimited(response)) as ICalData;
+  const data = ical.parseICS(await readLimited(response, stop)) as ICalData;
   icalCache.set(url, { data, expiresAt: Date.now() + CACHE_TTL });
   recentFailures.delete(url);
   return data;

@@ -80,7 +80,8 @@ export class ReminderSyncService {
   constructor(private db: Database) {}
 
   /**
-   * Bring the upcoming reminders of one task in line with its saved state
+   * Bring the upcoming reminders of one task in line with its saved state. The task is saved by now
+   * and the hourly job plans it again, so an error here must not make a client repeat the change.
    */
   async syncReminders({ taskId }: ReminderSyncOptions): Promise<void> {
     try {
@@ -92,7 +93,6 @@ export class ReminderSyncService {
       await savePlan(this.db, [taskId], planned, now);
     } catch (error) {
       logger.error(error, `Failed to sync reminders for task ${taskId}`);
-      throw error;
     }
   }
 

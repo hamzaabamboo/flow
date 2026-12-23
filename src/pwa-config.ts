@@ -3,9 +3,11 @@ import { API_CACHE, PAGE_CACHE } from './utils/offline-cache';
 
 const DAY_SECONDS = 60 * 60 * 24;
 
+// Only pages: an old answer about a task could be edited and saved over the current one
+const PAGE_TIMEOUT = { networkTimeoutSeconds: 10 };
+
 const readableOffline = (cacheName: string, maxEntries: number) => ({
   cacheName,
-  networkTimeoutSeconds: 10,
   expiration: { maxEntries, maxAgeSeconds: DAY_SECONDS },
   cacheableResponse: { statuses: [200] }
 });
@@ -18,12 +20,12 @@ export const workboxOptions: VitePWAOptions['workbox'] = {
       urlPattern: ({ request, url }) =>
         request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
       handler: 'NetworkFirst',
-      options: readableOffline(PAGE_CACHE, 30)
+      options: { ...readableOffline(PAGE_CACHE, 30), ...PAGE_TIMEOUT }
     },
     {
       urlPattern: /\/index\.pageContext\.json/,
       handler: 'NetworkFirst',
-      options: readableOffline(PAGE_CACHE, 30)
+      options: { ...readableOffline(PAGE_CACHE, 30), ...PAGE_TIMEOUT }
     },
     {
       urlPattern:

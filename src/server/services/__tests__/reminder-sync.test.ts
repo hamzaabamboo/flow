@@ -129,6 +129,13 @@ describe('ReminderSyncService', () => {
     ]);
   });
 
+  it('does not fail the saved change when the reminders cannot be planned', async () => {
+    const db = {
+      query: { tasks: { findFirst: () => Promise.reject(new Error('database')) } }
+    } as unknown as Database;
+    await expect(new ReminderSyncService(db).syncReminders(options)).resolves.toBeUndefined();
+  });
+
   it('does nothing for a task that no longer exists', async () => {
     const { db, insert } = createDb(undefined);
     await new ReminderSyncService(db).syncReminders(options);

@@ -12,7 +12,7 @@ vi.mock('../hamauth-utils', () => ({
   validateHamAuthToken: vi.fn()
 }));
 
-let issued: Record<string, { value?: unknown }> = {};
+let issued: Record<string, { value?: unknown; maxAge?: number }> = {};
 
 // The test DOM removes Set-Cookie from responses, so cookies are read before they are serialized
 const app = new Elysia()
@@ -57,26 +57,21 @@ describe('HamAuth sign-in', () => {
     expect(claims && claims.exp).toBeTypeOf('number');
   });
 
-  it('refuses a callback that this browser did not start', async () => {
-    const { state } = await startLogin('/');
+  it('starts again after a callback that this browser did not start or the owner refused', async () => {
+    const { state, cookie } = await startLogin('/');
     const other = await startLogin('/');
+    const expectNewStart = async (query: string, sentCookie?: string) => {
+      const response = await send(`/api/auth/callback?${query}`, sentCookie);
+      expect(response.status).toBe(302);
+      expect(response.headers.get('location')).toBe('/login');
+      expect(issued.auth?.value).toBeUndefined();
+      expect(issued.oidc_login?.maxAge).not.toBe(0);
+    };
 
-    const responses = await Promise.all(
-      [undefined, other.cookie].map((cookie) =>
-        send(`/api/auth/callback?code=c&state=${state}`, cookie)
-      )
-    );
-    expect(
-      responses.map(({ status, headers }) => [
-        status,
-        headers.get('location'),
-        headers.get('set-cookie')
-      ])
-    ).toEqual([
-      [302, '/login', null],
-      [302, '/login', null]
-    ]);
-    expect(resolveHamAuthUser).not.toHaveBeenCalled();
+    await expectNewStart(`code=c&state=${state}`);
+    await expectNewStart(`code=c&state=${state}`, other.cookie);
+    await expectNewStart(`error=access_denied&state=${state}`, cookie);
+    expect(fetch).not.toHaveBeenCalled();
   });
 
   it.each([

@@ -173,12 +173,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return created;
       });
 
-      try {
-        await syncTaskReminders(db, newTask);
-      } catch (error) {
-        // The task is saved and the hourly job plans it again. A 500 would make clients create it twice
-        logger.error(error, `Reminders of new task ${newTask.id} were not planned`);
-      }
+      await syncTaskReminders(db, newTask);
       announceTaskChange(user.id, newTask.id, 'created', newTask.columnId);
 
       return {
