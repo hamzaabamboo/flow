@@ -89,7 +89,7 @@ describe('InboxPage Integration', () => {
     render(<InboxPage />, { wrapper });
 
     await waitFor(() => {
-      expect(screen.getByText(/Your inbox is empty!/i)).toBeInTheDocument();
+      expect(screen.getByText('Your work inbox is empty')).toBeInTheDocument();
     });
   });
 
@@ -108,6 +108,35 @@ describe('InboxPage Integration', () => {
       expect(screen.getByText('Inbox Item 1')).toBeInTheDocument();
       expect(screen.getByText('Inbox Item 2')).toBeInTheDocument();
     });
+  });
+
+  it('should offer a retry instead of an empty inbox when loading fails', async () => {
+    mockInboxGet.mockResolvedValueOnce({ data: null, error: { status: 500 } });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(<InboxPage />, { wrapper });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your inbox.');
+    expect(screen.queryByText(/inbox is empty/)).toBeNull();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Your work inbox is empty')).toBeInTheDocument();
+  });
+
+  it('should select and clear an item with its checkbox', async () => {
+    mockInboxGet.mockResolvedValue({
+      data: [{ id: 'i1', title: 'Inbox Item 1', source: null, createdAt: '2026-12-24T01:00:00Z' }],
+      error: null
+    });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(<InboxPage />, { wrapper });
+
+    const checkbox = await screen.findByRole('checkbox', { name: 'Select Inbox Item 1' });
+    await user.click(checkbox);
+    expect(screen.getByText('Move to board (1)')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Clear selection' }));
+    expect(screen.queryByText('Move to board (1)')).toBeNull();
+    expect(document.title).toBe('Inbox · HamFlow');
   });
 
   it('should select items and show bulk actions', async () => {
@@ -131,7 +160,7 @@ describe('InboxPage Integration', () => {
     // Or better, click the text
     await user.click(screen.getByText('Inbox Item 1'));
 
-    expect(screen.getByText('Move to Board (1)')).toBeInTheDocument();
+    expect(screen.getByText('Move to board (1)')).toBeInTheDocument();
     expect(screen.getByText('Delete (1)')).toBeInTheDocument();
   });
 
@@ -170,11 +199,11 @@ describe('InboxPage Integration', () => {
     await waitFor(() => screen.getByText('Inbox Item 1'));
     await user.click(screen.getByText('Inbox Item 1')); // Select
 
-    const moveBtn = screen.getByText(/Move to Board \(1\)/i);
+    const moveBtn = screen.getByText('Move to board (1)');
     await user.click(moveBtn);
 
     // Modal opens
-    await waitFor(() => screen.getByText('Move to Board'));
+    await waitFor(() => screen.getByRole('dialog', { name: 'Move to board' }));
 
     // Select Board/Column. Code pre-selects 'Todo'.
     expect(screen.getByText('Board 1')).toBeInTheDocument();
