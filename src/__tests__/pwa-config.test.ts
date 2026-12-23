@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
-import { API_CACHE, PAGE_CACHE, workboxOptions } from '../pwa-config';
+import { workboxOptions } from '../pwa-config';
+import { API_CACHE, PAGE_CACHE } from '../utils/offline-cache';
 
 const ORIGIN = 'https://hamflow.test';
 

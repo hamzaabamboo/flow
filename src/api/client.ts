@@ -1,5 +1,6 @@
 import { treaty } from '@elysiajs/eden';
 import type { App } from '../server/app';
+import { clearOfflineCopies } from '../utils/offline-cache';
 
 // Get the API URL - in development it's the same origin, in production it should be configured
 const API_URL = typeof window !== 'undefined' ? window.location.origin : 'http://localhost:3000';
@@ -14,6 +15,8 @@ const customFetch = async (url: RequestInfo | URL, init?: RequestInit): Promise<
 
   // If we get a 401, the session is invalid - redirect to login
   if (response.status === 401 && typeof window !== 'undefined') {
+    await clearOfflineCopies();
+
     // Only redirect if we're not already on the login page
     const { pathname, search } = window.location;
     if (!pathname.startsWith('/login')) {

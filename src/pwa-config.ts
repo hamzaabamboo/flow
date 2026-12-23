@@ -1,9 +1,7 @@
 import { VitePWA, type VitePWAOptions } from 'vite-plugin-pwa';
+import { API_CACHE, PAGE_CACHE } from './utils/offline-cache';
 
 const DAY_SECONDS = 60 * 60 * 24;
-
-export const PAGE_CACHE = 'pages';
-export const API_CACHE = 'api-cache';
 
 const readableOffline = (cacheName: string, maxEntries: number) => ({
   cacheName,

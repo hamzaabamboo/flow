@@ -85,6 +85,23 @@ describe('api/client', () => {
     expect(hrefSpy).not.toHaveBeenCalled();
   });
 
+  it.each(['/agenda', '/login'])('should remove offline copies on 401 at %s', async (pathname) => {
+    const remove = vi.fn().mockResolvedValue(true);
+    vi.stubGlobal('caches', { delete: remove });
+    global.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ error: 'Authentication required' }, { status: 401 })
+      ) as unknown as typeof fetch;
+    window.location.pathname = pathname;
+
+    const { error } = await api.api.auth.me.get();
+
+    expect(error?.status).toBe(401);
+    expect(remove.mock.calls).toEqual([['pages'], ['api-cache']]);
+    vi.unstubAllGlobals();
+  });
+
   it('should include credentials: "include" in fetch options', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       status: 200,
