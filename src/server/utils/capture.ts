@@ -15,6 +15,7 @@ export interface CaptureDetails {
 
 const DETAIL_KEYS = ['description', 'priority', 'deadline', 'labels', 'link'] as const;
 const TITLE_LIMIT = 500;
+const LINK_PATTERN = /https?:\/\/[^\s<>"]+/g;
 
 const isFilled = (value: unknown) =>
   Array.isArray(value) ? value.length > 0 : value !== undefined && value !== null && value !== '';
@@ -33,17 +34,31 @@ export function parseCaptureDate(value: unknown): Date | null {
   return Number.isNaN(date.getTime()) ? null : date;
 }
 
-export function splitCaptureText(text: string): { title: string; description?: string } {
-  const content = text.trim();
-  const firstLine = content.split('\n', 1)[0].trim();
-  if (firstLine === content && content.length <= TITLE_LIMIT) return { title: content };
+function findOnlyLink(text: string): string | undefined {
+  const links = new Set(text.match(LINK_PATTERN));
+  if (links.size !== 1) return undefined;
 
-  const title =
-    firstLine.length <= TITLE_LIMIT ? firstLine : `${firstLine.slice(0, TITLE_LIMIT - 1)}…`;
-  return { title, description: content };
+  const [link] = links;
+  return link.includes('(') ? link : link.replace(/[).,;!?]+$/, '');
 }
 
-export function encodeCaptureDetails(data: Record<string, unknown>): string | null {
+export function splitCaptureText(text: string): {
+  title: string;
+  description?: string;
+  link?: string;
+} {
+  const content = text.trim();
+  const link = findOnlyLink(content);
+  const firstLine = content.split('\n', 1)[0].trim();
+  const withoutLink = link && firstLine.endsWith(link) ? firstLine.slice(0, -link.length) : '';
+  const heading = withoutLink.trim() || firstLine;
+  const title = heading.length <= TITLE_LIMIT ? heading : `${heading.slice(0, TITLE_LIMIT - 1)}…`;
+  const isWhole = firstLine === content && title === heading;
+
+  return { title, ...(isWhole ? {} : { description: content }), ...(link && { link }) };
+}
+
+export function encodeCaptureDetails(data: CaptureDetails): string | null {
   const filled = DETAIL_KEYS.filter((key) => isFilled(data[key]));
   if (filled.length === 0) return null;
   if (filled.length === 1 && filled[0] === 'description') return String(data.description);

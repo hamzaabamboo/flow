@@ -28,7 +28,8 @@ import {
   captureTaskValues,
   encodeCaptureDetails,
   parseCaptureDate,
-  splitCaptureText
+  splitCaptureText,
+  type CaptureDetails
 } from '../utils/capture';
 import { errorResponse, HTTPError } from '../utils/errors';
 import { verifyColumnOwnership } from '../utils/ownership';
@@ -44,6 +45,17 @@ const formatInJst = (date: Date) =>
     timeStyle: 'short'
   });
 
+function readCapture(data: Record<string, unknown>) {
+  const { title, description, link } = splitCaptureText(String(data.title ?? ''));
+  const captured = data as CaptureDetails;
+  const details = {
+    ...captured,
+    description: [description, captured.description].filter(Boolean).join('\n\n'),
+    link: captured.link || link
+  };
+  return { title, details };
+}
+
 async function addToBoard(
   db: Database,
   userId: string,
@@ -57,11 +69,11 @@ async function addToBoard(
     .where(and(eq(columns.id, columnId), eq(boards.userId, userId)));
   if (!column) return null;
 
-  const { title, description } = splitCaptureText(String(data.title ?? ''));
+  const { title, details } = readCapture(data);
   const [task] = await db
     .insert(tasks)
     .values({
-      ...captureTaskValues({ ...data, description: (data.description as string) || description }),
+      ...captureTaskValues(details),
       columnId,
       title,
       userId
@@ -78,12 +90,12 @@ async function addToInbox(
   space: Space,
   data: Record<string, unknown>
 ) {
-  const { title, description } = splitCaptureText(String(data.title ?? ''));
+  const { title, details } = readCapture(data);
   const [item] = await db
     .insert(inboxItems)
     .values({
       title,
-      description: encodeCaptureDetails({ ...data, description: data.description || description }),
+      description: encodeCaptureDetails(details),
       space,
       source: 'command',
       userId

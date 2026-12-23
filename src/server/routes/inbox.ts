@@ -7,6 +7,7 @@ import {
   announceCapturedTask,
   captureTaskValues,
   decodeCaptureDetails,
+  encodeCaptureDetails,
   splitCaptureText
 } from '../utils/capture';
 import { errorResponse, successResponse } from '../utils/errors';
@@ -50,12 +51,14 @@ export const inboxRoutes = new Elysia({ prefix: '/inbox' })
   .post(
     '/',
     async ({ body, db, user }) => {
+      const { title, ...details } = splitCaptureText(body.content);
       const [newItem] = await db
         .insert(inboxItems)
         .values({
           userId: user.id,
           space: body.space,
-          ...splitCaptureText(body.content)
+          title,
+          description: encodeCaptureDetails(details)
         })
         .returning();
 

@@ -47,7 +47,8 @@ describe('capture details', () => {
       labels: ['a'],
       link: 'https://x.dev'
     };
-    const description = encodeCaptureDetails({ title: 'Ignored', ...details });
+    const extra = { title: 'Ignored', ...details };
+    const description = encodeCaptureDetails(extra);
 
     expect(decodeCaptureDetails({ title: 'Task', description })).toEqual(details);
   });
@@ -91,6 +92,21 @@ describe('announceCapturedTask', () => {
 describe('splitCaptureText', () => {
   it('should keep short text as the title', () => {
     expect(splitCaptureText(' Buy milk ')).toEqual({ title: 'Buy milk' });
+  });
+
+  it.each([
+    ['Release notes https://x.dev/a', 'Release notes', 'https://x.dev/a'],
+    ['https://x.dev/a', 'https://x.dev/a', 'https://x.dev/a'],
+    ['Quote (Page https://x.dev/a)', 'Quote (Page https://x.dev/a)', 'https://x.dev/a'],
+    ['Read https://x.dev/a on Monday', 'Read https://x.dev/a on Monday', 'https://x.dev/a']
+  ])('should keep the link of %s', (text, title, link) => {
+    expect(splitCaptureText(text)).toEqual({ title, link });
+  });
+
+  it('should not guess between several links', () => {
+    const text = 'Compare https://x.dev/a and https://x.dev/b';
+
+    expect(splitCaptureText(text)).toEqual({ title: text });
   });
 
   it('should fit a long line in the title column and keep the full text', () => {
