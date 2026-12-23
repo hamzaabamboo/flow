@@ -1,38 +1,26 @@
-import postgres from 'postgres';
-import { drizzle } from 'drizzle-orm/postgres-js';
-import { migrate } from 'drizzle-orm/postgres-js/migrator';
-import { join } from 'path';
-
 import { app, _app } from './app';
 import { db } from './db';
 import { logger } from './logger';
+import { runMigrations } from './migrate';
 import { wsManager } from './websocket';
 import { HabitReminderService } from './services/habit-reminder-service';
 import { HamBotIntegration } from './integrations/hambot';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
+if (isProduction) {
+  try {
+    logger.info('🔄 Running database migrations...');
+    await runMigrations();
+    logger.info('✅ Migrations completed successfully');
+  } catch (error) {
+    logger.error(error, '❌ Migration failed');
+    process.exit(1);
+  }
+}
+
 app
   .onStart(async () => {
-    // Run database migrations
-    if (isProduction) {
-      try {
-        logger.info('🔄 Running database migrations...');
-        const migrationClient = postgres(
-          process.env.DATABASE_URL || 'postgresql://postgres:postgres@localhost:5432/hamflow',
-          { max: 1 }
-        );
-        const migrationDb = drizzle(migrationClient);
-        const migrationsPath = join(process.cwd(), 'drizzle', 'migrations');
-        await migrate(migrationDb, { migrationsFolder: migrationsPath });
-        await migrationClient.end();
-        logger.info('✅ Migrations completed successfully');
-      } catch (error) {
-        logger.error(error, '❌ Migration failed');
-        process.exit(1);
-      }
-    }
-
     try {
       // Initialize WebSocket manager
       wsManager.setApp(_app);
@@ -77,45 +65,22 @@ app
   })
   .listen(3000);
 
-// Graceful shutdown handlers
-const gracefulShutdown = () => {
-  logger.info('Shutting down server gracefully...');
-
-  // Close all WebSocket connections
-  if (app.server) {
-    // Broadcast shutdown message to all clients
-    wsManager.broadcast({
-      type: 'server-shutdown',
-      data: { message: 'Server is shutting down' }
-    });
-
-    // Force exit after 10 seconds
-    const forceExitTimeout = setTimeout(() => {
-      logger.error('Could not close connections in time, forcefully shutting down');
-      process.exit(1);
-    }, 10000);
-
-    // Close the server
-    // Bun's server.stop() is synchronous and takes a boolean for closeActiveConnections
-    app.server.stop(true);
-    clearTimeout(forceExitTimeout);
-    logger.info('Server closed');
-    process.exit(0);
-  }
+const shutdown = (exitCode: number) => {
+  logger.info('Shutting down server...');
+  app.server?.stop(true);
+  process.exit(exitCode);
 };
 
-// Handle various shutdown signals
-process.on('SIGTERM', gracefulShutdown);
-process.on('SIGINT', gracefulShutdown);
-process.on('SIGUSR2', gracefulShutdown); // For nodemon restarts
+process.on('SIGTERM', () => shutdown(0));
+process.on('SIGINT', () => shutdown(0));
+process.on('SIGUSR2', () => shutdown(0)); // For nodemon restarts
 
-// Handle uncaught errors
 process.on('uncaughtException', (error) => {
   logger.error(error, 'Uncaught Exception');
-  gracefulShutdown();
+  shutdown(1);
 });
 
-process.on('unhandledRejection', async (reason, promise) => {
-  logger.error({ promise: await promise, reason: await reason }, 'Unhandled Rejection');
-  gracefulShutdown();
+process.on('unhandledRejection', (reason) => {
+  logger.error(reason, 'Unhandled Rejection');
+  shutdown(1);
 });

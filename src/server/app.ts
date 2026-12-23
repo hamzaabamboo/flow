@@ -7,7 +7,7 @@ import { jwt as jwtPlugin } from '@elysiajs/jwt';
 import { wrap } from '@bogeychan/elysia-logger';
 import { renderPage } from 'vike/server';
 import { connect } from 'elysia-connect-middleware';
-import { eq } from 'drizzle-orm';
+import { eq, sql } from 'drizzle-orm';
 
 import { db } from './db';
 import { handleRequestError } from './error-handler';
@@ -63,6 +63,10 @@ if (!isProduction) {
 
 const app = _app
   .onError(handleRequestError)
+  .get('/healthz', async () => {
+    await db.execute(sql`select 1`);
+    return { status: 'ok', revision: process.env.APP_REVISION || 'unknown' };
+  })
   .use(
     cors({
       origin: process.env.FRONTEND_URL || 'http://localhost:3001',
