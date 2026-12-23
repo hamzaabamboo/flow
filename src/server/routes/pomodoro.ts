@@ -1,32 +1,51 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, gte } from 'drizzle-orm';
+import { eq, and, gte, isNull, or } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import { pomodoroSessions, pomodoroActiveState } from '../../../drizzle/schema';
+import { getJstDayStart, toJstDateKey } from '../../shared/utils/timezone';
 import { wsManager } from '../websocket';
 
 export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
   .use(withAuth())
   // Get completed sessions for today
   .get('/', async ({ db, user }) => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = getJstDayStart(toJstDateKey(new Date()));
 
-    const sessions = await db
+    return db
       .select()
       .from(pomodoroSessions)
-      .where(and(eq(pomodoroSessions.userId, user.id), gte(pomodoroSessions.startTime, today)));
-    return sessions;
+      .where(
+        and(
+          eq(pomodoroSessions.userId, user.id),
+          or(
+            gte(pomodoroSessions.completedAt, today),
+            and(isNull(pomodoroSessions.completedAt), gte(pomodoroSessions.startTime, today))
+          )
+        )
+      );
   })
   // Save completed session
   .post(
     '/',
     async ({ body, db, user }) => {
+      const startTime = new Date(body.startTime);
+      const [existing] = await db
+        .select()
+        .from(pomodoroSessions)
+        .where(and(eq(pomodoroSessions.userId, user.id), eq(pomodoroSessions.startTime, startTime)))
+        .limit(1);
+      if (existing) return existing;
+
+      const endTime = new Date(startTime.getTime() + body.duration * 60 * 1000);
       const [session] = await db
         .insert(pomodoroSessions)
         .values({
           ...body,
           userId: user.id,
-          startTime: new Date(body.startTime)
+          type: 'focus',
+          startTime,
+          endTime,
+          completedAt: endTime
         })
         .returning();
       return session;

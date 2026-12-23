@@ -96,6 +96,7 @@ describe('Pomodoro Routes', () => {
       const newSession = { duration: 25, startTime: new Date().toISOString(), taskId: 't1' };
       const savedSession = { id: 's2', ...newSession, userId: mockUser.id };
 
+      asMock(db.select).mockReturnValue(createMockQueryBuilder([]));
       vi.mocked(db.insert).mockReturnValueOnce(createMockQueryBuilder([savedSession]));
 
       const response = await (app as { handle: (request: Request) => Promise<Response> }).handle(
@@ -109,6 +110,23 @@ describe('Pomodoro Routes', () => {
       const data = await response.json();
       expect(response.status).toBe(200);
       expect(data.id).toBe('s2');
+    });
+
+    it('should store a session once when two open tabs finish it', async () => {
+      const startTime = new Date().toISOString();
+      asMock(db.select).mockReturnValue(createMockQueryBuilder([{ id: 's1', duration: 25 }]));
+
+      const response = await (app as { handle: (request: Request) => Promise<Response> }).handle(
+        new Request('http://localhost/pomodoro', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ duration: 25, startTime })
+        })
+      );
+
+      const data = await response.json();
+      expect(data.id).toBe('s1');
+      expect(db.insert).not.toHaveBeenCalled();
     });
   });
 

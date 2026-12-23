@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { X, Minimize2, Maximize2, Timer } from 'lucide-react';
-import type { PomodoroSession, ActivePomodoroState } from '../../shared/types';
+import type { ActivePomodoroState } from '../../shared/types';
 import { Text } from '../ui/text';
 import { Button } from '../ui/button';
 import { Badge } from '../ui/badge';
@@ -11,12 +11,15 @@ import { css } from 'styled-system/css';
 import { api } from '../../api/client';
 import { showBrowserNotification } from '../Layout/browserNotification';
 import { playChime } from './chime';
+import { onOpenTimer } from './openTimer';
 
 const TIMERS = {
   work: 25 * 60, // 25 minutes
   'short-break': 5 * 60, // 5 minutes
   'long-break': 15 * 60 // 15 minutes
 };
+
+const SESSIONS_BEFORE_LONG_BREAK = 4;
 
 const formatTime = (seconds: number) => {
   const mins = Math.floor(seconds / 60);
@@ -58,6 +61,15 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
     }
   }, [isHidden]);
 
+  useEffect(
+    () =>
+      onOpenTimer(() => {
+        setIsHidden(false);
+        setIsMinimized(false);
+      }),
+    []
+  );
+
   // Update server state
   const updateStateMutation = useMutation({
     mutationFn: async (state: ActivePomodoroState) => {
@@ -77,37 +89,41 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
     }
   });
 
-  // Save completed session
+  const { data: sessionsToday = [] } = useQuery({
+    queryKey: ['pomodoro', 'sessions', serverState?.completedSessions ?? 0],
+    queryFn: async () => {
+      const { data, error } = await api.api.pomodoro.get();
+      if (error) throw new Error('Failed to fetch sessions');
+      return data ?? [];
+    },
+    enabled: !isHidden && !isMinimized
+  });
+
   const saveSessionMutation = useMutation({
-    mutationFn: async (session: PomodoroSession) => {
+    mutationFn: async (finished: ActivePomodoroState) => {
+      const endTime =
+        new Date(finished.startTime ?? Date.now()).getTime() + finished.timeLeft * 1000;
       const { data, error } = await api.api.pomodoro.post({
-        taskId: session.taskId ?? undefined,
-        duration: Math.floor(session.duration / 60),
-        startTime: new Date().toISOString()
+        taskId: finished.taskId ?? undefined,
+        duration: Math.floor(finished.duration / 60),
+        startTime: new Date(endTime - finished.duration * 1000).toISOString()
       });
       if (error) throw new Error('Failed to save session');
       return data;
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ['pomodoro', 'sessions'] });
     }
   });
 
-  const advance = () => {
+  const advance = (finished: boolean) => {
     if (!serverState) return;
 
-    playChime();
-
     const isWorkSession = serverState.type === 'work';
-    if (isWorkSession) {
-      saveSessionMutation.mutate({
-        taskId: serverState.taskId,
-        taskTitle: serverState.taskTitle,
-        duration: serverState.duration,
-        type: 'work'
-      });
-    }
-
+    const completedSessions = serverState.completedSessions + (isWorkSession && finished ? 1 : 0);
     const nextType = !isWorkSession
       ? 'work'
-      : serverState.completedSessions % 4 === 3
+      : finished && completedSessions % SESSIONS_BEFORE_LONG_BREAK === 0
         ? 'long-break'
         : 'short-break';
 
@@ -116,18 +132,24 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
       duration: TIMERS[nextType],
       timeLeft: TIMERS[nextType],
       isRunning: false,
-      completedSessions: serverState.completedSessions + (isWorkSession ? 1 : 0),
+      completedSessions,
       ...(serverState.taskId != null && { taskId: serverState.taskId }),
       ...(serverState.taskTitle != null && { taskTitle: serverState.taskTitle })
     });
 
-    void (isWorkSession
-      ? showBrowserNotification(
-          'Pomodoro Complete!',
-          `Great work! Time for a ${nextType === 'long-break' ? 'long' : 'short'} break.`,
-          'pomodoro'
-        )
-      : showBrowserNotification('Break Complete!', 'Ready to focus again?', 'pomodoro'));
+    if (!finished) return;
+
+    playChime();
+    if (isWorkSession) {
+      saveSessionMutation.mutate(serverState);
+      void showBrowserNotification(
+        'Pomodoro Complete!',
+        `Great work! Time for a ${nextType === 'long-break' ? 'long' : 'short'} break.`,
+        'pomodoro'
+      );
+    } else {
+      void showBrowserNotification('Break Complete!', 'Ready to focus again?', 'pomodoro');
+    }
   };
 
   const handleComplete = useCallback(async () => {
@@ -142,7 +164,7 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
       if (!isError && String(latest?.startTime) !== String(serverState.startTime)) return;
     }
 
-    advance();
+    advance(true);
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [serverState]);
 
@@ -400,14 +422,14 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
           Reset
         </Button>
 
-        <Button onClick={advance} variant="outline" size="sm" disabled={!serverState}>
+        <Button onClick={() => advance(false)} variant="outline" size="sm" disabled={!serverState}>
           Skip
         </Button>
       </HStack>
 
       {/* Session Counter */}
       <Text mt="4" color="fg.subtle" fontSize="xs" textAlign="center">
-        Sessions completed today: {serverState?.completedSessions || 0}
+        Sessions completed today: {sessionsToday.length}
       </Text>
     </Box>
   );

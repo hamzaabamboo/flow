@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
-import { act, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockApi, getMockRoute } from '../../../test/mocks/api';
 import { PomodoroTimer } from '../PomodoroTimer';
@@ -82,6 +82,9 @@ describe('PomodoroTimer', () => {
     });
 
     expect(pomodoro.post).toHaveBeenCalledTimes(1);
+    expect(pomodoro.post).toHaveBeenCalledWith(
+      expect.objectContaining({ duration: 25, startTime: minutesAgo(24).toISOString() })
+    );
     expect(active.post).toHaveBeenCalledTimes(1);
     expect(active.post).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'short-break', isRunning: false, completedSessions: 1 })
@@ -116,5 +119,37 @@ describe('PomodoroTimer', () => {
 
     expect(screen.getByText('00:30')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
+  });
+
+  it('should not count a skipped session as completed', async () => {
+    active.get.mockResolvedValue({ data: runningState(1, { completedSessions: 3 }), error: null });
+
+    await renderTimer();
+    fireEvent.click(screen.getByRole('button', { name: 'Expand Timer' }));
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(pomodoro.post).not.toHaveBeenCalled();
+    expect(active.post).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'short-break', completedSessions: 3 })
+    );
+  });
+
+  it("should show today's sessions instead of the running total", async () => {
+    active.get.mockResolvedValue({
+      data: runningState(1, { completedSessions: 41 }),
+      error: null
+    });
+    pomodoro.get.mockResolvedValue({ data: [{ id: 's1' }, { id: 's2' }], error: null });
+
+    await renderTimer();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Expand Timer' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText('Sessions completed today: 2')).toBeInTheDocument();
   });
 });
