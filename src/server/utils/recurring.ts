@@ -34,8 +34,16 @@ export interface ResolveRecurringOptions {
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const MINUTE_MS = 60 * 1000;
-const DAYS_PER_STEP: Record<string, number> = { daily: 1, weekly: 7, biweekly: 14 };
-const MONTHS_PER_STEP: Record<string, number> = { monthly: 1, end_of_month: 1, yearly: 12 };
+const DAYS_PER_STEP = new Map([
+  ['daily', 1],
+  ['weekly', 7],
+  ['biweekly', 14]
+]);
+const MONTHS_PER_STEP = new Map([
+  ['monthly', 1],
+  ['end_of_month', 1],
+  ['yearly', 12]
+]);
 
 export const toInstanceDateKey = (date: Date) => toJstDateKey(date);
 
@@ -97,12 +105,12 @@ const dueTime = (event: CalendarEvent) => new Date(event.dueDate!).getTime();
 
 const listMonthlyOccurrenceDays = (
   pattern: string,
+  step: number,
   anchorDay: number,
   firstDay: number,
   lastDay: number
 ): number[] => {
   const days: number[] = [];
-  const step = MONTHS_PER_STEP[pattern];
   const anchor = new Date(anchorDay * DAY_MS);
   const first = new Date(firstDay * DAY_MS);
   const anchorMonth = anchor.getUTCFullYear() * 12 + anchor.getUTCMonth();
@@ -127,11 +135,10 @@ const listOccurrenceDays = (
   firstDay: number,
   lastDay: number
 ): number[] => {
-  if (pattern in MONTHS_PER_STEP) {
-    return listMonthlyOccurrenceDays(pattern, anchorDay, firstDay, lastDay);
-  }
+  const months = MONTHS_PER_STEP.get(pattern);
+  if (months) return listMonthlyOccurrenceDays(pattern, months, anchorDay, firstDay, lastDay);
 
-  const step = DAYS_PER_STEP[pattern];
+  const step = DAYS_PER_STEP.get(pattern);
   if (!step) return anchorDay >= firstDay && anchorDay <= lastDay ? [anchorDay] : [];
 
   const days: number[] = [];

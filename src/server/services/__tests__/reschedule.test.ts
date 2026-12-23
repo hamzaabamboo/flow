@@ -12,7 +12,7 @@ vi.mock('../reminder-sync', () => ({
     syncReminders = syncReminders;
   }
 }));
-vi.mock('../../utils/board-activity', () => ({ announceTaskChange }));
+vi.mock('../../utils/task-activity', () => ({ announceTaskChange }));
 vi.mock('../../utils/ical-parser', () => ({}));
 
 import { rescheduleItems } from '../reschedule';
@@ -91,7 +91,7 @@ describe('rescheduleItems', () => {
     expect(syncReminders).toHaveBeenCalledWith(
       expect.objectContaining({ taskId: 'trash', dueDate: new Date(dueDate) })
     );
-    expect(announceTaskChange).toHaveBeenCalledWith(db, 'user-1', 'trash', 'updated', ['c1']);
+    expect(announceTaskChange).toHaveBeenCalledWith('user-1', 'trash', 'updated', 'c1');
   });
 
   it('moves one instance and leaves the series alone', async () => {

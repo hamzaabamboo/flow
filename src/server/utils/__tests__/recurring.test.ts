@@ -283,6 +283,19 @@ describe('expandRecurringTasks', () => {
       ).toEqual(['2026-12-01', '2026-12-15', '2026-12-29']);
     });
 
+    it.each(['constructor', '__proto__', 'tostring'])(
+      'does not hang on the pattern %s',
+      (pattern) => {
+        const task: Task = {
+          ...baseTask,
+          dueDate: '2026-12-24T01:00:00Z',
+          recurringPattern: pattern
+        };
+        const range = [new Date('2026-12-01T00:00:00Z'), new Date('2027-01-31T00:00:00Z')] as const;
+        expect(expandRecurringTasks([task], ...range, new Map())).toHaveLength(1);
+      }
+    );
+
     it('treats an unknown pattern as one instance that can be completed', () => {
       const events = expandRecurringTasks(
         [

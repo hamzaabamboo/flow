@@ -128,7 +128,7 @@ describe('Board Routes', () => {
       return response.json();
     };
 
-    it('should list the board whose tasks changed last first', async () => {
+    it('should keep the saved order and report the latest activity', async () => {
       const data = await listBoards(
         [
           listedBoard('renamed', '2026-12-20T00:00:00Z'),
@@ -138,8 +138,9 @@ describe('Board Routes', () => {
         [{ columnId: 'busy-todo', taskCount: 2, changedAt: new Date('2026-12-24T00:00:00Z') }]
       );
 
-      expect(data.map((item: Board) => item.id)).toEqual(['busy', 'renamed']);
-      expect(data[0].updatedAt).toBe('2026-12-24T00:00:00.000Z');
+      expect(data.map((item: Board) => item.id)).toEqual(['renamed', 'busy']);
+      expect(data[1].updatedAt).toBe('2026-01-01T00:00:00.000Z');
+      expect(data[1].lastActivityAt).toBe('2026-12-24T00:00:00.000Z');
     });
 
     it('should return columns in board order with the number of open tasks', async () => {

@@ -36,7 +36,6 @@ vi.mock('../../auth/withAuth', async () => {
 });
 
 vi.mock('../../websocket', () => ({ wsManager: { broadcastToUser: vi.fn() } }));
-vi.mock('../../utils/board-activity', () => ({ touchBoards: vi.fn() }));
 vi.mock('../../services/reminder-sync', () => ({ ReminderSyncService: vi.fn() }));
 vi.mock('../../../mastra/agents/chatAssistant', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../../../mastra/agents/chatAssistant')>()),

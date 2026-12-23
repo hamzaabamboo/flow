@@ -103,8 +103,8 @@ export const cronJobs = new Elysia()
     )
   )
   .use(
-    scheduled('create-series-reminders', '5 * * * *', () =>
-      new ReminderSyncService(database).syncSeriesReminders()
+    scheduled('create-task-reminders', '5 * * * *', () =>
+      new ReminderSyncService(database).syncUpcomingReminders()
     )
   )
   .use(

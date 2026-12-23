@@ -90,7 +90,7 @@ export function planReminders(
   const settings = task.column?.board?.settings;
   const override = task.reminderMinutesBefore;
   const autoReminders = settings?.enableAutoReminders ?? true;
-  if (isTaskClosed(task) || (!autoReminders && !override)) return [];
+  if (!task.dueDate || isTaskClosed(task) || (!autoReminders && !override)) return [];
 
   const lead = Math.max(
     0,
@@ -106,9 +106,7 @@ export function planReminders(
       })
         .filter((instance) => !instance.completed)
         .map((instance) => ({ dueDate: new Date(instance.dueDate!), title: instance.title }))
-    : task.dueDate
-      ? [{ dueDate: task.dueDate, title: task.title }]
-      : [];
+    : [{ dueDate: task.dueDate, title: task.title }];
 
   return dates.flatMap(({ dueDate, title }) => {
     const isSeries = Boolean(task.recurringPattern);

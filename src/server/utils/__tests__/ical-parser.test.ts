@@ -73,6 +73,23 @@ describe('convertIcalToEvents', () => {
     expect(eventsOn('2026-12-26', trip)).toEqual([]);
   });
 
+  it('builds only the days in view for an event that never ends', () => {
+    const endless = vevent(
+      'UID:endless',
+      'DTSTART;VALUE=DATE:20200101',
+      'DTEND;VALUE=DATE:99991231',
+      'SUMMARY:Employed'
+    );
+    const from = vi.spyOn(Array, 'from');
+    expect(eventsOn('2026-12-24', endless)).toEqual(['2026-12-24 00:00 Employed']);
+    const longest = Math.max(
+      0,
+      ...from.mock.calls.map(([source]) => (source as ArrayLike<unknown>)?.length ?? 0)
+    );
+    from.mockRestore();
+    expect(longest).toBeLessThan(10);
+  });
+
   it('keeps a yearly all-day event on its date', () => {
     const birthday = vevent(
       'UID:birthday',

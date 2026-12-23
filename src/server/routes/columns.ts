@@ -4,7 +4,6 @@ import { withAuth } from '../auth/withAuth';
 import { boards, columns, tasks } from '../../../drizzle/schema';
 import { wsManager } from '../websocket';
 import { errorResponse, successResponse } from '../utils/errors';
-import { touchBoards } from '../utils/board-activity';
 import { verifyBoardOwnership, verifyColumnOwnership } from '../utils/ownership';
 import { isColumnDone } from '../utils/taskCompletion';
 
@@ -113,7 +112,6 @@ export const columnsRoutes = new Elysia({ prefix: '/columns' })
           .set({ columnId: params.columnId })
           .where(eq(tasks.columnId, params.columnId));
       }
-      await touchBoards(db, [params.columnId]);
 
       // Broadcast update
       wsManager.broadcastToUser(user.id, {

@@ -1,9 +1,8 @@
 import type { tasks } from '../../../drizzle/schema';
 import type { Database } from '../db';
 import { syncTaskReminders } from '../services/task-completion';
-import { getJstMsOfDay, jstToUtc } from '../../shared/utils/timezone';
-import { wsManager } from '../websocket';
-import { touchBoards } from './board-activity';
+import { jstToUtc } from '../../shared/utils/timezone';
+import { announceTaskChange } from './task-activity';
 
 export interface CaptureDetails {
   description?: string;
@@ -100,11 +99,6 @@ export async function announceCapturedTask(
   db: Database,
   task: typeof tasks.$inferSelect
 ): Promise<void> {
-  const isAllDay = task.dueDate && getJstMsOfDay(task.dueDate) === 0;
-  if (!isAllDay) await syncTaskReminders(db, task).catch(() => undefined);
-  await touchBoards(db, [task.columnId]);
-  wsManager.broadcastToUser(task.userId, {
-    type: 'task-update',
-    data: { taskId: task.id, columnId: task.columnId, action: 'created' }
-  });
+  await syncTaskReminders(db, task).catch(() => undefined);
+  announceTaskChange(task.userId, task.id, 'created', task.columnId);
 }

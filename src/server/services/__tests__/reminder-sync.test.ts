@@ -103,6 +103,32 @@ describe('ReminderSyncService', () => {
     expect(insert).not.toHaveBeenCalled();
   });
 
+  it('replaces the reminders an older version left on a task without a time', async () => {
+    const allDay = { ...task, dueDate: new Date('2026-12-26T00:00:00+09:00') };
+    const existing = [
+      {
+        id: 'old-midnight',
+        taskId: 't1',
+        reminderTime: new Date('2026-12-26T00:00:00+09:00'),
+        message: 'Task due at deadline: Dentist',
+        sent: false
+      }
+    ];
+    const { db, insert, remove } = createDb([allDay], existing);
+    await new ReminderSyncService(db).syncUpcomingReminders();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(insert.mock.calls[0][0]).toEqual([
+      expect.objectContaining({
+        reminderTime: new Date('2026-12-25T09:00:00+09:00'),
+        message: 'Task due tomorrow: Dentist'
+      }),
+      expect.objectContaining({
+        reminderTime: new Date('2026-12-26T09:00:00+09:00'),
+        message: 'Task due today: Dentist'
+      })
+    ]);
+  });
+
   it('does nothing for a task that no longer exists', async () => {
     const { db, insert } = createDb(undefined);
     await new ReminderSyncService(db).syncReminders(options);

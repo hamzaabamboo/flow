@@ -74,7 +74,6 @@ vi.mock('../../websocket', () => ({
     broadcastToUser: vi.fn()
   }
 }));
-vi.mock('../../utils/board-activity', () => ({ touchBoards: vi.fn() }));
 
 const mockSyncReminders = vi.hoisted(() => vi.fn());
 vi.mock('../../services/reminder-sync', () => ({

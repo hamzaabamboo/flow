@@ -60,7 +60,6 @@ vi.mock('../../auth/withAuth', async () => {
 });
 
 vi.mock('../../websocket', () => ({ wsManager: { broadcastToUser: vi.fn() } }));
-vi.mock('../../utils/board-activity', () => ({ touchBoards: vi.fn() }));
 
 const mockSyncReminders = vi.hoisted(() => vi.fn());
 vi.mock('../../services/reminder-sync', () => ({

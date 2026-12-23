@@ -172,14 +172,22 @@ const recurringOccurrences = (
   return [...regular, ...changed];
 };
 
-const splitByDay = ({ id, component, start, end, allDay }: Occurrence) => {
+const splitByDay = (
+  { id, component, start, end, allDay }: Occurrence,
+  windowStart: Date,
+  windowEnd: Date
+) => {
   if (!allDay && end.getTime() - start.getTime() < DAY_MS) return [{ id, component, date: start }];
 
   const firstDay = toJstDayNumber(start);
   const lastDay = toJstDayNumber(new Date(end.getTime() - 1));
-  return Array.from({ length: lastDay - firstDay + 1 }, (_, offset) => {
-    const date = offset === 0 ? start : fromJstDayNumber(firstDay + offset);
-    return { id: offset === 0 ? id : `${id}-${toJstDateKey(date)}`, component, date };
+  const from = Math.max(firstDay, toJstDayNumber(windowStart));
+  const to = Math.min(lastDay, toJstDayNumber(windowEnd));
+  return Array.from({ length: Math.max(0, to - from + 1) }, (_, offset) => {
+    const day = from + offset;
+    if (day === firstDay) return { id, component, date: start };
+    const date = fromJstDayNumber(day);
+    return { id: `${id}-${toJstDateKey(date)}`, component, date };
   });
 };
 
@@ -204,7 +212,7 @@ export function convertIcalToEvents(
         ? recurringOccurrences(component, key, startDate, endDate)
         : [singleOccurrence(component, key)].filter((item) => item !== null);
 
-      for (const day of occurrences.flatMap(splitByDay)) {
+      for (const day of occurrences.flatMap((item) => splitByDay(item, startDate, endDate))) {
         if (day.component.status === 'CANCELLED') continue;
         if (day.date < startDate || day.date > endDate) continue;
         events.push({

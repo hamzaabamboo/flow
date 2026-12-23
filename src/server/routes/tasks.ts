@@ -25,7 +25,7 @@ import {
   withCompletionState,
   withSubtasks
 } from '../services/task-list';
-import { announceTaskChange } from '../utils/board-activity';
+import { announceTaskChange } from '../utils/task-activity';
 import { badRequest, HTTPError } from '../utils/errors';
 import { verifyColumnOwnership, verifyTaskOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
@@ -174,7 +174,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       await syncTaskReminders(db, newTask);
-      await announceTaskChange(db, user.id, newTask.id, 'created', [newTask.columnId]);
+      announceTaskChange(user.id, newTask.id, 'created', newTask.columnId);
 
       return {
         ...newTask,
@@ -188,7 +188,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         title: t.String(),
         description: t.Optional(t.String()),
         dueDate: nullableString,
-        priority: t.Optional(t.String()),
+        priority: nullableString,
         completed: t.Optional(t.Boolean()),
         labels: t.Optional(t.Array(t.String())),
         subtasks: t.Optional(subtasksSchema),
@@ -268,10 +268,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       await syncTaskReminders(db, updated);
-      await announceTaskChange(db, user.id, updated.id, 'updated', [
-        updated.columnId,
-        currentTask.columnId
-      ]);
+      announceTaskChange(user.id, updated.id, 'updated', updated.columnId);
 
       return {
         ...updated,
@@ -285,7 +282,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         title: t.Optional(t.String()),
         description: t.Optional(t.String()),
         dueDate: nullableString,
-        priority: t.Optional(t.String()),
+        priority: nullableString,
         completed: t.Optional(t.Boolean()),
         labels: t.Optional(t.Array(t.String())),
         subtasks: t.Optional(subtasksSchema),
@@ -318,7 +315,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body.instanceDate
       );
 
-      await announceTaskChange(db, user.id, task.id, 'updated', [task.columnId]);
+      announceTaskChange(user.id, task.id, 'updated', task.columnId);
 
       if (instanceDate) {
         return {
@@ -382,7 +379,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
           .returning();
       });
 
-      await announceTaskChange(db, user.id, deleted.id, 'deleted', [deleted.columnId]);
+      announceTaskChange(user.id, deleted.id, 'deleted', deleted.columnId);
 
       return deleted;
     },
@@ -428,13 +425,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       ];
 
       if (updated.length > 0) {
-        await announceTaskChange(
-          db,
-          user.id,
-          '',
-          'updated',
-          updated.map((task) => task.columnId)
-        );
+        announceTaskChange(user.id, '', 'updated', updated[0].columnId);
       }
 
       return {
@@ -495,10 +486,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       await Promise.all(moved.map((task) => syncTaskReminders(db, task)));
-      await announceTaskChange(db, user.id, moved[0]?.id ?? '', 'updated', [
-        columnId,
-        ...arriving.map((task) => task.columnId)
-      ]);
+      announceTaskChange(user.id, moved[0]?.id ?? '', 'updated', columnId);
 
       return { success: true, taskOrder: taskIds };
     },
@@ -534,7 +522,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body
       );
 
-      await announceTaskChange(db, user.id, currentTask.id, 'updated', [currentTask.columnId]);
+      announceTaskChange(user.id, currentTask.id, 'updated', currentTask.columnId);
       return result;
     },
     {
@@ -583,7 +571,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
 
       await syncTaskReminders(db, previousTask);
       if (newTask.id !== previousTask.id) await syncTaskReminders(db, newTask);
-      await announceTaskChange(db, user.id, newTask.id, 'created', [newTask.columnId]);
+      announceTaskChange(user.id, newTask.id, 'created', newTask.columnId);
 
       return {
         previousTask: { ...previousTask, link: previousTask.metadata?.link },

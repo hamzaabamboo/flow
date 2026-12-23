@@ -4,7 +4,7 @@ import type { Database } from '../db';
 import { getJstDayEnd, getJstDayStart, toJstDateKey } from '../../shared/utils/timezone';
 import type { Task } from '../../shared/types/board';
 import { resolveRecurringInstances } from '../utils/recurring';
-import { announceTaskChange } from '../utils/board-activity';
+import { announceTaskChange } from '../utils/task-activity';
 import { loadCompletions, loadExceptions, OVERDUE_LOOKBACK_DAYS } from './agenda-events';
 import { ReminderSyncService } from './reminder-sync';
 
@@ -129,7 +129,7 @@ export async function rescheduleItems(
         dueDate: task.recurringPattern ? task.dueDate : target,
         reminderOverride: task.reminderMinutesBefore
       });
-      await announceTaskChange(db, userId, taskId, 'updated', [task.columnId]);
+      announceTaskChange(userId, taskId, 'updated', task.columnId);
       return true;
     })
   );

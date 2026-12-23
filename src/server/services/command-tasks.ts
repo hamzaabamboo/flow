@@ -8,11 +8,10 @@ import {
 } from '../../../drizzle/schema';
 import type { Database } from '../db';
 import { getJstDayEnd, toJstDateKey } from '../../shared/utils/timezone';
-import { touchBoards } from '../utils/board-activity';
+import { announceTaskChange } from '../utils/task-activity';
 import { conflict } from '../utils/errors';
 import { buildExceptionsMap, expandRecurringTasks } from '../utils/recurring';
 import { isColumnDone } from '../utils/taskCompletion';
-import { wsManager } from '../websocket';
 import type { CommandBoard, CommandTarget } from './command-context';
 import { completeTask, syncTaskReminders } from './task-completion';
 import type { TaskRow } from './task-recurrence';
@@ -101,14 +100,6 @@ async function findOpenInstance(db: Database, task: TaskRow): Promise<string | u
   ).findLast(({ completed }) => !completed)?.instanceDate;
 }
 
-async function announceChange(db: Database, task: TaskRow, previousColumnId: string) {
-  await touchBoards(db, [task.columnId, previousColumnId]);
-  wsManager.broadcastToUser(task.userId, {
-    type: 'task-update',
-    data: { taskId: task.id, columnId: task.columnId, action: 'updated' }
-  });
-}
-
 export async function completeMatch(db: Database, { task }: TaskMatch): Promise<TaskRow> {
   const instanceDate = task.recurringPattern ? await findOpenInstance(db, task) : undefined;
   if (task.recurringPattern && !instanceDate) {
@@ -116,7 +107,7 @@ export async function completeMatch(db: Database, { task }: TaskMatch): Promise<
   }
 
   const { task: completed } = await completeTask(db, task, true, instanceDate);
-  await announceChange(db, completed, task.columnId);
+  announceTaskChange(completed.userId, completed.id, 'updated', completed.columnId);
   return completed;
 }
 
@@ -132,7 +123,7 @@ export async function moveMatch(
     .returning();
 
   await syncTaskReminders(db, moved);
-  await announceChange(db, moved, task.columnId);
+  announceTaskChange(moved.userId, moved.id, 'updated', moved.columnId);
   return moved;
 }
 

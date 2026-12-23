@@ -13,10 +13,9 @@ import { Heading } from '~/components/ui/heading';
 import { PageHeader } from '~/components/ui/page-header';
 import { Spinner } from '~/components/ui/spinner';
 
-type ListedBoard = Board & { taskCount: number };
+type ListedBoard = Board & { taskCount: number; lastActivityAt: string };
 
-const formatActivity = (date?: string) =>
-  date &&
+const formatActivity = (date: string) =>
   new Date(date).toLocaleString('en-US', {
     month: 'short',
     day: 'numeric',
@@ -31,7 +30,6 @@ export default function BoardsPage() {
   const { isAuthenticated, login } = useAuth();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
 
-  // The server sorts boards by latest activity
   const {
     data: boards,
     isLoading,
@@ -46,7 +44,9 @@ export default function BoardsPage() {
       if (!response.ok) throw new Error('Failed to fetch boards');
       return response.json();
     },
-    enabled: isAuthenticated
+    enabled: isAuthenticated,
+    select: (list) =>
+      list.toSorted((a, b) => Date.parse(b.lastActivityAt) - Date.parse(a.lastActivityAt))
   });
 
   // Redirect to login if not authenticated
@@ -151,7 +151,7 @@ function BoardCard({ board }: { board: ListedBoard }) {
           <span>
             {board.taskCount} open {board.taskCount === 1 ? 'task' : 'tasks'}
           </span>
-          <span>Last activity {formatActivity(board.updatedAt)}</span>
+          <span>Last activity {formatActivity(board.lastActivityAt)}</span>
         </Flex>
         <Text mt="2" color="colorPalette.11" fontSize="xs" fontWeight="semibold">
           Open Board →

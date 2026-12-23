@@ -78,8 +78,8 @@ const renderWithProviders = (
 
 describe('BoardsPage', () => {
   const mockBoards = [
-    { id: 'b1', name: 'Project Alpha', taskCount: 1, updatedAt: '2026-12-24T03:00:00Z' },
-    { id: 'b2', name: 'Project Beta', taskCount: 12, updatedAt: '2026-12-20T03:00:00Z' }
+    { id: 'b2', name: 'Project Beta', taskCount: 12, lastActivityAt: '2026-12-20T03:00:00Z' },
+    { id: 'b1', name: 'Project Alpha', taskCount: 1, lastActivityAt: '2026-12-24T03:00:00Z' }
   ];
 
   beforeEach(() => {
@@ -94,7 +94,9 @@ describe('BoardsPage', () => {
     renderWithProviders(<BoardsPage />);
 
     expect(await screen.findByText('Project Alpha')).toBeInTheDocument();
-    expect(screen.getByText('Project Beta')).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('heading', { level: 2 }).map(({ textContent }) => textContent)
+    ).toEqual(['Project Alpha', 'Project Beta']);
     expect(screen.getByText('1 open task')).toBeInTheDocument();
     expect(screen.getByText('12 open tasks')).toBeInTheDocument();
     expect(screen.getByText(/Last activity Dec 24/)).toBeInTheDocument();

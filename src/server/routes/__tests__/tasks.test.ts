@@ -628,7 +628,7 @@ describe('Task Routes', () => {
       expect(data.recurring).toBe(true);
       expect(data.instanceDate).toBe('2024-01-01');
       expect(db.insert).toHaveBeenCalled();
-      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.boards]]);
+      expect(db.update).not.toHaveBeenCalled();
     });
 
     it('should complete non-recurring task by moving it to semantic done column', async () => {
@@ -800,7 +800,7 @@ describe('Task Routes', () => {
       expect(columnUpdate.set).toHaveBeenCalledWith(
         expect.objectContaining({ taskOrder: ['task-2', 'task-1'] })
       );
-      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.columns], [schema.boards]]);
+      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.columns]]);
     });
 
     it('should move a card that comes from another column', async () => {

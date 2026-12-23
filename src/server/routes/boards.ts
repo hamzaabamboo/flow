@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, asc, count, inArray, max } from 'drizzle-orm';
+import { eq, and, asc, count, desc, inArray, max } from 'drizzle-orm';
 import { boards, columns, tasks } from '../../../drizzle/schema';
 import { withAuth } from '../auth/withAuth';
 import { getTaskCompletionState, isColumnDone } from '../utils/taskCompletion';
@@ -40,7 +40,8 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
           space
             ? and(eq(boards.userId, user.id), eq(boards.space, space))
             : eq(boards.userId, user.id)
-        );
+        )
+        .orderBy(desc(boards.updatedAt));
 
       if (userBoards.length === 0) return [];
 
@@ -61,26 +62,24 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
       ]);
       const activityByColumn = new Map(taskActivity.map((row) => [row.columnId, row]));
 
-      return userBoards
-        .map((board) => {
-          const boardColumns = allColumns.filter((column) => column.boardId === board.id);
-          const changes = boardColumns.flatMap(
-            (column) => activityByColumn.get(column.id)?.changedAt?.getTime() ?? []
-          );
+      return userBoards.map((board) => {
+        const boardColumns = allColumns.filter((column) => column.boardId === board.id);
+        const changes = boardColumns.flatMap(
+          (column) => activityByColumn.get(column.id)?.changedAt?.getTime() ?? []
+        );
 
-          return {
-            ...board,
-            updatedAt: new Date(Math.max(board.updatedAt.getTime(), ...changes)),
-            taskCount: boardColumns
-              .filter((column) => !isColumnDone(column.name))
-              .reduce(
-                (total, column) => total + (activityByColumn.get(column.id)?.taskCount ?? 0),
-                0
-              ),
-            columns: sortColumns(boardColumns, board.columnOrder as string[])
-          };
-        })
-        .toSorted((a, b) => b.updatedAt.getTime() - a.updatedAt.getTime());
+        return {
+          ...board,
+          lastActivityAt: new Date(Math.max(board.updatedAt.getTime(), ...changes)),
+          taskCount: boardColumns
+            .filter((column) => !isColumnDone(column.name))
+            .reduce(
+              (total, column) => total + (activityByColumn.get(column.id)?.taskCount ?? 0),
+              0
+            ),
+          columns: sortColumns(boardColumns, board.columnOrder as string[])
+        };
+      });
     },
     {
       query: t.Optional(

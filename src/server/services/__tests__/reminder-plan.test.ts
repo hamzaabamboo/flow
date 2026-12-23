@@ -66,6 +66,11 @@ describe('planReminders', () => {
     expect(plan(overrides)).toEqual([]);
   });
 
+  it('plans nothing without a due date', () => {
+    expect(plan({ dueDate: null })).toEqual([]);
+    expect(plan({ dueDate: null, recurringPattern: 'daily' })).toEqual([]);
+  });
+
   describe('repeating tasks', () => {
     const series = {
       title: 'Radio',

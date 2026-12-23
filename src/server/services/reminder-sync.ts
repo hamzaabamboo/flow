@@ -1,4 +1,4 @@
-import { and, eq, gt, gte, inArray, isNotNull, isNull, like, or } from 'drizzle-orm';
+import { and, eq, gt, gte, inArray, isNotNull, isNull, like, lte, or } from 'drizzle-orm';
 import { reminders, tasks } from '../../../drizzle/schema';
 import type { Database } from '../db';
 import { logger } from '../logger';
@@ -97,24 +97,29 @@ export class ReminderSyncService {
   }
 
   /**
-   * Schedule the next dates of every repeating task
+   * Schedule repeating tasks and tasks due soon, including those saved without reminders
    */
-  async syncSeriesReminders(now: Date = new Date()): Promise<void> {
-    const series: ReminderTask[] = await this.db.query.tasks.findMany({
-      where: and(
-        isNotNull(tasks.recurringPattern),
-        or(
-          isNull(tasks.recurringEndDate),
-          gte(tasks.recurringEndDate, new Date(now.getTime() - DAY_MS))
+  async syncUpcomingReminders(now: Date = new Date()): Promise<void> {
+    const yesterday = new Date(now.getTime() - DAY_MS);
+    const upcoming: ReminderTask[] = await this.db.query.tasks.findMany({
+      where: or(
+        and(
+          isNotNull(tasks.recurringPattern),
+          or(isNull(tasks.recurringEndDate), gte(tasks.recurringEndDate, yesterday))
+        ),
+        and(
+          isNull(tasks.recurringPattern),
+          gte(tasks.dueDate, yesterday),
+          lte(tasks.dueDate, new Date(now.getTime() + SERIES_HORIZON_MS))
         )
       ),
       with: withBoard
     });
-    const state = await loadSeriesState(this.db, series, now);
-    const planned = series.flatMap((task) => planReminders(task, state, now));
+    const state = await loadSeriesState(this.db, upcoming, now);
+    const planned = upcoming.flatMap((task) => planReminders(task, state, now));
     await savePlan(
       this.db,
-      series.map((task) => task.id),
+      upcoming.map((task) => task.id),
       planned,
       now
     );
