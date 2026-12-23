@@ -59,6 +59,7 @@ vi.mock('../../contexts/ToasterContext', () => ({
 const mockPost = vi.fn();
 const mockExecutePost = vi.fn();
 const mockGetBoards = vi.fn();
+const mockGetTasks = vi.fn();
 vi.mock('../../api/client', () => ({
   api: {
     api: {
@@ -70,6 +71,9 @@ vi.mock('../../api/client', () => ({
       },
       boards: {
         get: (...args: unknown[]) => mockGetBoards(...args)
+      },
+      tasks: {
+        get: (...args: unknown[]) => mockGetTasks(...args)
       }
     }
   }
@@ -84,6 +88,8 @@ describe('CommandBar', () => {
     mockPost.mockReset();
     mockExecutePost.mockReset();
     mockGetBoards.mockReset();
+    mockGetTasks.mockReset();
+    mockGetTasks.mockResolvedValue({ data: [], error: null });
     mockNavigate.mockReset();
     mockToast.mockReset();
     mockSpeechStart.mockReset();
@@ -237,6 +243,32 @@ describe('CommandBar', () => {
         })
       );
     });
+  });
+
+  it('should find open tasks while typing', async () => {
+    mockGetTasks.mockResolvedValue({
+      data: [
+        {
+          id: 't1',
+          title: 'Call the dentist',
+          boardId: 'b9',
+          boardName: 'Home',
+          columnName: 'To Do'
+        }
+      ],
+      error: null
+    });
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    render(<CommandBar open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
+
+    await user.type(screen.getByPlaceholderText(/Type a command or click the mic/i), 'dentist');
+    await user.click(await screen.findByText('Call the dentist'));
+
+    expect(mockGetTasks).toHaveBeenLastCalledWith({
+      query: { search: 'dentist', completed: 'false' }
+    });
+    expect(mockNavigate).toHaveBeenCalledWith('/board/b9');
+    expect(mockPost).not.toHaveBeenCalled();
   });
 
   describe('refining and confirming', () => {

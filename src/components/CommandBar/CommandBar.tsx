@@ -18,6 +18,7 @@ import { getCommandAction, type CommandSuggestion } from './commandActions';
 import { NO_DESTINATION, type Destination } from './DestinationPicker';
 import { QuickCommands } from './QuickCommands';
 import { SuggestionPanel } from './SuggestionPanel';
+import { TaskMatches } from './TaskMatches';
 import { useCommandHistory } from './useCommandHistory';
 import { useVoiceInput } from './useVoiceInput';
 
@@ -192,6 +193,11 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
     inputRef.current?.focus();
   };
 
+  const openPage = (path: string) => {
+    onOpenChange(false);
+    void navigate(path);
+  };
+
   const runCommand = (text: string) => {
     setCommand(text);
     void processCommand(text);
@@ -293,11 +299,14 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
 
             {/* Empty State when typing */}
             {!isProcessing && !suggestion && command.trim() && (
-              <Box p="4" textAlign="center">
-                <Text color="fg.muted" fontSize="sm">
-                  Press Enter to process command
-                </Text>
-              </Box>
+              <>
+                <Box p="4" textAlign="center">
+                  <Text color="fg.muted" fontSize="sm">
+                    Press Enter to process command
+                  </Text>
+                </Box>
+                <TaskMatches text={command} onOpen={openPage} />
+              </>
             )}
 
             {!isProcessing && !suggestion && !command.trim() && (
