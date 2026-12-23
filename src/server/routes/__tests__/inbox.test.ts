@@ -71,10 +71,10 @@ vi.mock('../../auth/withAuth', async () => {
 // Mock WebSocket
 vi.mock('../../websocket', () => ({
   wsManager: {
-    broadcastToUser: vi.fn(),
-    broadcastTaskUpdate: vi.fn()
+    broadcastToUser: vi.fn()
   }
 }));
+vi.mock('../../utils/board-activity', () => ({ touchBoards: vi.fn() }));
 
 const mockSyncReminders = vi.hoisted(() => vi.fn());
 vi.mock('../../services/reminder-sync', () => ({
@@ -190,7 +190,10 @@ describe('Inbox Routes', () => {
         metadata: { link: 'https://example.com' }
       });
       expect(mockSyncReminders).toHaveBeenCalledWith(expect.objectContaining({ taskId: 't1' }));
-      expect(wsManager.broadcastTaskUpdate).toHaveBeenCalledWith('t1', 'c1', 'created');
+      expect(wsManager.broadcastToUser).toHaveBeenCalledWith(mockUser.id, {
+        type: 'task-update',
+        data: { taskId: 't1', columnId: 'c1', action: 'created' }
+      });
     });
   });
 

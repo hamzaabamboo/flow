@@ -1,13 +1,18 @@
 import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import {
+  announceCapturedTask,
   captureTaskValues,
   decodeCaptureDetails,
   encodeCaptureDetails,
   parseCaptureDate,
   splitCaptureText
 } from '../capture';
+import type { Database } from '../../db';
+import type { TaskRow } from '../../services/task-recurrence';
 
-vi.mock('../../services/reminder-sync', () => ({ ReminderSyncService: vi.fn() }));
+const mockSyncReminders = vi.hoisted(() => vi.fn(() => Promise.resolve()));
+vi.mock('../../services/task-completion', () => ({ syncTaskReminders: mockSyncReminders }));
+vi.mock('../board-activity', () => ({ touchBoards: vi.fn() }));
 
 describe('parseCaptureDate on a UTC server', () => {
   const originalTimezone = process.env.TZ;
@@ -66,6 +71,20 @@ describe('capture details', () => {
 
   it('should keep a task when the deadline is unreadable', () => {
     expect(captureTaskValues({ deadline: 'soon' }).dueDate).toBeNull();
+  });
+});
+
+describe('announceCapturedTask', () => {
+  it.each([
+    ['a time', '2026-12-28T06:00:00Z', 1],
+    ['only a date', '2026-12-27T15:00:00Z', 0]
+  ])('should set reminders for a task with %s', async (_, dueDate, reminders) => {
+    mockSyncReminders.mockClear();
+    const task = { id: 't1', columnId: 'c1', userId: 'u1', dueDate: new Date(dueDate) };
+
+    await announceCapturedTask({} as Database, task as TaskRow);
+
+    expect(mockSyncReminders).toHaveBeenCalledTimes(reminders);
   });
 });
 
