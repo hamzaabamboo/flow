@@ -2,7 +2,7 @@ import React from 'react';
 import { SidebarContent } from './SidebarContent';
 import { Box } from 'styled-system/jsx';
 
-export function Sidebar() {
+export function Sidebar({ onOpenCommandBar }: { onOpenCommandBar: () => void }) {
   return (
     <Box
       display="flex"
@@ -18,7 +18,7 @@ export function Sidebar() {
       bg="bg.default"
       overflow="hidden"
     >
-      <SidebarContent />
+      <SidebarContent onOpenCommandBar={onOpenCommandBar} />
     </Box>
   );
 }

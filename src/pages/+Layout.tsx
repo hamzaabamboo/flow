@@ -1,5 +1,5 @@
 import React, { lazy, Suspense, useState, useEffect } from 'react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { MutationCache, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Menu, Search, Sparkles } from 'lucide-react';
 import { useRegisterSW } from 'virtual:pwa-register/react';
 import { AuthProvider, useAuth } from '../contexts/AuthContext';
@@ -37,7 +37,12 @@ const NotificationDropdown = lazy(() =>
   }))
 );
 
-const queryClient = new QueryClient({
+const queryClient: QueryClient = new QueryClient({
+  mutationCache: new MutationCache({
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['stats'] });
+    }
+  }),
   defaultOptions: {
     queries: {
       staleTime: 1000 * 60 * 5,
@@ -46,9 +51,14 @@ const queryClient = new QueryClient({
   }
 });
 
-function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
+interface TopBarProps {
+  onMenuClick: () => void;
+  commandBarOpen: boolean;
+  onCommandBarOpenChange: (open: boolean) => void;
+}
+
+function TopBar({ onMenuClick, commandBarOpen, onCommandBarOpenChange }: TopBarProps) {
   const { currentSpace } = useSpace();
-  const [showCommandBar, setShowCommandBar] = useState(false);
   const [showQuickAdd, setShowQuickAdd] = useState(false);
 
   useEffect(() => {
@@ -57,7 +67,7 @@ function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
       if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
         e.preventDefault();
         e.stopPropagation();
-        setShowCommandBar(true);
+        onCommandBarOpenChange(true);
         return;
       }
       // Quick Add: Ctrl+N only (to avoid Mac Cmd+N new window conflict)
@@ -71,7 +81,7 @@ function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
 
     window.addEventListener('keydown', handleKeyDown, { capture: true });
     return () => window.removeEventListener('keydown', handleKeyDown, { capture: true });
-  }, []);
+  }, [onCommandBarOpenChange]);
 
   return (
     <>
@@ -110,7 +120,7 @@ function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
             {/* Search Bar */}
             <Button
               variant="outline"
-              onClick={() => setShowCommandBar(true)}
+              onClick={() => onCommandBarOpenChange(true)}
               aria-label="Open command bar"
               gap="3"
               justifyContent="flex-start"
@@ -171,7 +181,7 @@ function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
 
       {/* Command Bar Dialog */}
       <Suspense fallback={null}>
-        <CommandBar open={showCommandBar} onOpenChange={setShowCommandBar} />
+        <CommandBar open={commandBarOpen} onOpenChange={onCommandBarOpenChange} />
       </Suspense>
 
       {/* Quick Add Dialog */}
@@ -184,9 +194,6 @@ function TopBar({ onMenuClick }: { onMenuClick: () => void }) {
 
 function AppContent({ children }: { children: React.ReactNode }) {
   const { isAuthenticated, isLoading } = useAuth();
-  const { currentSpace } = useSpace();
-  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
-  useWebSocket();
 
   if (isLoading) {
     return (
@@ -220,11 +227,22 @@ function AppContent({ children }: { children: React.ReactNode }) {
     );
   }
 
-  return currentSpace === 'work' ? (
-    <Box colorPalette="blue">
+  return <AppShell>{children}</AppShell>;
+}
+
+function AppShell({ children }: { children: React.ReactNode }) {
+  const { currentSpace } = useSpace();
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [commandBarOpen, setCommandBarOpen] = useState(false);
+  useWebSocket();
+
+  const openCommandBar = () => setCommandBarOpen(true);
+
+  return (
+    <Box colorPalette={currentSpace === 'work' ? 'blue' : 'purple'}>
       {/* Desktop Sidebar */}
       <Box display={{ base: 'none', lg: 'block' }}>
-        <Sidebar />
+        <Sidebar onOpenCommandBar={openCommandBar} />
       </Box>
 
       {/* Mobile Sidebar Drawer */}
@@ -238,7 +256,10 @@ function AppContent({ children }: { children: React.ReactNode }) {
           <Drawer.Positioner>
             <Drawer.Content>
               <Drawer.Body>
-                <SidebarContent onNavigate={() => setMobileSidebarOpen(false)} />
+                <SidebarContent
+                  onNavigate={() => setMobileSidebarOpen(false)}
+                  onOpenCommandBar={openCommandBar}
+                />
               </Drawer.Body>
             </Drawer.Content>
           </Drawer.Positioner>
@@ -246,84 +267,55 @@ function AppContent({ children }: { children: React.ReactNode }) {
       </Box>
 
       {/* Top Bar */}
-      <TopBar onMenuClick={() => setMobileSidebarOpen(true)} />
+      <TopBar
+        onMenuClick={() => setMobileSidebarOpen(true)}
+        commandBarOpen={commandBarOpen}
+        onCommandBarOpenChange={setCommandBarOpen}
+      />
 
       {/* Main Content */}
-      <Box
-        as="main"
-        position="relative"
-        h="100vh"
-        ml={{ base: 0, lg: '280px' }}
-        pt="64px"
-        bg="bg.subtle"
-        overflowX="auto"
-        transition="all 0.3s"
-      >
+      {currentSpace === 'work' ? (
         <Box
-          position="absolute"
-          w="full"
-          maxW="1600px"
-          minH="calc(100vh - 64px)"
-          mx="auto"
-          p={{ base: '4', md: '6', lg: '8' }}
+          as="main"
+          position="relative"
+          h="100vh"
+          ml={{ base: 0, lg: '280px' }}
+          pt="64px"
+          bg="bg.subtle"
+          overflowX="auto"
+          transition="all 0.3s"
         >
-          {children}
+          <Box
+            position="absolute"
+            w="full"
+            maxW="1600px"
+            minH="calc(100vh - 64px)"
+            mx="auto"
+            p={{ base: '4', md: '6', lg: '8' }}
+            pb={{ base: '20', md: '8' }}
+          >
+            {children}
+          </Box>
         </Box>
-      </Box>
-
-      {/* Floating Pomodoro Timer */}
-      <Box zIndex="30" position="fixed" right="6" bottom="6">
-        <Suspense fallback={null}>
-          <PomodoroTimer />
-        </Suspense>
-      </Box>
-    </Box>
-  ) : (
-    <Box colorPalette="purple">
-      {/* Desktop Sidebar */}
-      <Box display={{ base: 'none', lg: 'block' }}>
-        <Sidebar />
-      </Box>
-
-      {/* Mobile Sidebar Drawer */}
-      <Box display={{ base: 'block', lg: 'none' }}>
-        <Drawer.Root
-          open={mobileSidebarOpen}
-          variant="left"
-          onOpenChange={(details) => setMobileSidebarOpen(details.open)}
-        >
-          <Drawer.Backdrop />
-          <Drawer.Positioner>
-            <Drawer.Content>
-              <Drawer.Body>
-                <SidebarContent onNavigate={() => setMobileSidebarOpen(false)} />
-              </Drawer.Body>
-            </Drawer.Content>
-          </Drawer.Positioner>
-        </Drawer.Root>
-      </Box>
-
-      {/* Top Bar */}
-      <TopBar onMenuClick={() => setMobileSidebarOpen(true)} />
-
-      {/* Main Content */}
-      <Box
-        as="main"
-        minHeight="calc(100vh - 64px)"
-        ml={{ base: 0, lg: '280px' }}
-        mt="64px"
-        bg="bg.subtle"
-        transition="all 0.3s"
-      >
+      ) : (
         <Box
-          maxW="1600px"
-          mx="auto"
-          p={{ base: '4', md: '6', lg: '8' }}
-          pb={{ base: '20', md: '8' }}
+          as="main"
+          minHeight="calc(100vh - 64px)"
+          ml={{ base: 0, lg: '280px' }}
+          mt="64px"
+          bg="bg.subtle"
+          transition="all 0.3s"
         >
-          {children}
+          <Box
+            maxW="1600px"
+            mx="auto"
+            p={{ base: '4', md: '6', lg: '8' }}
+            pb={{ base: '20', md: '8' }}
+          >
+            {children}
+          </Box>
         </Box>
-      </Box>
+      )}
 
       {/* Floating Pomodoro Timer */}
       <Box zIndex="30" position="fixed" right="6" bottom="6">

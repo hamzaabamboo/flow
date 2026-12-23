@@ -21,6 +21,7 @@ import { Button } from '../ui/button';
 import { Link } from '../ui/link';
 import { Avatar } from '../ui/avatar';
 import { IconButton } from '../ui/icon-button';
+import { openTimer } from '../Pomodoro/openTimer';
 import { Text } from '../ui/text';
 import { Box, VStack, HStack, Divider, Center } from 'styled-system/jsx';
 import { usePageContext } from 'vike-react/usePageContext';
@@ -43,6 +44,7 @@ const navItems: SidebarNavItem[] = [
 
 interface SidebarContentProps {
   onNavigate?: () => void;
+  onOpenCommandBar: () => void;
 }
 
 function isActiveRoute(href: string, currentPath: string): boolean {
@@ -52,7 +54,7 @@ function isActiveRoute(href: string, currentPath: string): boolean {
   return currentPath.startsWith(href);
 }
 
-export function SidebarContent({ onNavigate }: SidebarContentProps) {
+export function SidebarContent({ onNavigate, onOpenCommandBar }: SidebarContentProps) {
   const { currentSpace, toggleSpace } = useSpace();
   const { user, logout } = useAuth();
   const pageContext = usePageContext();
@@ -67,7 +69,7 @@ export function SidebarContent({ onNavigate }: SidebarContentProps) {
     queryKey: ['stats', 'badges', currentSpace],
     queryFn: async () => {
       const response = await fetch(`/api/stats/badges?space=${currentSpace}`);
-      if (!response.ok) return { inbox: 0, agenda: 0, tasks: 0 };
+      if (!response.ok) throw new Error('Failed to fetch badge counts');
       return response.json();
     }
   });
@@ -164,7 +166,17 @@ export function SidebarContent({ onNavigate }: SidebarContentProps) {
 
       {/* Quick Actions */}
       <VStack gap="1" w="full" p="4">
-        <Button variant="ghost" size="md" justifyContent="flex-start" w="full" color="fg.muted">
+        <Button
+          variant="ghost"
+          size="md"
+          justifyContent="flex-start"
+          w="full"
+          color="fg.muted"
+          onClick={() => {
+            onNavigate?.();
+            onOpenCommandBar();
+          }}
+        >
           <Command style={{ marginRight: '12px' }} width="20" height="20" />
           Command
           <Box ml="auto" color="fg.subtle" fontSize="xs">
@@ -172,7 +184,17 @@ export function SidebarContent({ onNavigate }: SidebarContentProps) {
           </Box>
         </Button>
 
-        <Button variant="ghost" size="md" justifyContent="flex-start" w="full" color="fg.muted">
+        <Button
+          variant="ghost"
+          size="md"
+          justifyContent="flex-start"
+          w="full"
+          color="fg.muted"
+          onClick={() => {
+            onNavigate?.();
+            openTimer();
+          }}
+        >
           <Timer style={{ marginRight: '12px' }} width="20" height="20" />
           Timer
         </Button>
