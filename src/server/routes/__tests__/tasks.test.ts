@@ -330,6 +330,39 @@ describe('Task Routes', () => {
       expect(wsManager.broadcastTaskUpdate).toHaveBeenCalledWith('task-new', 'col-1', 'created');
     });
 
+    it('should put a task without a column on the first open column of the space', async () => {
+      const mockInsertChain = {
+        values: vi.fn().mockReturnThis(),
+        returning: vi.fn().mockResolvedValue([{ id: 't1', columnId: 'todo' }])
+      };
+      vi.mocked(db.select)
+        .mockReturnValueOnce(
+          createMockQueryBuilder([{ id: 'b1', columnOrder: ['done', 'doing', 'todo'] }])
+        )
+        .mockReturnValueOnce(
+          createMockQueryBuilder([
+            { id: 'done', name: 'Done' },
+            { id: 'todo', name: 'To Do' },
+            { id: 'doing', name: 'Doing' }
+          ])
+        );
+      vi.mocked(db.insert).mockReturnValue(
+        mockInsertChain as unknown as ReturnType<PostgresJsDatabase['insert']>
+      );
+
+      await app.handle(
+        new Request('http://localhost/tasks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'Buy milk', space: 'personal' })
+        })
+      );
+
+      expect(mockInsertChain.values).toHaveBeenCalledWith(
+        expect.objectContaining({ columnId: 'todo' })
+      );
+    });
+
     it('should save subtasks and labels in creation', async () => {
       const apiMock = db;
       vi.mocked(apiMock.select).mockReturnValue(createMockQueryBuilder([{ id: 'col-1' }]));

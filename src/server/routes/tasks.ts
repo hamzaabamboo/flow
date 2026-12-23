@@ -24,9 +24,11 @@ import {
   splitSeries,
   withNextOccurrence
 } from '../services/task-recurrence';
+import { badRequest } from '../utils/errors';
 import { verifyColumnOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
 import { getTaskCompletionState } from '../utils/taskCompletion';
+import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
 
 function withCompletionState<T extends { columnName?: string | null; completed?: boolean | null }>(
   task: T
@@ -101,6 +103,31 @@ async function withSubtasks<T extends { id: string }>(db: Database, rows: T[]) {
     byTask.set(subtask.taskId, [...(byTask.get(subtask.taskId) ?? []), subtask]);
   }
   return rows.map((row) => ({ ...row, subtasks: byTask.get(row.id) ?? [] }));
+}
+
+async function findDefaultColumnId(db: Database, userId: string, space?: 'work' | 'personal') {
+  const [board] = await db
+    .select()
+    .from(boards)
+    .where(and(eq(boards.userId, userId), space ? eq(boards.space, space) : undefined))
+    .orderBy(desc(boards.updatedAt))
+    .limit(1);
+  if (!board) throw badRequest('Create a board first.');
+
+  const columnOrder = board.columnOrder as string[];
+  const boardColumns = await db.select().from(columns).where(eq(columns.boardId, board.id));
+  const column = pickCaptureColumn(sortColumns(boardColumns, columnOrder));
+  if (column) return column.id;
+
+  const [created] = await db
+    .insert(columns)
+    .values({ boardId: board.id, name: 'To Do', taskOrder: [] })
+    .returning();
+  await db
+    .update(boards)
+    .set({ columnOrder: [...columnOrder, created.id] })
+    .where(eq(boards.id, board.id));
+  return created.id;
 }
 
 export const tasksRoutes = new Elysia({ prefix: '/tasks' })
@@ -262,45 +289,14 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   )
   .post(
     '/',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
       const metadata = body.link ? { link: body.link } : {};
 
-      // If no columnId provided, find or create a default column
-      let columnId = body.columnId;
-      if (!columnId) {
-        // Find user's first board in the current space (assuming we have space in body or use default)
-        const userBoards = await db
-          .select()
-          .from(boards)
-          .where(eq(boards.userId, user.id))
-          .limit(1);
+      const columnId = body.columnId || (await findDefaultColumnId(db, user.id, body.space));
 
-        if (userBoards.length === 0) {
-          throw new Error('No boards found. Please create a board first.');
-        }
-
-        // Find or create a "To Do" column in the first board
-        const [defaultColumn] = await db
-          .select()
-          .from(columns)
-          .where(and(eq(columns.boardId, userBoards[0].id), eq(columns.name, 'To Do')))
-          .limit(1);
-
-        if (!defaultColumn) {
-          // Create a default "To Do" column
-          const [newColumn] = await db
-            .insert(columns)
-            .values({
-              boardId: userBoards[0].id,
-              name: 'To Do',
-              position: 0,
-              taskOrder: []
-            })
-            .returning();
-          columnId = newColumn.id;
-        } else {
-          columnId = defaultColumn.id;
-        }
+      if (body.columnId && !(await verifyColumnOwnership(db, body.columnId, user.id))) {
+        set.status = 404;
+        return { error: 'Column not found' };
       }
 
       const newTask = await db.transaction(async (tx) => {
@@ -340,6 +336,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
     {
       body: t.Object({
         columnId: t.Optional(t.String()),
+        space: t.Optional(t.Union([t.Literal('work'), t.Literal('personal')])),
         title: t.String(),
         description: t.Optional(t.String()),
         dueDate: nullableString,
