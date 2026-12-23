@@ -4,19 +4,14 @@ import * as Card from '../ui/styled/card';
 import { Text } from '../ui/text';
 import { Spinner } from '../ui/spinner';
 import { StatsCard } from './StatsCard';
+import type { AgendaStats } from './agendaEvents';
 import type { Habit } from '../../shared/types/calendar';
 
 interface AgendaSidebarProps {
   habits: Habit[] | undefined;
   isLoadingHabits: boolean;
   isErrorHabits: boolean;
-  stats: {
-    total: number;
-    completed: number;
-    remaining: number;
-    overdue: number;
-    todo: number;
-  };
+  stats: AgendaStats;
   statsTitle: string;
 }
 

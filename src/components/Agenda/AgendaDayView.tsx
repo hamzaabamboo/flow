@@ -1,11 +1,11 @@
-import type { ReactNode } from 'react';
 import { format } from 'date-fns';
 import { VStack } from 'styled-system/jsx';
 import * as Card from '../ui/styled/card';
 import { Badge } from '../ui/badge';
 import { Text } from '../ui/text';
-import { TaskItem } from './TaskItem';
+import { TaskItem, type TaskAction } from './TaskItem';
 import type { CalendarEvent } from '../../shared/types/calendar';
+import { isDeclined } from '../../shared/utils/ownerAnswer';
 
 interface AgendaDayViewProps {
   selectedDate: Date;
@@ -15,14 +15,10 @@ interface AgendaDayViewProps {
   onDuplicate?: (event: CalendarEvent) => void;
   onDelete?: (event: CalendarEvent) => void;
   onMove?: (event: CalendarEvent) => void;
-  onCarryOver?: (taskId: string, targetDate: Date) => void;
+  onSkip?: (event: CalendarEvent) => void;
+  onCarryOver?: (event: CalendarEvent, dateKey: string) => void;
   onCreateCopy?: (event: CalendarEvent) => void;
-  extraActions?: Array<{
-    value: string;
-    label: string;
-    icon: ReactNode;
-    onClick: (task: CalendarEvent) => void;
-  }>;
+  extraActions?: TaskAction[];
 }
 
 export function AgendaDayView({
@@ -33,11 +29,13 @@ export function AgendaDayView({
   onDuplicate,
   onDelete,
   onMove,
+  onSkip,
   onCarryOver,
   onCreateCopy,
   extraActions
 }: AgendaDayViewProps) {
   const sortedEvents = events.toSorted((a, b) => {
+    if (isDeclined(a) !== isDeclined(b)) return isDeclined(a) ? 1 : -1;
     // Sort by dueDate time (earliest first)
     if (a.dueDate && b.dueDate) {
       return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
@@ -64,9 +62,9 @@ export function AgendaDayView({
               onDuplicate={onDuplicate ? () => onDuplicate(event) : undefined}
               onDelete={onDelete ? () => onDelete(event) : undefined}
               onMove={onMove ? () => onMove(event) : undefined}
-              onCarryOver={onCarryOver}
+              onSkip={onSkip ? () => onSkip(event) : undefined}
+              onCarryOver={onCarryOver ? (dateKey) => onCarryOver(event, dateKey) : undefined}
               onCreateCopy={onCreateCopy ? () => onCreateCopy(event) : undefined}
-              hideCheckboxOnOverdue={true}
               extraActions={extraActions}
               extraBadges={
                 event.boardName && event.columnName ? (

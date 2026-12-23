@@ -137,6 +137,37 @@ describe('useTaskActions', () => {
     });
   });
 
+  it('handleDuplicate should copy the clicked date of a repeating task', async () => {
+    const { result } = renderHook(() => useTaskActions(), { wrapper });
+
+    act(() => {
+      result.current.handleDuplicate({
+        ...mockTask,
+        dueDate: '2026-12-24T01:00:00.000Z',
+        recurringPattern: 'weekly'
+      } as unknown as Task);
+    });
+
+    await waitFor(() => {
+      expect(asMock<MockTasks>(api.api.tasks).post).toHaveBeenCalledWith(
+        expect.objectContaining({ dueDate: '2026-12-24T01:00:00.000Z' })
+      );
+    });
+  });
+
+  it('handleDelete should warn that every date of a repeating task goes', async () => {
+    mockConfirm.mockResolvedValue(false);
+    const { result } = renderHook(() => useTaskActions(), { wrapper });
+
+    act(() => {
+      result.current.handleDelete({ ...mockTask, recurringPattern: 'weekly' } as unknown as Task);
+    });
+
+    expect(mockConfirm).toHaveBeenCalledWith(
+      expect.objectContaining({ confirmText: 'Delete all dates' })
+    );
+  });
+
   it('handleMove should set move dialog state', () => {
     const { result } = renderHook(() => useTaskActions(), { wrapper });
 

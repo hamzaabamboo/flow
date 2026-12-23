@@ -1,8 +1,10 @@
+import type { ComponentProps } from 'react';
 import { render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, it, expect, vi } from 'vitest';
 import { TaskItem } from '../TaskItem';
 import type { CalendarEvent } from '../../../shared/types/calendar';
+import { toJstDateKey } from '../../../shared/utils/timezone';
 
 describe('TaskItem', () => {
   const mockEvent: CalendarEvent = {
@@ -73,29 +75,67 @@ describe('TaskItem', () => {
     expect(screen.getByText('Google Cal')).toBeInTheDocument();
   });
 
-  it('should handle carry over for overdue tasks', async () => {
-    const user = userEvent.setup();
-    const overdueEvent: CalendarEvent = {
-      ...mockEvent,
-      dueDate: '2020-01-01T00:00:00Z' // Past date
-    };
-    const onCarryOver = vi.fn();
-
+  const at = (dueDate: string, extra: Partial<CalendarEvent> = {}): CalendarEvent => ({
+    ...mockEvent,
+    labels: [],
+    dueDate,
+    ...extra
+  });
+  const show = (event: CalendarEvent, props: Partial<ComponentProps<typeof TaskItem>> = {}) =>
     render(
       <TaskItem
-        event={overdueEvent}
+        event={event}
         onToggleComplete={onToggleComplete}
         onTaskClick={onTaskClick}
-        onCarryOver={onCarryOver}
-        hideCheckboxOnOverdue={true}
+        {...props}
       />
     );
 
-    expect(screen.queryByRole('checkbox')).not.toBeInTheDocument();
-    expect(screen.getByText('Carry Over')).toBeInTheDocument();
+  it('should carry an overdue task over to a chosen day and keep its checkbox', async () => {
+    const user = userEvent.setup();
+    const onCarryOver = vi.fn();
+    show(at('2020-01-01T00:30:00Z'), { onCarryOver });
 
+    expect(screen.getByRole('checkbox')).toBeInTheDocument();
     await user.click(screen.getByText('Carry Over'));
-    // Use getAllByText because both the toggle button and dialog have 'Cancel'
-    expect(screen.getAllByText('Cancel').length).toBeGreaterThan(0);
+    await user.click(await screen.findByRole('button', { name: 'Move Task' }));
+    expect(onCarryOver).toHaveBeenCalledWith(toJstDateKey(new Date()));
+  });
+
+  it('should not offer to carry over a concert, an open task or a declined event', () => {
+    const past = '2020-01-01T00:30:00Z';
+    const future = new Date(Date.now() + 3600000).toISOString();
+    const onCarryOver = vi.fn();
+    const { unmount } = show(at(past, { labels: ['event'] }), { onCarryOver });
+    expect(screen.queryByText('Carry Over')).not.toBeInTheDocument();
+    unmount();
+
+    show(at(future), { onCarryOver });
+    show(at(past, { labels: ['status:not_going'] }), { onCarryOver });
+    expect(screen.queryByText('Carry Over')).not.toBeInTheDocument();
+    expect(screen.getByText('Not going')).toBeInTheDocument();
+  });
+
+  it('should show the clock time in JST and no countdown for a date-only task today', () => {
+    const today = toJstDateKey(new Date());
+    const { unmount } = show(at('2030-05-01T18:30:00+09:00'));
+    expect(screen.getByText('18:30')).toBeInTheDocument();
+    unmount();
+
+    show(at(`${today}T00:00:00+09:00`), { onCarryOver: vi.fn() });
+    expect(screen.queryByText(/Overdue/)).not.toBeInTheDocument();
+    expect(screen.queryByText('Carry Over')).not.toBeInTheDocument();
+  });
+
+  it('should offer to skip one date of a repeating task', async () => {
+    const user = userEvent.setup();
+    const onSkip = vi.fn();
+    show(
+      at('2030-05-01T18:30:00+09:00', { recurringPattern: 'weekly', instanceDate: '2030-05-01' }),
+      { onSkip }
+    );
+    await user.click(screen.getByLabelText('Task actions'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Skip This Date' }));
+    expect(onSkip).toHaveBeenCalled();
   });
 });

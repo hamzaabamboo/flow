@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { format, addDays, addWeeks, endOfDay, endOfMonth } from 'date-fns';
+import { format } from 'date-fns';
 import { ArrowRight } from 'lucide-react';
 import { VStack, HStack, Box } from 'styled-system/jsx';
 import { Button } from '../ui/button';
@@ -7,12 +7,15 @@ import { Text } from '../ui/text';
 import { Select, createListCollection } from '../ui/select';
 import { SimpleDatePicker } from '../ui/simple-date-picker';
 import * as Dialog from '../ui/styled/dialog';
-import { nowInJst } from '../../shared/utils/timezone';
+import { shiftDateKey, toJstDateKey } from '../../shared/utils/timezone';
+import { toLocalDate } from './agendaEvents';
+
+type CarryOverTarget = 'today' | 'tomorrow' | 'next_week' | 'end_of_month' | 'custom';
 
 interface CarryOverControlsProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  onCarryOver: (targetDate: Date) => void;
+  onCarryOver: (dateKey: string) => void;
   isCarryingOver?: boolean;
   buttonText?: string;
   colorPalette?: string;
@@ -20,13 +23,31 @@ interface CarryOverControlsProps {
 
 const carryOverOptions = createListCollection({
   items: [
-    { label: 'End of Today', value: 'end_of_today' },
+    { label: 'Today', value: 'today' },
     { label: 'Tomorrow', value: 'tomorrow' },
     { label: 'Next Week', value: 'next_week' },
     { label: 'End of Month', value: 'end_of_month' },
     { label: 'Custom Date', value: 'custom' }
   ]
 });
+
+const targetDateKey = (target: CarryOverTarget, customDate: string) => {
+  const today = toJstDateKey(new Date());
+  const [year, month] = today.split('-').map(Number);
+
+  switch (target) {
+    case 'today':
+      return today;
+    case 'tomorrow':
+      return shiftDateKey(today, 1);
+    case 'next_week':
+      return shiftDateKey(today, 7);
+    case 'end_of_month':
+      return new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+    case 'custom':
+      return customDate;
+  }
+};
 
 export function CarryOverControls({
   open,
@@ -36,30 +57,12 @@ export function CarryOverControls({
   buttonText = 'Move Task',
   colorPalette = 'orange'
 }: CarryOverControlsProps) {
-  const [carryOverTarget, setCarryOverTarget] = useState<
-    'end_of_today' | 'tomorrow' | 'next_week' | 'end_of_month' | 'custom'
-  >('end_of_today');
-  const [customCarryOverDate, setCustomCarryOverDate] = useState<Date>(new Date());
-
-  const getTargetDate = (): Date => {
-    const jst = nowInJst();
-
-    switch (carryOverTarget) {
-      case 'end_of_today':
-        return endOfDay(jst);
-      case 'tomorrow':
-        return endOfDay(addDays(jst, 1));
-      case 'next_week':
-        return endOfDay(addWeeks(jst, 1));
-      case 'end_of_month':
-        return endOfMonth(jst);
-      case 'custom':
-        return customCarryOverDate;
-    }
-  };
+  const [target, setTarget] = useState<CarryOverTarget>('today');
+  const [customDate, setCustomDate] = useState(() => toJstDateKey(new Date()));
+  const dateKey = targetDateKey(target, customDate);
 
   const handleCarryOver = () => {
-    onCarryOver(getTargetDate());
+    onCarryOver(dateKey);
     onOpenChange(false);
   };
 
@@ -83,10 +86,8 @@ export function CarryOverControls({
                 </Text>
                 <Select.Root
                   collection={carryOverOptions}
-                  value={[carryOverTarget]}
-                  onValueChange={(details) => {
-                    setCarryOverTarget(details.value[0] as typeof carryOverTarget);
-                  }}
+                  value={[target]}
+                  onValueChange={(details) => setTarget(details.value[0] as CarryOverTarget)}
                   size="md"
                 >
                   <Select.Trigger>
@@ -104,19 +105,14 @@ export function CarryOverControls({
                 </Select.Root>
               </Box>
 
-              {carryOverTarget === 'custom' && (
+              {target === 'custom' && (
                 <Box>
                   <Text mb="2" fontSize="sm" fontWeight="medium">
                     Custom Date
                   </Text>
                   <SimpleDatePicker
-                    value={format(customCarryOverDate, 'yyyy-MM-dd')}
-                    onChange={(dateStr) => {
-                      if (dateStr) {
-                        const [year, month, day] = dateStr.split('-').map(Number);
-                        setCustomCarryOverDate(new Date(year, month - 1, day));
-                      }
-                    }}
+                    value={customDate}
+                    onChange={(value) => value && setCustomDate(value)}
                     size="md"
                   />
                 </Box>
@@ -125,9 +121,7 @@ export function CarryOverControls({
               <Text color="fg.muted" fontSize="sm">
                 Task will be moved to:{' '}
                 <Text as="span" color="fg.default" fontWeight="medium">
-                  {carryOverTarget === 'custom'
-                    ? format(customCarryOverDate, 'MMM d, yyyy')
-                    : carryOverOptions.items.find((i) => i.value === carryOverTarget)?.label}
+                  {format(toLocalDate(dateKey), 'EEE, MMM d, yyyy')}
                 </Text>
               </Text>
             </VStack>

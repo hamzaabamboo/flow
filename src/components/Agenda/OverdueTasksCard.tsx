@@ -1,5 +1,4 @@
 import { useState } from 'react';
-import type { ReactNode } from 'react';
 import { format } from 'date-fns';
 import { VStack, HStack } from 'styled-system/jsx';
 import * as Card from '../ui/styled/card';
@@ -8,24 +7,20 @@ import { Text } from '../ui/text';
 import { Button } from '../ui/button';
 import { ArrowRight } from 'lucide-react';
 import { CarryOverControls } from './CarryOverControls';
-import { TaskItem } from './TaskItem';
+import { TaskItem, type TaskAction } from './TaskItem';
+import { canCarryOver, latestPerSeries } from './agendaEvents';
 import type { CalendarEvent } from '../../shared/types/calendar';
 
 interface OverdueTasksCardProps {
   overdueTasks: CalendarEvent[];
-  onCarryOver: (taskIds: string[], targetDate: Date) => void;
+  onCarryOver: (tasks: CalendarEvent[], dateKey: string) => void;
   onToggleComplete: (task: CalendarEvent) => void;
   onTaskClick: (task: CalendarEvent) => void;
   onDuplicate?: (task: CalendarEvent) => void;
   onDelete?: (task: CalendarEvent) => void;
   onMove?: (task: CalendarEvent) => void;
-  onCreateCopy?: (event: CalendarEvent) => void;
-  extraActions?: Array<{
-    value: string;
-    label: string;
-    icon: ReactNode;
-    onClick: (task: CalendarEvent) => void;
-  }>;
+  onSkip?: (task: CalendarEvent) => void;
+  extraActions?: TaskAction[];
   isCarryingOver?: boolean;
 }
 
@@ -37,7 +32,7 @@ export function OverdueTasksCard({
   onDuplicate,
   onDelete,
   onMove,
-  onCreateCopy,
+  onSkip,
   extraActions,
   isCarryingOver
 }: OverdueTasksCardProps) {
@@ -46,6 +41,8 @@ export function OverdueTasksCard({
   if (overdueTasks.length === 0) {
     return null;
   }
+
+  const movableTasks = latestPerSeries(overdueTasks.filter(canCarryOver));
 
   return (
     <Card.Root borderColor="red.default" borderWidth="2px" overflow="visible">
@@ -63,15 +60,17 @@ export function OverdueTasksCard({
           </HStack>
 
           {/* Carry Over All Button */}
-          <Button
-            size="sm"
-            variant="solid"
-            onClick={() => setShowCarryOverAll(true)}
-            colorPalette="red"
-          >
-            <ArrowRight width="16" height="16" />
-            Carry Over All
-          </Button>
+          {movableTasks.length > 0 && (
+            <Button
+              size="sm"
+              variant="solid"
+              onClick={() => setShowCarryOverAll(true)}
+              colorPalette="red"
+            >
+              <ArrowRight width="16" height="16" />
+              Carry Over All
+            </Button>
+          )}
         </VStack>
       </Card.Header>
       <Card.Body p="4" pt="0" overflow="visible">
@@ -94,14 +93,13 @@ export function OverdueTasksCard({
                 onDuplicate={onDuplicate ? () => onDuplicate(event) : undefined}
                 onDelete={onDelete ? () => onDelete(event) : undefined}
                 onMove={onMove ? () => onMove(event) : undefined}
-                onCarryOver={(taskId, targetDate) => onCarryOver([taskId], targetDate)}
-                onCreateCopy={onCreateCopy ? () => onCreateCopy(event) : undefined}
-                hideCheckboxOnOverdue={true}
+                onSkip={onSkip ? () => onSkip(event) : undefined}
+                onCarryOver={(dateKey) => onCarryOver([event], dateKey)}
                 extraActions={extraActions}
                 extraBadges={
                   <>
                     <Badge size="sm" variant="solid" colorPalette="red">
-                      {event.dueDate ? format(new Date(event.dueDate), 'MMM d') : 'No date'}
+                      {event.dueDate ? format(new Date(event.dueDate), 'EEE, MMM d') : 'No date'}
                     </Badge>
                     {event.boardName && event.columnName && (
                       <>
@@ -124,12 +122,7 @@ export function OverdueTasksCard({
       <CarryOverControls
         open={showCarryOverAll}
         onOpenChange={setShowCarryOverAll}
-        onCarryOver={(targetDate) => {
-          onCarryOver(
-            overdueTasks.map((t) => t.id),
-            targetDate
-          );
-        }}
+        onCarryOver={(dateKey) => onCarryOver(movableTasks, dateKey)}
         isCarryingOver={isCarryingOver}
         buttonText="Carry Over All"
         colorPalette="red"

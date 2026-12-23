@@ -121,6 +121,21 @@ describe('AgendaWeekView', () => {
     expect(screen.getByText('🔥5')).toBeInTheDocument();
   });
 
+  it('should show the start time of tasks and external events', () => {
+    render(
+      <AgendaWeekView
+        selectedDate={selectedDate}
+        viewMode="week"
+        groupedEvents={groupedEvents}
+        habits={habits}
+        {...mockHandlers}
+      />
+    );
+
+    expect(screen.getByText('19:00')).toBeInTheDocument();
+    expect(screen.getByText('18:00')).toBeInTheDocument();
+  });
+
   it('should render external events without checkbox', () => {
     render(
       <AgendaWeekView
@@ -260,8 +275,9 @@ describe('AgendaWeekView', () => {
       } as unknown as DragEndEvent);
     });
 
-    expect(mockHandlers.onTaskDrop).toHaveBeenCalledWith('t1', expect.any(Date));
-    const calledDate = mockHandlers.onTaskDrop.mock.calls[0][1];
-    expect(calledDate.toISOString()).toContain('2024-12-26');
+    expect(mockHandlers.onTaskDrop).toHaveBeenCalledWith(
+      groupedEvents['2024-12-25'][0],
+      new Date('2024-12-26T10:00:00Z')
+    );
   });
 });

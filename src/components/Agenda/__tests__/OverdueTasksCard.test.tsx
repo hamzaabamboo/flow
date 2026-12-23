@@ -4,6 +4,7 @@ import { describe, it, expect, vi } from 'vitest';
 import { OverdueTasksCard } from '../OverdueTasksCard';
 import { DialogProvider } from '../../../utils/useDialogs';
 import type { CalendarEvent } from '../../../shared/types/calendar';
+import { toJstDateKey } from '../../../shared/utils/timezone';
 import React from 'react';
 
 describe('OverdueTasksCard', () => {
@@ -34,8 +35,7 @@ describe('OverdueTasksCard', () => {
     onTaskClick: vi.fn(),
     onDuplicate: vi.fn(),
     onDelete: vi.fn(),
-    onMove: vi.fn(),
-    onCreateCopy: vi.fn()
+    onMove: vi.fn()
   };
 
   const renderWithDialog = (ui: React.ReactElement) => {
@@ -63,8 +63,7 @@ describe('OverdueTasksCard', () => {
     const moveBtn = within(dialog).getByRole('button', { name: /Carry Over All/i });
     await user.click(moveBtn);
 
-    // The component maps the original tasks array, so it follows the input order
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(['1', '2'], expect.any(Date));
+    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(mockTasks, toJstDateKey(new Date()));
   });
 
   it('should call onCarryOver for a single task via Carry Over button', async () => {
@@ -81,7 +80,7 @@ describe('OverdueTasksCard', () => {
     const moveBtn = within(dialog).getByRole('button', { name: /Move Task/i });
     await user.click(moveBtn);
 
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(['1'], expect.any(Date));
+    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith([mockTasks[0]], toJstDateKey(new Date()));
   });
 
   it('should return null when no overdue tasks', () => {
@@ -124,16 +123,25 @@ describe('OverdueTasksCard', () => {
     expect(mockHandlers.onMove).toHaveBeenCalled();
   });
 
-  it('should call onCreateCopy for external events', async () => {
+  it('should carry only the latest date of a series and leave concerts alone', async () => {
     const user = userEvent.setup();
-    const extTask: CalendarEvent = {
-      ...mockTasks[0],
-      type: 'external',
-      id: 'ext-1'
-    };
-    renderWithDialog(<OverdueTasksCard overdueTasks={[extTask]} {...mockHandlers} />);
+    const series = { ...mockTasks[0], id: 'series', recurringPattern: 'weekly' };
+    const older = { ...series, instanceDate: '2020-01-01' };
+    const latest = { ...series, instanceDate: '2020-01-08', dueDate: '2020-01-08T10:00:00Z' };
+    const concert = { ...mockTasks[1], labels: ['event'] };
+    renderWithDialog(
+      <OverdueTasksCard overdueTasks={[older, latest, concert]} {...mockHandlers} />
+    );
 
-    await user.click(screen.getByRole('button', { name: /Create Task/i }));
-    expect(mockHandlers.onCreateCopy).toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: /Carry Over All/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: /Carry Over All/i }));
+    expect(mockHandlers.onCarryOver).toHaveBeenLastCalledWith([latest], expect.any(String));
+  });
+
+  it('should hide "Carry Over All" when nothing can be moved', () => {
+    const concert = { ...mockTasks[0], labels: ['event'] };
+    renderWithDialog(<OverdueTasksCard overdueTasks={[concert]} {...mockHandlers} />);
+    expect(screen.queryByRole('button', { name: /Carry Over/i })).not.toBeInTheDocument();
   });
 });

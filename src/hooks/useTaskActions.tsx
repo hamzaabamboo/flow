@@ -3,90 +3,67 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { LayoutGrid } from 'lucide-react';
 import { navigate } from 'vike/client/router';
 import { useDialogs } from '../utils/useDialogs';
-import { useSpace } from '../contexts/SpaceContext';
+import { useToaster } from '../contexts/ToasterContext';
+import { refreshTaskViews } from '../shared/queryKeys';
 import type { CalendarEvent, ExtendedTask, Task } from '../shared/types';
 import { api } from '../api/client';
 
+type TaskLike = CalendarEvent | ExtendedTask | Task;
+
 interface UseTaskActionsOptions {
-  onTaskEdit?: (task: CalendarEvent | ExtendedTask | Task) => void;
+  onTaskEdit?: (task: TaskLike) => void;
   onSuccess?: () => void;
 }
 
-interface CreateTaskPayload {
-  title: string;
-  completed?: boolean;
-  columnId?: string;
-  description?: string;
-  priority?: string;
-  dueDate?: string;
-  labels?: string[];
-  subtasks?: { title: string; completed: boolean }[];
-  link?: string;
-}
-
 export function useTaskActions(options: UseTaskActionsOptions = {}) {
-  const { currentSpace } = useSpace();
   const queryClient = useQueryClient();
   const { confirm } = useDialogs();
+  const { toast } = useToaster();
   const [isMoveDialogOpen, setIsMoveDialogOpen] = useState(false);
-  const [taskToMove, setTaskToMove] = useState<CalendarEvent | ExtendedTask | Task | null>(null);
+  const [taskToMove, setTaskToMove] = useState<TaskLike | null>(null);
 
-  // Delete mutation
+  const handleSaved = () => {
+    void refreshTaskViews(queryClient);
+    options.onSuccess?.();
+  };
+  const showError = (error: Error) => toast?.(error.message, { type: 'error' });
+
   const deleteTaskMutation = useMutation({
     mutationFn: async (taskId: string) => {
       const { data, error } = await api.api.tasks({ id: taskId }).delete();
       if (error) throw new Error('Failed to delete task');
       return data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['allTasks', currentSpace] });
-      queryClient.invalidateQueries({ queryKey: ['calendar', 'events'] });
-      queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
-      options.onSuccess?.();
-    }
+    onSuccess: handleSaved,
+    onError: showError
   });
 
-  // Duplicate mutation
   const duplicateTaskMutation = useMutation({
-    mutationFn: async (task: CalendarEvent | ExtendedTask | Task) => {
-      // Fetch full task data
+    mutationFn: async (task: TaskLike) => {
       const { data: fullTask, error: fetchError } = await api.api.tasks({ id: task.id }).get();
       if (fetchError || !fullTask || 'error' in fullTask) {
-        throw new Error('Failed to fetch task');
+        throw new Error('Failed to duplicate task');
       }
 
-      // Create duplicate
-      const payload: CreateTaskPayload = {
+      const dueDate = task.dueDate ?? fullTask.dueDate;
+      const { data, error } = await api.api.tasks.post({
         title: `${fullTask.title} (Copy)`,
-        completed: false
-      };
-
-      if (fullTask.columnId) payload.columnId = fullTask.columnId;
-      if (fullTask.description) payload.description = fullTask.description;
-      if (fullTask.priority) payload.priority = fullTask.priority;
-      if (fullTask.dueDate) payload.dueDate = fullTask.dueDate.toISOString();
-      if (fullTask.labels?.length) payload.labels = fullTask.labels;
-      if (fullTask.subtasks?.length) {
-        payload.subtasks = fullTask.subtasks.map((st) => ({
-          title: st.title,
-          completed: false
-        }));
-      }
-      if ('link' in fullTask && fullTask.link) payload.link = fullTask.link as string;
-
-      const { data, error } = await api.api.tasks.post(payload);
+        completed: false,
+        columnId: fullTask.columnId || undefined,
+        description: fullTask.description || undefined,
+        priority: fullTask.priority || undefined,
+        dueDate: dueDate ? new Date(dueDate).toISOString() : undefined,
+        labels: fullTask.labels?.length ? fullTask.labels : undefined,
+        subtasks: fullTask.subtasks?.map(({ title }) => ({ title, completed: false })),
+        link: fullTask.link || undefined
+      });
       if (error) throw new Error('Failed to duplicate task');
       return data;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['allTasks', currentSpace] });
-      queryClient.invalidateQueries({ queryKey: ['calendar', 'events'] });
-      queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
-      options.onSuccess?.();
-    }
+    onSuccess: handleSaved,
+    onError: showError
   });
 
-  // Move mutation
   const moveTaskMutation = useMutation({
     mutationFn: async ({ taskId, columnId }: { taskId: string; columnId: string }) => {
       const { data, error } = await api.api.tasks({ id: taskId }).patch({ columnId });
@@ -94,26 +71,25 @@ export function useTaskActions(options: UseTaskActionsOptions = {}) {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['allTasks', currentSpace] });
-      queryClient.invalidateQueries({ queryKey: ['calendar', 'events'] });
-      queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
       setIsMoveDialogOpen(false);
       setTaskToMove(null);
-      options.onSuccess?.();
-    }
+      handleSaved();
+    },
+    onError: showError
   });
 
-  // Action handlers
-  const handleEdit = (task: CalendarEvent | ExtendedTask | Task) => {
+  const handleEdit = (task: TaskLike) => {
     options.onTaskEdit?.(task);
   };
 
-  const handleDelete = (task: CalendarEvent | ExtendedTask | Task) => {
+  const handleDelete = (task: TaskLike) => {
     void (async () => {
       const confirmed = await confirm({
         title: 'Delete Task',
-        description: 'Are you sure you want to delete this task? This action cannot be undone.',
-        confirmText: 'Delete',
+        description: task.recurringPattern
+          ? `"${task.title}" repeats. This deletes every date and its history, and cannot be undone.`
+          : 'Are you sure you want to delete this task? This action cannot be undone.',
+        confirmText: task.recurringPattern ? 'Delete all dates' : 'Delete',
         variant: 'danger'
       });
       if (confirmed) {
@@ -122,23 +98,22 @@ export function useTaskActions(options: UseTaskActionsOptions = {}) {
     })();
   };
 
-  const handleDuplicate = (task: CalendarEvent | ExtendedTask | Task) => {
+  const handleDuplicate = (task: TaskLike) => {
     duplicateTaskMutation.mutate(task);
   };
 
-  const handleMove = (task: CalendarEvent | ExtendedTask | Task) => {
+  const handleMove = (task: TaskLike) => {
     setTaskToMove(task);
     setIsMoveDialogOpen(true);
   };
 
-  const handleViewBoard = (task: CalendarEvent | ExtendedTask | Task) => {
+  const handleViewBoard = (task: TaskLike) => {
     const boardId = (task as ExtendedTask).boardId;
     if (boardId) {
       void navigate(`/board/${boardId}`);
     }
   };
 
-  // Extra actions for TaskActionsMenu
   const extraActions = [
     {
       value: 'view-board',
@@ -149,24 +124,17 @@ export function useTaskActions(options: UseTaskActionsOptions = {}) {
   ];
 
   return {
-    // Action handlers
     handleEdit,
     handleDelete,
     handleDuplicate,
     handleMove,
     handleViewBoard,
-
-    // Extra actions for menu
     extraActions,
-
-    // Move dialog state
     isMoveDialogOpen,
     setIsMoveDialogOpen,
     taskToMove,
     setTaskToMove,
     moveTaskMutation,
-
-    // Mutation states
     isDeleting: deleteTaskMutation.isPending,
     isDuplicating: duplicateTaskMutation.isPending,
     isMoving: moveTaskMutation.isPending
