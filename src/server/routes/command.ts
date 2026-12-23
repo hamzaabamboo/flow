@@ -6,9 +6,16 @@ import { inboxItems, reminders, boards, columns, tasks } from '../../../drizzle/
 import type { CommandIntentSchema } from '../../mastra/agents/commandProcessor';
 import { commandProcessor } from '../../mastra/agents/commandProcessor';
 import { APP_TIMEZONE } from '../../shared/constants';
-import { jstToUtc, getJstDateComponents } from '../../shared/utils/timezone';
+import { getJstDateComponents } from '../../shared/utils/timezone';
 import type { Database } from '../db';
-import { encodeCaptureDetails, parseCaptureDate, splitCaptureText } from '../utils/capture';
+import {
+  announceCapturedTask,
+  captureTaskValues,
+  encodeCaptureDetails,
+  parseCaptureDate,
+  splitCaptureText
+} from '../utils/capture';
+import { errorResponse } from '../utils/errors';
 import { resolveCompletionColumnId } from '../utils/taskCompletion';
 import { wsManager } from '../websocket';
 
@@ -18,6 +25,34 @@ const formatInJst = (date: Date) =>
     dateStyle: 'medium',
     timeStyle: 'short'
   });
+
+async function addToBoard(
+  db: Database,
+  userId: string,
+  columnId: string,
+  data: Record<string, unknown>
+) {
+  const [column] = await db
+    .select({ boardId: columns.boardId })
+    .from(columns)
+    .innerJoin(boards, eq(columns.boardId, boards.id))
+    .where(and(eq(columns.id, columnId), eq(boards.userId, userId)));
+  if (!column) return null;
+
+  const { title, description } = splitCaptureText(String(data.title ?? ''));
+  const [task] = await db
+    .insert(tasks)
+    .values({
+      ...captureTaskValues({ ...data, description: (data.description as string) || description }),
+      columnId,
+      title,
+      userId
+    })
+    .returning();
+
+  await announceCapturedTask(db, task);
+  return { task, boardId: column.boardId };
+}
 
 async function addToInbox(
   db: Database,
@@ -309,7 +344,7 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
   // Execute the confirmed action
   .post(
     '/execute',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
       const { action, data, space: requestSpace } = body;
 
       // Use the space from AI detection if available, otherwise fall back to request space
@@ -318,47 +353,13 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
       try {
         switch (action) {
           case 'create_task':
-            // Check if task should go directly to board
-            if (data.directToBoard && data.boardId && data.columnId) {
-              const taskData: {
-                columnId: string;
-                title: string;
-                userId: string;
-                description?: string;
-                priority?: string;
-                dueDate?: Date;
-                labels?: string[];
-                metadata?: { link?: string };
-              } = {
-                columnId: data.columnId as string,
-                title: data.title as string,
-                userId: user.id
-              };
-
-              if (data.description) taskData.description = data.description as string;
-              if (data.priority) taskData.priority = data.priority as string;
-              if (data.deadline) {
-                // Handle both full datetime (with timezone) and date-only formats
-                const deadlineStr = data.deadline as string;
-                if (deadlineStr.includes('T')) {
-                  // Full datetime - Date constructor handles timezone correctly
-                  taskData.dueDate = new Date(deadlineStr);
-                } else {
-                  // Date only (YYYY-MM-DD) - interpret as JST midnight
-                  taskData.dueDate = jstToUtc(`${deadlineStr}T00:00:00`);
-                }
+            if (data.directToBoard && data.columnId) {
+              const added = await addToBoard(db, user.id, String(data.columnId), data);
+              if (!added) {
+                set.status = 404;
+                return errorResponse('Column not found');
               }
-              if (data.labels && Array.isArray(data.labels))
-                taskData.labels = data.labels as string[];
-              if (data.link) taskData.metadata = { link: data.link as string };
-
-              const [task] = await db.insert(tasks).values(taskData).returning();
-
-              return {
-                success: true,
-                data: task,
-                boardId: data.boardId
-              };
+              return { success: true, data: added.task, boardId: added.boardId };
             }
 
             return {

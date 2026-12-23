@@ -5,12 +5,14 @@ import * as schema from '../../../../drizzle/schema';
 import { db } from '../../db';
 import { commandRoutes } from '../command';
 import { commandProcessor } from '../../../mastra/agents/commandProcessor';
+import { wsManager } from '../../websocket';
 
 const createMockQueryBuilder = (resolvedValue: unknown) => {
   const builder = {
     from: () => builder,
     where: () => builder,
     leftJoin: () => builder,
+    innerJoin: () => builder,
     orderBy: () => builder,
     limit: () => builder,
     insert: () => builder,
@@ -56,6 +58,16 @@ vi.mock('../../auth/withAuth', async () => {
   };
 });
 
+vi.mock('../../websocket', () => ({ wsManager: { broadcastToUser: vi.fn() } }));
+vi.mock('../../utils/board-activity', () => ({ touchBoards: vi.fn() }));
+
+const mockSyncReminders = vi.hoisted(() => vi.fn());
+vi.mock('../../services/reminder-sync', () => ({
+  ReminderSyncService: class {
+    syncReminders = mockSyncReminders;
+  }
+}));
+
 const createInsertSpy = (row: unknown = { id: 'new-1' }) => {
   const values = vi.fn(() => ({ returning: () => Promise.resolve([row]) }));
   vi.mocked(db.insert).mockReturnValue({ values } as unknown as ReturnType<typeof db.insert>);
@@ -73,6 +85,7 @@ describe('Command Routes', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    mockSyncReminders.mockResolvedValue(undefined);
     vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([]));
     vi.mocked(db.update).mockReturnValue(createMockUpdateBuilder([]));
 
@@ -170,6 +183,54 @@ describe('Command Routes', () => {
       });
     }
   );
+
+  describe('adding a task straight to a board', () => {
+    const data = {
+      title: 'Deploy',
+      deadline: '2026-12-28T15:00:00',
+      link: 'https://example.com',
+      directToBoard: true,
+      boardId: 'board-from-ai',
+      columnId: 'col-1'
+    };
+
+    it('should set reminders and refresh open screens', async () => {
+      const dueDate = new Date('2026-12-28T06:00:00Z');
+      const task = { id: 't1', columnId: 'col-1', title: 'Deploy', userId: 'user-1', dueDate };
+      const values = createInsertSpy(task);
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([{ boardId: 'board-1' }]));
+
+      const response = await post('/execute', { action: 'create_task', data, space: 'work' });
+
+      expect(await response.json()).toMatchObject({ success: true, boardId: 'board-1' });
+      expect(values).toHaveBeenCalledWith({
+        title: 'Deploy',
+        columnId: 'col-1',
+        userId: 'user-1',
+        description: null,
+        priority: null,
+        dueDate,
+        labels: [],
+        metadata: { link: 'https://example.com' }
+      });
+      expect(mockSyncReminders).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: 't1', dueDate })
+      );
+      expect(wsManager.broadcastToUser).toHaveBeenCalledWith('user-1', {
+        type: 'task-update',
+        data: { taskId: 't1', columnId: 'col-1', action: 'created' }
+      });
+    });
+
+    it('should refuse a column the user does not own', async () => {
+      const values = createInsertSpy();
+
+      const response = await post('/execute', { action: 'create_task', data, space: 'work' });
+
+      expect(response.status).toBe(404);
+      expect(values).not.toHaveBeenCalled();
+    });
+  });
 
   it('should execute complete_task by updating explicit completion state', async () => {
     const task = {
