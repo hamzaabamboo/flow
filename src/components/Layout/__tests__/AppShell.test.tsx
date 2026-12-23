@@ -29,8 +29,12 @@ vi.mock('../../CommandBar/CommandBar', () => ({
   CommandBar: ({ open }: OverlayProps) => (open ? <p>Command bar open</p> : null)
 }));
 vi.mock('../../QuickAdd/QuickAddDialog', () => ({
-  QuickAddDialog: ({ open, onOpenChange }: OverlayProps) =>
-    open ? <button onClick={() => onOpenChange(false)}>Close quick add</button> : null
+  QuickAddDialog: ({ open, dueDay, onOpenChange }: OverlayProps & { dueDay?: string }) =>
+    open ? (
+      <button data-due={dueDay} onClick={() => onOpenChange(false)}>
+        Close quick add
+      </button>
+    ) : null
 }));
 
 const bottomBar = () => screen.getAllByRole('navigation', { name: 'Main' }).at(-1)!;
@@ -61,6 +65,14 @@ describe('AppShell', () => {
     await closeAgain();
     act(() => openQuickAdd());
     await closeAgain();
+  });
+
+  it('should keep Quick Add and its text when the command bar is called', async () => {
+    act(() => openQuickAdd('2026-12-30'));
+    expect(await screen.findByText('Close quick add')).toHaveAttribute('data-due', '2026-12-30');
+    fireEvent.keyDown(window, { key: 'k', metaKey: true });
+    expect(screen.getByText('Close quick add')).toBeInTheDocument();
+    expect(screen.queryByText('Command bar open')).toBeNull();
   });
 
   it('should reach the other pages and tools from More', async () => {

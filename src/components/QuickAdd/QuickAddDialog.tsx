@@ -14,10 +14,11 @@ const DIALOG_HANDOVER_MS = 100;
 
 interface QuickAddDialogProps {
   open: boolean;
+  dueDay?: string;
   onOpenChange: (open: boolean) => void;
 }
 
-export function QuickAddDialog({ open, onOpenChange }: QuickAddDialogProps) {
+export function QuickAddDialog({ open, dueDay, onOpenChange }: QuickAddDialogProps) {
   const [draft, setDraft] = useState<Task | null>(null);
   const titleRef = useRef<HTMLInputElement>(null);
   const isSubmitting = useRef(false);
@@ -69,6 +70,7 @@ export function QuickAddDialog({ open, onOpenChange }: QuickAddDialogProps) {
             <Dialog.Title srOnly>Add task</Dialog.Title>
             <QuickAddForm
               titleRef={titleRef}
+              dueDay={dueDay}
               onClose={() => onOpenChange(false)}
               onMoreOptions={handleMoreOptions}
             />

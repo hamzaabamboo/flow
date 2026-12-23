@@ -280,7 +280,7 @@ export default function TasksPage() {
                   : 'No tasks found matching your filters.'}
               </Text>
               {allTasks.length === 0 && (
-                <Button variant="outline" onClick={openQuickAdd}>
+                <Button variant="outline" onClick={() => openQuickAdd()}>
                   Add task
                 </Button>
               )}

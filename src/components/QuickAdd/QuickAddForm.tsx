@@ -11,7 +11,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Text } from '../ui/text';
 import { DueField } from './DueField';
-import { chooseDue, readDue, toDueDate } from './dueChoices';
+import { chooseDue, dueOn, readDue, toDueDate } from './dueChoices';
 import { fillFromText } from './fillFromText';
 import { refreshAfterCapture } from './refreshAfterCapture';
 import { SelectField } from './SelectField';
@@ -34,16 +34,17 @@ const describeExtras = ({ description, labels, link }: Extras) =>
 
 interface QuickAddFormProps {
   titleRef: RefObject<HTMLInputElement | null>;
+  dueDay?: string;
   onClose: () => void;
   onMoreOptions: (draft: Task) => void;
 }
 
-export function QuickAddForm({ titleRef, onClose, onMoreOptions }: QuickAddFormProps) {
+export function QuickAddForm({ titleRef, dueDay, onClose, onMoreOptions }: QuickAddFormProps) {
   const { currentSpace } = useSpace();
   const { toast } = useToaster();
   const queryClient = useQueryClient();
   const [title, setTitle] = useState('');
-  const [due, setDue] = useState(() => chooseDue('tomorrow'));
+  const [due, setDue] = useState(() => (dueDay ? dueOn(dueDay) : chooseDue('tomorrow')));
   const [chosenColumnId, setChosenColumnId] = useState('');
   const [priority, setPriority] = useState('');
   const [extras, setExtras] = useState<Extras>({});

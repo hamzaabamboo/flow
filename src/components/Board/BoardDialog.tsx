@@ -163,10 +163,11 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
               <VStack gap="4" alignItems="stretch">
                 <Box>
                   <Text mb="2" fontWeight="medium">
-                    Board Name
+                    <label htmlFor="board-name">Board Name</label>
                   </Text>
                   <Input
                     ref={inputRef}
+                    id="board-name"
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
@@ -177,12 +178,15 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
 
                 <Box>
                   <Text mb="2" fontWeight="medium">
-                    Description{' '}
-                    <Text as="span" color="fg.muted">
-                      (optional)
-                    </Text>
+                    <label htmlFor="board-description">
+                      Description{' '}
+                      <Text as="span" color="fg.muted">
+                        (optional)
+                      </Text>
+                    </label>
                   </Text>
                   <Textarea
+                    id="board-description"
                     value={description}
                     onChange={(e) => setDescription(e.target.value)}
                     placeholder="What's this board for?"

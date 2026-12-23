@@ -35,6 +35,8 @@ export function chooseDue(choice: DueChoice, current: DueValue = NO_DUE): DueVal
   return { choice, date: shiftDateKey(today, days), time };
 }
 
+export const dueOn = (date: string): DueValue => ({ choice: 'custom', date, time: '' });
+
 export function readDue(iso: string): DueValue {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return NO_DUE;

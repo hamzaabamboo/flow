@@ -57,7 +57,12 @@ export function AgendaDayView({
           <Text color="fg.muted" fontSize="sm">
             Nothing due {dayName}
           </Text>
-          <Button variant="outline" size="sm" h={{ base: '11', md: '9' }} onClick={openQuickAdd}>
+          <Button
+            variant="outline"
+            size="sm"
+            h={{ base: '11', md: '9' }}
+            onClick={() => openQuickAdd(selectedDate)}
+          >
             Add task
           </Button>
         </VStack>

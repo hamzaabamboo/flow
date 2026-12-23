@@ -66,7 +66,7 @@ describe('AgendaDayView', () => {
     show([], '2026-12-25');
     expect(screen.getByText('Nothing due on Fri, Dec 25')).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: 'Add task' }));
-    expect(openQuickAdd).toHaveBeenCalled();
+    expect(openQuickAdd).toHaveBeenCalledWith('2026-12-25');
   });
 
   it('completes, opens and moves between rows by keyboard', async () => {
