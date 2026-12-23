@@ -8,7 +8,9 @@ export interface Task {
   priority?: 'urgent' | 'high' | 'medium' | 'low';
   labels?: string[];
   completed: boolean;
-  recurring?: string;
+  recurringPattern?: string | null;
+  boardId?: string;
+  boardName?: string;
   noteId?: string;
   createdAt: string;
   updatedAt?: string;
