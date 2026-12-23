@@ -1,10 +1,8 @@
 import { useState } from 'react';
-import { ScrollView, StyleSheet, View, Linking } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
 import {
   Surface,
   List,
-  Switch,
-  Divider,
   Button,
   useTheme,
   Avatar,
@@ -31,8 +29,6 @@ export default function SettingsScreen() {
   const setThemeMode = useThemeStore((state) => state.setThemeMode);
   const currentSpace = useSpaceStore((state) => state.currentSpace);
   const setSpace = useSpaceStore((state) => state.setSpace);
-  const [pushNotifications, setPushNotifications] = useState(true);
-  const [emailNotifications, setEmailNotifications] = useState(false);
   const [spaceMenuVisible, setSpaceMenuVisible] = useState(false);
 
   // Get app version from Constants
@@ -53,28 +49,6 @@ export default function SettingsScreen() {
     await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     await setSpace(space);
     setSpaceMenuVisible(false);
-  };
-
-  const togglePushNotifications = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setPushNotifications(!pushNotifications);
-  };
-
-  const toggleEmailNotifications = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    setEmailNotifications(!emailNotifications);
-  };
-
-  const openPrivacyPolicy = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    // TODO: Replace with actual privacy policy URL
-    Linking.openURL('https://hamflow.app/privacy');
-  };
-
-  const openTermsOfService = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    // TODO: Replace with actual terms URL
-    Linking.openURL('https://hamflow.app/terms');
   };
 
   return (
@@ -210,43 +184,6 @@ export default function SettingsScreen() {
           </Card>
         </View>
 
-        {/* Notifications Section */}
-        <View style={styles.section}>
-          <Text
-            variant="titleSmall"
-            style={[styles.sectionTitle, { color: theme.colors.onSurfaceVariant }]}
-          >
-            NOTIFICATIONS
-          </Text>
-          <Card style={{ backgroundColor: theme.colors.surface }} mode="elevated" elevation={1}>
-            <List.Item
-              title="Push Notifications"
-              titleStyle={{ fontWeight: '600', color: theme.colors.onSurface }}
-              description="Receive task reminders"
-              descriptionStyle={{ color: theme.colors.onSurfaceVariant }}
-              left={(props) => (
-                <List.Icon {...props} icon="bell-outline" color={theme.colors.primary} />
-              )}
-              right={() => (
-                <Switch value={pushNotifications} onValueChange={togglePushNotifications} />
-              )}
-            />
-            <Divider />
-            <List.Item
-              title="Email Notifications"
-              titleStyle={{ fontWeight: '600', color: theme.colors.onSurface }}
-              description="Get weekly summaries"
-              descriptionStyle={{ color: theme.colors.onSurfaceVariant }}
-              left={(props) => (
-                <List.Icon {...props} icon="email-outline" color={theme.colors.primary} />
-              )}
-              right={() => (
-                <Switch value={emailNotifications} onValueChange={toggleEmailNotifications} />
-              )}
-            />
-          </Card>
-        </View>
-
         {/* About Section */}
         <View style={styles.section}>
           <Text
@@ -264,32 +201,6 @@ export default function SettingsScreen() {
               left={(props) => (
                 <List.Icon {...props} icon="information-outline" color={theme.colors.primary} />
               )}
-            />
-            <Divider />
-            <List.Item
-              title="Privacy Policy"
-              titleStyle={{ fontWeight: '600', color: theme.colors.onSurface }}
-              descriptionStyle={{ color: theme.colors.onSurfaceVariant }}
-              left={(props) => (
-                <List.Icon {...props} icon="shield-outline" color={theme.colors.primary} />
-              )}
-              right={(props) => (
-                <List.Icon {...props} icon="chevron-right" color={theme.colors.onSurfaceVariant} />
-              )}
-              onPress={openPrivacyPolicy}
-            />
-            <Divider />
-            <List.Item
-              title="Terms of Service"
-              titleStyle={{ fontWeight: '600', color: theme.colors.onSurface }}
-              descriptionStyle={{ color: theme.colors.onSurfaceVariant }}
-              left={(props) => (
-                <List.Icon {...props} icon="file-document-outline" color={theme.colors.primary} />
-              )}
-              right={(props) => (
-                <List.Icon {...props} icon="chevron-right" color={theme.colors.onSurfaceVariant} />
-              )}
-              onPress={openTermsOfService}
             />
           </Card>
         </View>

@@ -1,5 +1,5 @@
 import { View, StyleSheet, ScrollView, RefreshControl } from 'react-native';
-import { Surface, Text, FAB, useTheme, Card, Checkbox, IconButton } from 'react-native-paper';
+import { Surface, Text, Button, useTheme, Card, Checkbox } from 'react-native-paper';
 import { format } from 'date-fns';
 import { useHabits } from '@/hooks/useHabits';
 import { useCompleteHabit } from '@/hooks/useCompleteHabit';
@@ -46,15 +46,6 @@ function HabitCard({ habit, onToggle, isCompleting }: HabitCardProps) {
             </Text>
           </View>
         </View>
-        <IconButton
-          icon="pencil"
-          size={20}
-          iconColor={theme.colors.onSurfaceVariant}
-          onPress={() => {
-            Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-            // TODO: Navigate to habit edit modal
-          }}
-        />
       </Card.Content>
     </Card>
   );
@@ -64,7 +55,7 @@ export default function HabitsScreen() {
   const theme = useTheme();
   const currentSpace = useSpaceStore((state) => state.currentSpace);
   const today = useToday();
-  const { data: habits, isLoading, refetch } = useHabits(currentSpace, today);
+  const { data: habits, isLoading, isError, refetch } = useHabits(currentSpace, today);
   const completeHabit = useCompleteHabit();
 
   const handleToggleHabit = async (habitId: string, completed: boolean) => {
@@ -100,11 +91,24 @@ export default function HabitsScreen() {
       {!habits || habits.length === 0 ? (
         <View style={styles.emptyState}>
           <Text variant="bodyLarge" style={{ color: theme.colors.onSurfaceVariant }}>
-            {isLoading ? 'Loading habits...' : 'No habits yet'}
+            {isLoading
+              ? 'Loading habits...'
+              : isError
+                ? 'Could not load your habits'
+                : 'No habits due today'}
           </Text>
-          <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}>
-            Tap + to create your first habit
-          </Text>
+          {isError ? (
+            <Button mode="outlined" onPress={() => refetch()} style={styles.retry}>
+              Try again
+            </Button>
+          ) : (
+            <Text
+              variant="bodyMedium"
+              style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}
+            >
+              Add and edit habits in the web app
+            </Text>
+          )}
         </View>
       ) : (
         <ScrollView
@@ -122,16 +126,6 @@ export default function HabitsScreen() {
           ))}
         </ScrollView>
       )}
-
-      {/* FAB */}
-      <FAB
-        icon="plus"
-        style={[styles.fab, { backgroundColor: theme.colors.primary }]}
-        onPress={() => {
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-          // TODO: Navigate to habit create modal
-        }}
-      />
     </Surface>
   );
 }
@@ -184,10 +178,7 @@ const styles = StyleSheet.create({
     flex: 1,
     gap: 4
   },
-  fab: {
-    position: 'absolute',
-    margin: 16,
-    right: 0,
-    bottom: 0
+  retry: {
+    marginTop: 12
   }
 });
