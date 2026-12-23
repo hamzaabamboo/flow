@@ -7,4 +7,3 @@ export * from './misc';
 export * from './context';
 export * from './task';
 export * from './navigation';
-export * from './filter';
