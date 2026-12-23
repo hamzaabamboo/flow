@@ -105,4 +105,31 @@ describe('api/client', () => {
       })
     );
   });
+
+  it('should keep text that looks like a date as text', async () => {
+    const task = {
+      title: '2026-12-31',
+      description: '2026/12/31',
+      dueDate: '2026-12-31T00:00:00Z'
+    };
+    global.fetch = vi.fn().mockResolvedValue(Response.json(task)) as unknown as typeof fetch;
+
+    const { data, error } = await api.api.tasks({ id: 't1' }).get();
+
+    expect(error).toBeNull();
+    expect(data).toEqual(task);
+  });
+
+  it('should report a failed request as an error', async () => {
+    global.fetch = vi
+      .fn()
+      .mockResolvedValue(
+        Response.json({ error: 'Task not found' }, { status: 404 })
+      ) as unknown as typeof fetch;
+
+    const { data, error } = await api.api.tasks({ id: 't1' }).get();
+
+    expect(data).toBeNull();
+    expect(error?.value).toEqual({ error: 'Task not found' });
+  });
 });

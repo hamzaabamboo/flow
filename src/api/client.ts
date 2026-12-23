@@ -26,7 +26,12 @@ const customFetch = async (url: RequestInfo | URL, init?: RequestInit): Promise<
 
 // Create and export the type-safe API client
 export const api = treaty<App>(API_URL, {
-  fetcher: customFetch as typeof fetch
+  fetcher: customFetch as typeof fetch,
+  // The default parser turns any text that looks like a date into a Date object
+  onResponse: (response) =>
+    response.ok && response.headers.get('content-type')?.startsWith('application/json')
+      ? response.json()
+      : undefined
 });
 
 export { API_URL };
