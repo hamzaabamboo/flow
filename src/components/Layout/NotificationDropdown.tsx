@@ -51,9 +51,11 @@ export function NotificationDropdown() {
       <Popover.Trigger asChild>
         <IconButton
           variant="ghost"
-          size="md"
+          size="sm"
           aria-label="Notifications"
           position="relative"
+          w={{ base: '11', lg: '9' }}
+          h={{ base: '11', lg: '9' }}
           color="fg.muted"
           _hover={{ bg: 'bg.subtle' }}
         >
@@ -63,8 +65,8 @@ export function NotificationDropdown() {
               colorPalette="red"
               display="flex"
               position="absolute"
-              bottom="0"
-              right="0"
+              top="1"
+              right="1"
               justifyContent="center"
               alignItems="center"
               borderRadius="full"
@@ -80,7 +82,7 @@ export function NotificationDropdown() {
       </Popover.Trigger>
 
       <Popover.Positioner>
-        <Popover.Content width="350px" maxH="400px" overflow="auto">
+        <Popover.Content w="350px" maxW="calc(100vw - 24px)" maxH="400px" overflow="auto">
           <Popover.Arrow>
             <Popover.ArrowTip />
           </Popover.Arrow>
@@ -124,7 +126,7 @@ export function NotificationDropdown() {
                         <Text fontSize="sm" lineHeight="1.4">
                           {reminder.message}
                         </Text>
-                        <Badge size="sm" variant="subtle" colorPalette="blue">
+                        <Badge size="sm" variant="subtle">
                           in {formatDistanceToNow(new Date(reminder.reminderTime))}
                         </Badge>
                       </VStack>

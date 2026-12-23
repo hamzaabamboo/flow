@@ -2,59 +2,72 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SpaceContext } from '../../../contexts/SpaceContext';
-import { onOpenTimer } from '../../Pomodoro/openTimer';
 import { SidebarContent } from '../SidebarContent';
 
-vi.mock('vike-react/usePageContext', () => ({
-  usePageContext: () => ({ urlPathname: '/habits' })
-}));
+const page = vi.hoisted(() => ({ urlPathname: '/board/b1' }));
+vi.mock('vike-react/usePageContext', () => ({ usePageContext: () => page }));
 
+const logout = vi.fn();
 vi.mock('../../../contexts/AuthContext', () => ({
-  useAuth: () => ({ user: { email: 'owner@example.com' }, logout: vi.fn() })
+  useAuth: () => ({ user: { email: 'owner@example.com' }, logout })
 }));
 
-const spaceContext = {
-  currentSpace: 'work' as const,
-  setCurrentSpace: vi.fn(),
-  toggleSpace: vi.fn()
-};
+const setCurrentSpace = vi.fn();
+const spaceContext = { currentSpace: 'work' as const, setCurrentSpace, toggleSpace: vi.fn() };
 
 describe('SidebarContent', () => {
-  const onNavigate = vi.fn();
   const onOpenCommandBar = vi.fn();
+  const onOpenTimer = vi.fn();
 
   beforeEach(() => {
+    vi.clearAllMocks();
+    vi.mocked(fetch).mockResolvedValue({
+      ok: true,
+      json: () => Promise.resolve({ agenda: 30, tasks: 115, inbox: 0 })
+    } as Response);
     render(
       <QueryClientProvider client={new QueryClient()}>
         <SpaceContext.Provider value={spaceContext}>
-          <SidebarContent onNavigate={onNavigate} onOpenCommandBar={onOpenCommandBar} />
+          <SidebarContent onOpenCommandBar={onOpenCommandBar} onOpenTimer={onOpenTimer} />
         </SpaceContext.Provider>
       </QueryClientProvider>
     );
   });
 
-  it('should open the command bar and close the drawer', () => {
+  it('should link to every page and mark the current one', async () => {
+    const hrefs = screen.getAllByRole('link').map((link) => link.getAttribute('href'));
+
+    expect(hrefs).toEqual([
+      '/',
+      '/boards',
+      '/tasks',
+      '/inbox',
+      '/chat',
+      '/habits',
+      '/analytics',
+      '/settings'
+    ]);
+    expect(screen.getByRole('link', { current: 'page' })).toHaveAttribute('href', '/boards');
+    expect(await screen.findByRole('link', { name: 'Agenda 30' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Tasks 115' })).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Inbox' })).toBeInTheDocument();
+  });
+
+  it('should switch to the chosen space', () => {
+    expect(screen.getByRole('button', { name: 'Work' })).toHaveAttribute('aria-pressed', 'true');
+
+    fireEvent.click(screen.getByRole('button', { name: 'Personal' }));
+
+    expect(setCurrentSpace).toHaveBeenCalledWith('personal');
+  });
+
+  it('should open the command bar and the timer, and log out', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Command/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Timer/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
 
     expect(onOpenCommandBar).toHaveBeenCalledTimes(1);
-    expect(onNavigate).toHaveBeenCalledTimes(1);
-  });
-
-  it('should link to the chat page', () => {
-    const link = screen.getByRole('link', { name: 'Chat' });
-    fireEvent.click(link);
-
-    expect(link).toHaveAttribute('href', '/chat');
-    expect(onNavigate).toHaveBeenCalledTimes(1);
-  });
-
-  it('should bring back the focus timer', () => {
-    const listener = vi.fn();
-    const unsubscribe = onOpenTimer(listener);
-
-    fireEvent.click(screen.getByRole('button', { name: 'Timer' }));
-    unsubscribe();
-
-    expect(listener).toHaveBeenCalledTimes(1);
+    expect(onOpenTimer).toHaveBeenCalledTimes(1);
+    expect(logout).toHaveBeenCalledTimes(1);
   });
 });
