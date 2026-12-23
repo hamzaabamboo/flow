@@ -13,6 +13,7 @@ import { SimpleDatePicker } from '../ui/simple-date-picker';
 import { PriorityBadge } from '../PriorityBadge';
 import type { AutoOrganizeSuggestion } from '../../shared/types/autoOrganize';
 import type { BoardWithColumns } from '../../shared/types';
+import { getJstDayStart, getJstMsOfDay, toJstDateKey } from '../../shared/utils/timezone';
 import { api } from '../../api/client';
 
 interface SuggestionRowProps {
@@ -223,15 +224,20 @@ export function SuggestionRow({
         case 'due_date_adjust':
           return (
             <SimpleDatePicker
-              value={editedSuggestion.details.suggestedDueDate.split('T')[0]}
+              value={toJstDateKey(editedSuggestion.details.suggestedDueDate)}
               onChange={(dateString) => {
                 if (dateString && editedSuggestion.details.type === 'due_date_adjust') {
+                  const timeOfDay = getJstMsOfDay(
+                    new Date(editedSuggestion.details.suggestedDueDate)
+                  );
                   setEditedSuggestion({
                     ...editedSuggestion,
                     details: {
                       type: 'due_date_adjust',
                       currentDueDate: editedSuggestion.details.currentDueDate,
-                      suggestedDueDate: new Date(dateString).toISOString()
+                      suggestedDueDate: new Date(
+                        getJstDayStart(dateString).getTime() + timeOfDay
+                      ).toISOString()
                     }
                   });
                 }
@@ -310,6 +316,7 @@ export function SuggestionRow({
                 size="xs"
                 onClick={() => setIsEditing(true)}
                 disabled={!suggestion.included}
+                aria-label={`Edit suggestion for ${suggestion.taskTitle}`}
               >
                 <Edit2 size={14} />
               </Button>

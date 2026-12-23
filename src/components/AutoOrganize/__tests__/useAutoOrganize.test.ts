@@ -71,6 +71,25 @@ describe('useAutoOrganize hooks', () => {
     expect(mockPatch).toHaveBeenCalledTimes(2);
   });
 
+  it('useApplyAutoOrganize should send all changes to one task together', async () => {
+    const mockPatch = vi.fn().mockResolvedValue({ data: {}, error: null });
+    getMockFn(getMockRoute(mockApi.api.tasks)).mockReturnValue({
+      patch: mockPatch,
+      get: vi.fn(),
+      post: vi.fn(),
+      delete: vi.fn()
+    });
+    const { result } = renderHook(() => useApplyAutoOrganize(), { wrapper });
+
+    const summary = await result.current.mutateAsync([
+      { taskId: 't1', details: { type: 'column_move', suggestedColumnId: 'c2' } },
+      { taskId: 't1', details: { type: 'priority_change', suggestedPriority: 'urgent' } }
+    ] as unknown as AutoOrganizeSuggestion[]);
+
+    expect(mockPatch).toHaveBeenCalledExactlyOnceWith({ columnId: 'c2', priority: 'urgent' });
+    expect(summary.applied).toBe(1);
+  });
+
   it('useApplyAutoOrganize should handle partial failures', async () => {
     const tasksRoute = getMockRoute(mockApi.api.tasks);
     const mockPatch = vi
@@ -96,6 +115,6 @@ describe('useAutoOrganize hooks', () => {
 
     expect(summary.applied).toBe(1);
     expect(summary.failed).toBe(1);
-    expect(summary.errors).toHaveLength(1);
+    expect(summary.errors).toEqual([expect.objectContaining({ taskId: 't2' })]);
   });
 });

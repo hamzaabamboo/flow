@@ -146,4 +146,84 @@ describe('Auto Organize Routes', () => {
     expect(content).toContain('active-task');
     expect(content).not.toContain('completed-task');
   });
+
+  it('should only suggest changes to real tasks and columns, once each', async () => {
+    const move = (taskId: string, suggestedColumnId: string) => ({
+      taskId,
+      taskTitle: 'made up',
+      reason: 'r',
+      confidence: 90,
+      details: { type: 'column_move', currentColumnName: 'made up', suggestedColumnId }
+    });
+    asMock(autoOrganizer.generate).mockResolvedValueOnce({
+      text: JSON.stringify({
+        summary: 's',
+        suggestions: [
+          move('t1', 'doing'),
+          move('t1', 'doing'),
+          move('t1', 'todo'),
+          move('t1', 'no-such-column'),
+          move('no-such-task', 'doing'),
+          { taskId: 't1', reason: 'r', confidence: 90 }
+        ]
+      })
+    });
+    asMock(db.select)
+      .mockReturnValueOnce(createMockQueryBuilder([{ id: 'b1', name: 'Home', space: 'work' }]))
+      .mockReturnValueOnce(
+        createMockQueryBuilder([
+          { id: 'todo', name: 'To Do', boardId: 'b1' },
+          { id: 'doing', name: 'Doing', boardId: 'b1' }
+        ])
+      )
+      .mockReturnValueOnce(
+        createMockQueryBuilder([
+          { id: 't1', title: 'Real title', columnId: 'todo', columnName: 'To Do', boardId: 'b1' }
+        ])
+      );
+
+    const res = await app.handle(
+      new Request('http://localhost/tasks/auto-organize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ space: 'work' })
+      })
+    );
+
+    expect((await res.json()).suggestions).toEqual([
+      expect.objectContaining({
+        taskId: 't1',
+        taskTitle: 'Real title',
+        details: expect.objectContaining({
+          currentColumnName: 'To Do',
+          suggestedBoardName: 'Home',
+          suggestedColumnName: 'Doing'
+        })
+      })
+    ]);
+  });
+
+  it('should leave repeating tasks out, because they always look overdue', async () => {
+    asMock(db.select)
+      .mockReturnValueOnce(createMockQueryBuilder([{ id: 'b1', name: 'B1', space: 'work' }]))
+      .mockReturnValueOnce(createMockQueryBuilder([{ id: 'c1', name: 'C1', boardId: 'b1' }]))
+      .mockReturnValueOnce(
+        createMockQueryBuilder([
+          { id: 'one-off', columnId: 'c1', columnName: 'To Do' },
+          { id: 'every-week', columnId: 'c1', columnName: 'To Do', recurringPattern: 'weekly' }
+        ])
+      );
+
+    await app.handle(
+      new Request('http://localhost/tasks/auto-organize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ space: 'work' })
+      })
+    );
+
+    const content = asMock(autoOrganizer.generate).mock.calls.at(-1)?.[0]?.[0]?.content as string;
+    expect(content).toContain('one-off');
+    expect(content).not.toContain('every-week');
+  });
 });
