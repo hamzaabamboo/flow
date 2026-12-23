@@ -8,7 +8,7 @@ type Permission = NotificationPermission | 'unsupported';
 
 const DESCRIPTIONS: Record<Permission, string> = {
   granted: 'On. Task reminders and finished focus sessions appear while HamFlow is open',
-  default: 'Off. Your browser asks for permission once',
+  default: 'Off. Your browser asks for permission when you turn this on',
   denied: 'Blocked. Allow notifications for this site in your browser settings',
   unsupported: 'This browser cannot show notifications'
 };
@@ -36,7 +36,7 @@ export function DeviceNotifications() {
   return (
     <SettingRow
       title="Notifications on this device"
-      description={permission && DESCRIPTIONS[permission]}
+      description={<span role="status">{permission && DESCRIPTIONS[permission]}</span>}
     >
       {(permission === 'default' || permission === 'granted') && (
         <Button

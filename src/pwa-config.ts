@@ -15,6 +15,7 @@ const readableOffline = (cacheName: string, maxEntries: number) => ({
 export const workboxOptions: VitePWAOptions['workbox'] = {
   globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
   navigateFallback: null,
+  importScripts: ['notification-click.js'],
   runtimeCaching: [
     {
       urlPattern: ({ request, url }) =>

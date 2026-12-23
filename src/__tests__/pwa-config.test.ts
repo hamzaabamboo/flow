@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs';
 import { describe, it, expect } from 'vitest';
 import { workboxOptions } from '../pwa-config';
 import { API_CACHE, PAGE_CACHE } from '../utils/offline-cache';
@@ -23,6 +24,11 @@ const cacheFor = (path: string, mode?: RequestMode) => optionsFor(path, mode)?.c
 describe('offline caching', () => {
   it('should not depend on an index.html, which the app does not build', () => {
     expect(workboxOptions?.navigateFallback).toBeNull();
+  });
+
+  it('should open the app when a notification is tapped', () => {
+    expect(workboxOptions?.importScripts).toEqual(['notification-click.js']);
+    expect(existsSync('public/notification-click.js')).toBe(true);
   });
 
   it('should keep visited pages', () => {

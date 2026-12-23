@@ -69,7 +69,8 @@ export function useWebSocket() {
 
       if (message.type === 'reminder' && message.data?.message) {
         globalToast?.(`⏰ ${message.data.message}`, { type: 'info' });
-        void showBrowserNotification('⏰ HamFlow Reminder', message.data.message, 'reminder', {
+        const { message: text } = message.data;
+        void showBrowserNotification('⏰ HamFlow Reminder', text, `reminder-${text}`, {
           requireInteraction: true
         });
       }

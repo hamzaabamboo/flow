@@ -2,6 +2,9 @@ interface BrowserNotificationOptions {
   requireInteraction?: boolean;
 }
 
+const findServiceWorker = async () =>
+  'serviceWorker' in navigator ? navigator.serviceWorker.getRegistration() : undefined;
+
 export async function showBrowserNotification(
   title: string,
   body: string,
@@ -13,18 +16,19 @@ export async function showBrowserNotification(
   const options: NotificationOptions = { body, tag, icon: '/pwa-192x192.png', requireInteraction };
 
   try {
+    // Phones show notifications from the service worker only. public/notification-click.js opens the app
+    const registration = await findServiceWorker();
+    if (registration?.active) {
+      await registration.showNotification(title, options);
+      return;
+    }
+
     const notification = new Notification(title, options);
     notification.addEventListener('click', () => {
       window.focus();
       notification.close();
     });
-  } catch {
-    // Android allows notifications from the service worker only
-    try {
-      const registration = await navigator.serviceWorker.getRegistration();
-      await registration?.showNotification(title, options);
-    } catch (error) {
-      console.warn('Notification failed:', error);
-    }
+  } catch (error) {
+    console.warn('Notification failed:', error);
   }
 }

@@ -123,13 +123,37 @@ describe('useWebSocket', () => {
     await vi.waitFor(() =>
       expect(notification).toHaveBeenCalledWith(
         '⏰ HamFlow Reminder',
-        expect.objectContaining({ body: 'Test reminder', requireInteraction: true })
+        expect.objectContaining({
+          body: 'Test reminder',
+          tag: 'reminder-Test reminder',
+          requireInteraction: true
+        })
       )
     );
 
     shown.dispatchEvent(new Event('click'));
     expect(focus).toHaveBeenCalled();
     expect(shown.close).toHaveBeenCalled();
+  });
+
+  it('should show notifications from the service worker, which phones require', async () => {
+    const notification = vi.fn();
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('Notification', Object.assign(notification, { permission: 'granted' }));
+    vi.stubGlobal('navigator', {
+      serviceWorker: { getRegistration: async () => ({ active: {}, showNotification }) }
+    });
+
+    connect();
+    FakeSocket.all[0].receive({ type: 'reminder', data: { message: 'First' } });
+    FakeSocket.all[0].receive({ type: 'reminder', data: { message: 'Second' } });
+
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledTimes(2));
+    expect(showNotification.mock.calls.map(([, options]) => options.tag)).toEqual([
+      'reminder-First',
+      'reminder-Second'
+    ]);
+    expect(notification).not.toHaveBeenCalled();
   });
 
   it('should come back after a server restart and refresh what it missed', () => {
