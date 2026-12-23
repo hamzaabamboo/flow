@@ -32,6 +32,7 @@ const task = (id: string, extra = {}) => ({
 
 describe('TasksPage', () => {
   let tasks: unknown[];
+  let personalTasks: unknown[];
 
   const renderPage = () =>
     render(
@@ -54,16 +55,22 @@ describe('TasksPage', () => {
 
   beforeEach(() => {
     tasks = [task('1')];
+    personalTasks = [];
     getMockRoute(mockApi.api.boards).get.mockResolvedValue({ data: boards, error: null });
     vi.stubGlobal(
       'fetch',
-      vi.fn((url: string) =>
-        Promise.resolve(Response.json(url.startsWith('/api/boards') ? boards : tasks))
-      )
+      vi.fn((url: string) => {
+        if (url.startsWith('/api/boards')) return Promise.resolve(Response.json(boards));
+        const isOtherSpace = url === '/api/tasks?space=personal';
+        return Promise.resolve(Response.json(isOtherSpace ? personalTasks : tasks));
+      })
     );
   });
 
-  afterEach(() => vi.unstubAllGlobals());
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    window.history.replaceState({}, '', '/');
+  });
 
   it('should save every field of the edit dialog', async () => {
     tasks = [
@@ -102,6 +109,34 @@ describe('TasksPage', () => {
         { url: '/api/tasks/1', body: { completed: true, instanceDate: '2026-12-31' } }
       ])
     );
+  });
+
+  it('should open with the filters from the address', async () => {
+    window.history.replaceState({}, '', '/tasks?search=milk&status=active');
+    tasks = [task('milk'), task('milk done', { completed: true }), task('bread')];
+    renderPage();
+
+    expect(await screen.findByText('Task milk')).toBeInTheDocument();
+    expect(screen.queryByText('Task milk done')).not.toBeInTheDocument();
+    expect(screen.queryByText('Task bread')).not.toBeInTheDocument();
+  });
+
+  it('should point to matches in the other space', async () => {
+    personalTasks = [task('milk'), task('oat milk'), task('bread')];
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderPage();
+
+    await user.type(await screen.findByLabelText('Search tasks'), 'milk');
+    await user.click(await screen.findByRole('button', { name: '2 more in your personal space' }));
+
+    expect(space.toggleSpace).toHaveBeenCalled();
+  });
+
+  it('should ignore a board filter that belongs to another space', async () => {
+    window.history.replaceState({}, '', '/tasks?board=board-of-the-other-space');
+    renderPage();
+
+    expect(await screen.findByText('Task 1')).toBeInTheDocument();
   });
 
   it('should show a long list in steps', async () => {

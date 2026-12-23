@@ -15,6 +15,7 @@ import {
   summarizeTasks,
   type ListedTask
 } from '../../components/Tasks/taskList';
+import { useQueryState } from '../../hooks/useQueryState';
 import { useTaskActions } from '../../hooks/useTaskActions';
 import { useDialogs } from '../../utils/useDialogs';
 import { Button } from '../../components/ui/button';
@@ -59,15 +60,16 @@ async function readError(response: Response, fallback: string) {
 }
 
 export default function TasksPage() {
-  const { currentSpace } = useSpace();
+  const { currentSpace, toggleSpace } = useSpace();
+  const otherSpace = currentSpace === 'work' ? 'personal' : 'work';
   const { toast } = useToaster();
   const { confirm } = useDialogs();
   const queryClient = useQueryClient();
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterPriority, setFilterPriority] = useState('all');
-  const [filterStatus, setFilterStatus] = useState('all');
-  const [filterBoard, setFilterBoard] = useState('all');
+  const [searchTerm, setSearchTerm] = useQueryState<string>('search', '');
+  const [filterPriority, setFilterPriority] = useQueryState<string>('priority', 'all');
+  const [filterStatus, setFilterStatus] = useQueryState<string>('status', 'all');
+  const [filterBoard, setFilterBoard] = useQueryState<string>('board', 'all');
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
   const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
   const [editingTask, setEditingTask] = useState<ListedTask | null>(null);
@@ -88,6 +90,12 @@ export default function TasksPage() {
   } = useQuery({
     queryKey: ['allTasks', currentSpace],
     queryFn: () => getJson<ListedTask[]>(`/api/tasks?space=${currentSpace}`)
+  });
+
+  const { data: otherSpaceTasks = [] } = useQuery({
+    queryKey: ['allTasks', otherSpace],
+    queryFn: () => getJson<ListedTask[]>(`/api/tasks?space=${otherSpace}`),
+    enabled: searchTerm.trim().length > 1
   });
 
   const { data: boards = [] } = useQuery({
@@ -133,12 +141,12 @@ export default function TasksPage() {
     onError: showError
   });
 
-  const filteredTasks = listTasks(allTasks, {
-    search: searchTerm,
-    priority: filterPriority,
-    status: filterStatus,
-    boardId: filterBoard
-  });
+  const boardId = boards.some((board) => board.id === filterBoard) ? filterBoard : 'all';
+  const filters = { search: searchTerm, priority: filterPriority, status: filterStatus, boardId };
+  const filteredTasks = listTasks(allTasks, filters);
+  const otherSpaceMatches = searchTerm.trim()
+    ? listTasks(otherSpaceTasks, { ...filters, boardId: 'all' }).length
+    : 0;
   const summary = summarizeTasks(filteredTasks);
   const visibleTasks = filteredTasks.slice(0, visibleCount);
 
@@ -280,7 +288,7 @@ export default function TasksPage() {
                       { label: 'All Boards', value: 'all' },
                       ...boards.map((board) => ({ label: board.name, value: board.id }))
                     ]}
-                    value={filterBoard}
+                    value={boardId}
                     onChange={setFilterBoard}
                   />
                 </HStack>
@@ -316,6 +324,12 @@ export default function TasksPage() {
               </HStack>
             </HStack>
           </Box>
+
+          {otherSpaceMatches > 0 && (
+            <Button variant="outline" size="sm" onClick={toggleSpace} alignSelf="flex-start">
+              {otherSpaceMatches} more in your {otherSpace} space
+            </Button>
+          )}
 
           {viewMode === 'list' ? (
             <VStack gap="2" justifyContent="flex-start" w="full">
