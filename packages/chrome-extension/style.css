@@ -68,6 +68,10 @@ label {
   grid-template-columns: 1fr 1fr;
   gap: 12px;
 }
+.due-row {
+  grid-template-columns: 1.6fr 1fr;
+}
+
 .row > * {
   min-width: 0;
 }
