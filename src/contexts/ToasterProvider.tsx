@@ -2,7 +2,7 @@ import type { ReactNode } from 'react';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
 import type { CreateToasterReturn } from '@ark-ui/react';
 import { setGlobalToast } from '../hooks/useWebSocket';
-import { ToasterContext } from './ToasterContext';
+import { ToasterContext, type ToastOptions } from './ToasterContext';
 
 const LazyToast = lazy(() =>
   import('../components/Layout/ToastContent').then((module) => ({ default: module.ToastContent }))
@@ -35,14 +35,7 @@ export function ToasterProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toast = useCallback(
-    (
-      message: string,
-      options?: {
-        title?: string;
-        type?: 'success' | 'error' | 'info' | 'warning';
-        duration?: number;
-      }
-    ) => {
+    (message: string, options?: ToastOptions) => {
       toaster?.create({
         description: message,
         type: 'info',

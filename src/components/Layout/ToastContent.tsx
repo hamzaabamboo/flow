@@ -1,6 +1,7 @@
 import { X } from 'lucide-react';
 import type { CreateToasterReturn } from '@ark-ui/react/toast';
 import { css } from 'styled-system/css';
+import { Button } from '../ui/button';
 import { IconButton } from '../ui/icon-button';
 import * as Toast from '../ui/styled/toast';
 
@@ -12,6 +13,13 @@ export function ToastContent({ toaster }: { toaster: CreateToasterReturn }) {
           <Toast.Root>
             <Toast.Title>{toast.title}</Toast.Title>
             <Toast.Description>{toast.description}</Toast.Description>
+            {toast.action && (
+              <Toast.ActionTrigger asChild>
+                <Button size="sm" variant="outline" minH={{ base: '11', lg: '9' }}>
+                  {toast.action.label}
+                </Button>
+              </Toast.ActionTrigger>
+            )}
             <Toast.CloseTrigger asChild>
               <IconButton size="sm" variant="link" aria-label="Close message">
                 <X />

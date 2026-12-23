@@ -75,8 +75,22 @@ export function useAgendaMutations() {
       previous?.forEach(([key, events]) => queryClient.setQueryData(key, events));
       showError(error);
     },
+    onSuccess: (_data, event) => {
+      if (!isTaskCompleted(event)) offerUndo(event);
+    },
     onSettled: refresh
   });
+
+  function offerUndo(event: CalendarEvent): void {
+    toast?.(event.title, {
+      title: 'Task completed',
+      type: 'success',
+      action: {
+        label: 'Undo',
+        onClick: () => toggleTask.mutate({ ...event, completed: true })
+      }
+    });
+  }
 
   const toggleHabits = useMutation({
     mutationFn: async (toggles: HabitToggle[]) => {

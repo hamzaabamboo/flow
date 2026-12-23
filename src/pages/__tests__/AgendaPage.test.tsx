@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useMemo, type ReactElement, type ReactNode } from 'react';
@@ -181,6 +181,27 @@ describe('AgendaPage', () => {
     renderWithProviders(<AgendaPage />);
     await user.click(await screen.findByLabelText('Complete task: Take out trash'));
     expect(patch).toHaveBeenCalledWith('series', { completed: true, instanceDate: '2020-01-06' });
+  });
+
+  it('should undo a completed task from the message, for one date of a repeating task too', async () => {
+    const user = userEvent.setup();
+    showEvents([event('e1', 'Task 1', `${today}T23:58:00+09:00`), weekly]);
+    renderWithProviders(<AgendaPage />);
+
+    await user.click(await screen.findByLabelText('Complete task: Task 1'));
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() => expect(patch).toHaveBeenLastCalledWith('e1', { completed: false }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
+
+    await user.click(await screen.findByLabelText('Complete task: Take out trash'));
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(patch).toHaveBeenLastCalledWith('series', {
+        completed: false,
+        instanceDate: '2020-01-06'
+      })
+    );
+    expect(patch).toHaveBeenCalledTimes(4);
   });
 
   it('should say so when a task could not be saved', async () => {
