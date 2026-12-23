@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import { useState, useEffect } from 'react';
 import { Clock, AlertTriangle } from 'lucide-react';
 import { Text } from './text';
 import { Badge } from './badge';
@@ -10,121 +10,93 @@ interface CountdownProps {
   showIcon?: boolean;
 }
 
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+
+export function describeCountdown(target: number, now: number) {
+  const difference = target - now;
+  const isOverdue = difference <= 0;
+  const span = Math.abs(difference);
+  const days = Math.floor(span / DAY);
+  const hours = Math.floor((span % DAY) / HOUR);
+  const minutes = Math.floor((span % HOUR) / MINUTE);
+  const seconds = Math.floor((span % MINUTE) / SECOND);
+  const ticksEachSecond = !isOverdue && span < HOUR;
+
+  let text: string;
+  if (days > 0) text = `${days}d ${hours}h ${minutes}m`;
+  else if (hours > 0) text = `${hours}h ${minutes}m`;
+  else if (!ticksEachSecond) text = minutes > 0 ? `${minutes}m` : '<1m';
+  else if (minutes > 0) text = `${minutes}m ${seconds}s`;
+  else text = `${seconds}s`;
+
+  return {
+    text,
+    isOverdue,
+    totalMinutes: Math.floor(span / MINUTE),
+    nextTickIn: ticksEachSecond
+      ? (span % SECOND) + 1
+      : isOverdue
+        ? MINUTE - (span % MINUTE)
+        : (span % MINUTE) + 1
+  };
+}
+
 export function Countdown({ targetDate, size = 'sm', showIcon = true }: CountdownProps) {
-  const [timeLeft, setTimeLeft] = useState<{
-    days: number;
-    hours: number;
-    minutes: number;
-    seconds: number;
-    isOverdue: boolean;
-    totalMinutes: number;
-  }>({ days: 0, hours: 0, minutes: 0, seconds: 0, isOverdue: false, totalMinutes: 0 });
+  const target = new Date(targetDate).getTime();
+  const [timeLeft, setTimeLeft] = useState(() => describeCountdown(target, Date.now()));
 
   useEffect(() => {
-    const calculateTimeLeft = () => {
-      const target = new Date(targetDate);
-      const now = new Date();
-      const difference = target.getTime() - now.getTime();
-
-      if (difference <= 0) {
-        // Overdue
-        const overdueDiff = Math.abs(difference);
-        const days = Math.floor(overdueDiff / (1000 * 60 * 60 * 24));
-        const hours = Math.floor((overdueDiff % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-        const minutes = Math.floor((overdueDiff % (1000 * 60 * 60)) / (1000 * 60));
-        const seconds = Math.floor((overdueDiff % (1000 * 60)) / 1000);
-
-        setTimeLeft({
-          days,
-          hours,
-          minutes,
-          seconds,
-          isOverdue: true,
-          totalMinutes: Math.floor(overdueDiff / (1000 * 60))
-        });
-      } else {
-        // Time remaining
-        const days = Math.floor(difference / (1000 * 60 * 60 * 24));
-        const hours = Math.floor((difference % (1000 * 60 * 60 * 24)) / (1000 * 60 * 60));
-        const minutes = Math.floor((difference % (1000 * 60 * 60)) / (1000 * 60));
-        const seconds = Math.floor((difference % (1000 * 60)) / 1000);
-
-        setTimeLeft({
-          days,
-          hours,
-          minutes,
-          seconds,
-          isOverdue: false,
-          totalMinutes: Math.floor(difference / (1000 * 60))
-        });
-      }
+    let timer: ReturnType<typeof setTimeout>;
+    const tick = () => {
+      const next = describeCountdown(target, Date.now());
+      setTimeLeft(next);
+      timer = setTimeout(tick, next.nextTickIn);
     };
+    tick();
+    return () => clearTimeout(timer);
+  }, [target]);
 
-    calculateTimeLeft();
-    const timer = setInterval(calculateTimeLeft, 1000);
-
-    return () => clearInterval(timer);
-  }, [targetDate]);
-
-  const getColorPalette = () => {
-    if (timeLeft.isOverdue) return 'red';
-    if (timeLeft.totalMinutes < 60) return 'orange'; // Less than 1 hour
-    if (timeLeft.totalMinutes < 1440) return 'yellow'; // Less than 1 day
-    return 'green';
-  };
-
-  const formatTimeString = () => {
-    const { days, hours, minutes, seconds } = timeLeft;
-
-    if (days > 0) {
-      return `${days}d ${hours}h ${minutes}m`;
-    } else if (hours > 0) {
-      return `${hours}h ${minutes}m`;
-    } else if (minutes > 0) {
-      return `${minutes}m ${seconds}s`;
-    } else {
-      return `${seconds}s`;
-    }
-  };
+  const colorPalette = timeLeft.isOverdue
+    ? 'red'
+    : timeLeft.totalMinutes < 60
+      ? 'orange'
+      : timeLeft.totalMinutes < 1440
+        ? 'yellow'
+        : 'green';
+  const label = `${timeLeft.isOverdue ? 'Overdue ' : ''}${timeLeft.text}`;
+  const iconSize = size === 'md' ? '16' : '12';
+  const icon =
+    showIcon &&
+    (timeLeft.isOverdue ? (
+      <AlertTriangle width={iconSize} height={iconSize} />
+    ) : (
+      <Clock width={iconSize} height={iconSize} />
+    ));
 
   if (size === 'md') {
     return (
       <HStack gap="2" alignItems="center">
-        {showIcon &&
-          (timeLeft.isOverdue ? (
-            <AlertTriangle width="16" height="16" />
-          ) : (
-            <Clock width="16" height="16" />
-          ))}
-        <Badge size="sm" colorPalette={getColorPalette()}>
-          {timeLeft.isOverdue ? 'Overdue ' : ''}
-          {formatTimeString()}
+        {icon}
+        <Badge size="sm" colorPalette={colorPalette}>
+          {label}
         </Badge>
       </HStack>
     );
   }
 
+  const isUrgent = timeLeft.isOverdue || timeLeft.totalMinutes < 60;
   return (
     <HStack gap="1" alignItems="center">
-      {showIcon &&
-        (timeLeft.isOverdue ? (
-          <AlertTriangle width="12" height="12" />
-        ) : (
-          <Clock width="12" height="12" />
-        ))}
+      {icon}
       <Text
-        color={
-          timeLeft.isOverdue
-            ? 'red.default'
-            : timeLeft.totalMinutes < 60
-              ? 'orange.default'
-              : 'fg.muted'
-        }
+        color={timeLeft.isOverdue ? 'red.default' : isUrgent ? 'orange.default' : 'fg.muted'}
         fontSize="xs"
-        fontWeight={timeLeft.isOverdue || timeLeft.totalMinutes < 60 ? 'semibold' : 'normal'}
+        fontWeight={isUrgent ? 'semibold' : 'normal'}
       >
-        {timeLeft.isOverdue ? 'Overdue ' : ''}
-        {formatTimeString()}
+        {label}
       </Text>
     </HStack>
   );
