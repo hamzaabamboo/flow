@@ -1,0 +1,53 @@
+import { describe, it, expect } from 'vitest';
+import { API_CACHE, PAGE_CACHE, workboxOptions } from '../pwa-config';
+
+const ORIGIN = 'https://hamflow.test';
+
+const cacheFor = (path: string, mode: RequestMode = 'cors') => {
+  const url = new URL(path, ORIGIN);
+  const rule = workboxOptions?.runtimeCaching?.find(({ urlPattern }) =>
+    typeof urlPattern === 'function'
+      ? urlPattern({
+          url,
+          request: { mode } as Request,
+          sameOrigin: true
+        } as Parameters<typeof urlPattern>[0])
+      : new RegExp(urlPattern).test(url.href)
+  );
+  return rule?.options?.cacheName;
+};
+
+describe('offline caching', () => {
+  it('should not depend on an index.html, which the app does not build', () => {
+    expect(workboxOptions?.navigateFallback).toBeNull();
+  });
+
+  it('should keep visited pages', () => {
+    expect(cacheFor('/tasks?board=1', 'navigate')).toBe(PAGE_CACHE);
+    expect(cacheFor('/agenda/index.pageContext.json')).toBe(PAGE_CACHE);
+  });
+
+  it.each([
+    '/api/auth/me',
+    '/api/tasks',
+    '/api/tasks/1',
+    '/api/boards?space=work',
+    '/api/calendar/events?start=2026-12-24',
+    '/api/habits',
+    '/api/stats/badges'
+  ])('should keep the last answer of %s', (path) => {
+    expect(cacheFor(path)).toBe(API_CACHE);
+  });
+
+  it.each([
+    '/api/auth/login?returnUrl=/',
+    '/api/auth/callback?code=1',
+    '/api/auth/logout',
+    '/api/settings',
+    '/api/api-tokens',
+    '/api/calendar/feed-url'
+  ])('should never store %s', (path) => {
+    expect(cacheFor(path)).toBeUndefined();
+    expect(cacheFor(path, 'navigate')).toBeUndefined();
+  });
+});

@@ -1,4 +1,39 @@
-import { VitePWA } from 'vite-plugin-pwa';
+import { VitePWA, type VitePWAOptions } from 'vite-plugin-pwa';
+
+const DAY_SECONDS = 60 * 60 * 24;
+
+export const PAGE_CACHE = 'pages';
+export const API_CACHE = 'api-cache';
+
+const readableOffline = (cacheName: string, maxEntries: number) => ({
+  cacheName,
+  expiration: { maxEntries, maxAgeSeconds: DAY_SECONDS },
+  cacheableResponse: { statuses: [200] }
+});
+
+export const workboxOptions: VitePWAOptions['workbox'] = {
+  globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+  navigateFallback: null,
+  runtimeCaching: [
+    {
+      urlPattern: ({ request, url }) =>
+        request.mode === 'navigate' && !url.pathname.startsWith('/api/'),
+      handler: 'NetworkFirst',
+      options: readableOffline(PAGE_CACHE, 30)
+    },
+    {
+      urlPattern: /\/index\.pageContext\.json/,
+      handler: 'NetworkFirst',
+      options: readableOffline(PAGE_CACHE, 30)
+    },
+    {
+      urlPattern:
+        /\/api\/(auth\/me|boards|calendar\/events|habits|inbox|reminders|stats\/badges|tasks)(\/|\?|$)/,
+      handler: 'NetworkFirst',
+      options: readableOffline(API_CACHE, 100)
+    }
+  ]
+};
 
 export const pwaPlugin = VitePWA({
   registerType: 'autoUpdate',
@@ -6,54 +41,7 @@ export const pwaPlugin = VitePWA({
   devOptions: {
     enabled: false
   },
-  workbox: {
-    globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
-    runtimeCaching: [
-      {
-        urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
-        handler: 'CacheFirst',
-        options: {
-          cacheName: 'google-fonts-cache',
-          expiration: {
-            maxEntries: 10,
-            maxAgeSeconds: 60 * 60 * 24 * 365 // 1 year
-          },
-          cacheableResponse: {
-            statuses: [0, 200]
-          }
-        }
-      },
-      {
-        urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
-        handler: 'CacheFirst',
-        options: {
-          cacheName: 'gstatic-fonts-cache',
-          expiration: {
-            maxEntries: 10,
-            maxAgeSeconds: 60 * 60 * 24 * 365 // 1 year
-          },
-          cacheableResponse: {
-            statuses: [0, 200]
-          }
-        }
-      },
-      {
-        urlPattern: /\/api\/.*/i,
-        handler: 'NetworkFirst',
-        options: {
-          cacheName: 'api-cache',
-          networkTimeoutSeconds: 10,
-          expiration: {
-            maxEntries: 50,
-            maxAgeSeconds: 60 * 5 // 5 minutes
-          },
-          cacheableResponse: {
-            statuses: [0, 200]
-          }
-        }
-      }
-    ]
-  },
+  workbox: workboxOptions,
   manifest: {
     start_url: '/',
     scope: '/',
