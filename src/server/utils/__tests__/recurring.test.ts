@@ -137,7 +137,7 @@ describe('expandRecurringTasks', () => {
       ...baseTask,
       dueDate: new Date('2025-01-01T10:00:00Z').toISOString(),
       recurringPattern: 'daily',
-      recurringEndDate: new Date('2025-01-02T23:59:59Z').toISOString()
+      recurringEndDate: new Date('2025-01-02T14:59:59Z').toISOString()
     };
 
     const start = new Date('2025-01-01T00:00:00Z');
@@ -213,6 +213,117 @@ describe('expandRecurringTasks', () => {
     const events = expandRecurringTasks([task], start, end, new Map());
 
     expect(events.map((event) => event.instanceDate)).toEqual(['2026-12-21']);
+  });
+
+  describe('JST calendar days', () => {
+    const keysFor = (
+      dueDate: string,
+      recurringPattern: string,
+      start: string,
+      end: string,
+      overrides: Partial<Task> = {}
+    ) =>
+      expandRecurringTasks(
+        [{ ...baseTask, dueDate, recurringPattern, ...overrides }],
+        new Date(start),
+        new Date(end),
+        new Map()
+      ).map((event) => event.instanceDate);
+
+    it('keeps a monthly series on the 31st and clamps it in shorter months', () => {
+      expect(
+        keysFor('2026-10-31T01:00:00Z', 'monthly', '2026-10-01T00:00:00Z', '2027-03-31T14:59:59Z')
+      ).toEqual([
+        '2026-10-31',
+        '2026-11-30',
+        '2026-12-31',
+        '2027-01-31',
+        '2027-02-28',
+        '2027-03-31'
+      ]);
+    });
+
+    it('keeps a date-only monthly task on the 1st', () => {
+      expect(
+        keysFor('2026-09-30T15:00:00Z', 'monthly', '2026-09-01T00:00:00Z', '2027-01-31T14:59:59Z')
+      ).toEqual(['2026-10-01', '2026-11-01', '2026-12-01', '2027-01-01']);
+    });
+
+    it('keeps a date-only end_of_month task on the last day', () => {
+      expect(
+        keysFor(
+          '2026-12-30T15:00:00Z',
+          'end_of_month',
+          '2026-12-01T00:00:00Z',
+          '2027-02-28T14:59:59Z'
+        )
+      ).toEqual(['2026-12-31', '2027-01-31', '2027-02-28']);
+    });
+
+    it('repeats yearly tasks and clamps 29 February', () => {
+      expect(
+        keysFor('2025-12-24T00:00:00Z', 'yearly', '2026-12-23T15:00:00Z', '2026-12-24T14:59:59Z')
+      ).toEqual(['2026-12-24']);
+      expect(
+        keysFor('2024-02-29T03:00:00Z', 'yearly', '2025-02-01T00:00:00Z', '2025-03-31T00:00:00Z')
+      ).toEqual(['2025-02-28']);
+    });
+
+    it('includes the end date itself when the task is later than the stored end time', () => {
+      expect(
+        keysFor('2027-03-29T09:00:00Z', 'daily', '2027-03-28T15:00:00Z', '2027-04-02T14:59:59Z', {
+          recurringEndDate: '2027-03-31T00:00:00.000Z'
+        })
+      ).toEqual(['2027-03-29', '2027-03-30', '2027-03-31']);
+    });
+
+    it('does not shift a biweekly series when the due time has seconds', () => {
+      expect(
+        keysFor('2026-12-01T01:00:30Z', 'biweekly', '2026-11-30T15:00:00Z', '2026-12-31T14:59:59Z')
+      ).toEqual(['2026-12-01', '2026-12-15', '2026-12-29']);
+    });
+
+    it('treats an unknown pattern as one instance that can be completed', () => {
+      const events = expandRecurringTasks(
+        [
+          {
+            ...baseTask,
+            dueDate: '2026-12-24T01:00:00Z',
+            recurringPattern: 'custom:0 9 * * *'
+          }
+        ],
+        new Date('2026-12-23T15:00:00Z'),
+        new Date('2026-12-24T14:59:59Z'),
+        new Map([['t1', new Set(['2026-12-24'])]])
+      );
+      expect(events).toHaveLength(1);
+      expect(events[0]).toMatchObject({ instanceDate: '2026-12-24', completed: true });
+    });
+
+    it('drops a moved instance that the split handed to the new series', () => {
+      const events = resolveRecurringInstances({
+        tasks: [
+          {
+            ...baseTask,
+            dueDate: '2026-12-07T01:00:00Z',
+            recurringPattern: 'weekly',
+            recurringEndDate: '2027-01-03T14:59:59Z'
+          }
+        ],
+        windowStart: new Date('2027-01-03T15:00:00Z'),
+        windowEnd: new Date('2027-01-09T14:59:59Z'),
+        completionMap: new Map(),
+        exceptionsMap: buildExceptionsMap([
+          {
+            taskId: 't1',
+            instanceDate: '2027-01-04',
+            kind: 'move',
+            movedTo: '2027-01-05T01:00:00Z'
+          }
+        ])
+      });
+      expect(events).toEqual([]);
+    });
   });
 
   describe('resolveRecurringInstances radio fixtures', () => {

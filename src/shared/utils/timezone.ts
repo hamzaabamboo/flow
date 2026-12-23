@@ -60,3 +60,34 @@ export function getJstDateComponents(date: Date): {
     dayOfWeek: jstDate.getDay()
   };
 }
+
+const JST_OFFSET_MS = 9 * 60 * 60 * 1000;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export function toJstDayNumber(date: Date): number {
+  return Math.floor((date.getTime() + JST_OFFSET_MS) / DAY_MS);
+}
+
+export function fromJstDayNumber(dayNumber: number, msOfDay: number = 0): Date {
+  return new Date(dayNumber * DAY_MS - JST_OFFSET_MS + msOfDay);
+}
+
+export function getJstMsOfDay(date: Date): number {
+  return date.getTime() - fromJstDayNumber(toJstDayNumber(date)).getTime();
+}
+
+export function toJstDateKey(date: Date | string): string {
+  return new Date(new Date(date).getTime() + JST_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+export function shiftDateKey(dateKey: string, days: number): string {
+  return new Date(Date.parse(dateKey) + days * DAY_MS).toISOString().slice(0, 10);
+}
+
+export function getJstDayStart(dateKey: string): Date {
+  return new Date(`${dateKey}T00:00:00+09:00`);
+}
+
+export function getJstDayEnd(dateKey: string): Date {
+  return new Date(`${dateKey}T23:59:59+09:00`);
+}
