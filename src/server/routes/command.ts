@@ -1,6 +1,6 @@
 import { Elysia, t } from 'elysia';
 import type { z } from 'zod';
-import { eq, and, ilike, desc } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import { inboxItems, reminders, boards, columns, tasks } from '../../../drizzle/schema';
 import type { CommandIntentSchema } from '../../mastra/agents/commandProcessor';
@@ -15,14 +15,24 @@ import {
   type Space
 } from '../services/command-context';
 import {
+  completeMatch,
+  findOpenTask,
+  getTaskMatch,
+  moveMatch,
+  resolveMoveTarget
+} from '../services/command-tasks';
+import { setTimerRunning } from '../services/command-timer';
+import { shiftDateKey, toJstDateKey } from '../../shared/utils/timezone';
+import {
   announceCapturedTask,
   captureTaskValues,
   encodeCaptureDetails,
   parseCaptureDate,
   splitCaptureText
 } from '../utils/capture';
-import { errorResponse } from '../utils/errors';
-import { resolveCompletionColumnId } from '../utils/taskCompletion';
+import { errorResponse, HTTPError } from '../utils/errors';
+import { verifyColumnOwnership } from '../utils/ownership';
+import { isColumnDone } from '../utils/taskCompletion';
 import { wsManager } from '../websocket';
 
 const PARSE_TIMEOUT_MS = 15_000;
@@ -213,15 +223,69 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
             };
 
           case 'complete_task':
-          case 'move_task':
-          case 'list_tasks':
-          case 'start_pomodoro':
-          case 'stop_pomodoro':
+          case 'move_task': {
+            const reference = intent.taskRef || intent.title || '';
+            const match = await findOpenTask(db, user.id, reference);
+            if (!match) {
+              return {
+                action: 'create_inbox_item',
+                data: { title: command, space },
+                description: `No open task matches "${reference}". Will be added to inbox instead.`
+              };
+            }
+
+            const { task, boardName, columnName } = match;
+            const target =
+              intent.action === 'move_task'
+                ? resolveMoveTarget(
+                    userBoards,
+                    match,
+                    intent.destination,
+                    resolveCommandTarget(userBoards, intent)
+                  )
+                : undefined;
+            if (intent.action === 'complete_task' || (target && isColumnDone(target.column.name))) {
+              return {
+                action: 'complete_task',
+                data: { taskId: task.id, title: task.title },
+                description: `Complete "${task.title}" (${boardName} → ${columnName})`
+              };
+            }
+            if (!target) {
+              return {
+                action: 'create_inbox_item',
+                data: { title: command, space },
+                description: `No column matches "${intent.destination ?? ''}". Will be added to inbox instead.`
+              };
+            }
             return {
-              action: intent.action,
-              data: intent,
-              description: `Action: ${intent.action}`
+              action: 'move_task',
+              data: {
+                taskId: task.id,
+                title: task.title,
+                boardId: target.board.id,
+                columnId: target.column.id
+              },
+              description: `Move "${task.title}" from ${boardName} → ${columnName} to ${target.board.name} → ${target.column.name}`
             };
+          }
+
+          case 'list_tasks': {
+            const tomorrow = shiftDateKey(toJstDateKey(new Date()), 1);
+            const views = {
+              today: { path: '/', label: "today's agenda" },
+              tomorrow: { path: `/?date=${tomorrow}`, label: "tomorrow's agenda" },
+              all: { path: '/tasks', label: 'all tasks' }
+            };
+            const { path, label } = views[intent.filter ?? 'all'];
+            return { action: 'list_tasks', data: { path }, description: `Open ${label}` };
+          }
+
+          case 'start_pomodoro':
+            return { action: intent.action, data: {}, description: 'Start the focus timer' };
+
+          case 'stop_pomodoro':
+            return { action: intent.action, data: {}, description: 'Pause the focus timer' };
 
           default:
             return {
@@ -306,55 +370,44 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
             };
 
           case 'complete_task':
-            if (!data.taskRef) {
-              throw new Error('Task reference is required');
+          case 'move_task': {
+            const match = data.taskId
+              ? await getTaskMatch(db, user.id, String(data.taskId))
+              : await findOpenTask(db, user.id, String(data.taskRef ?? ''));
+            if (!match) {
+              set.status = 404;
+              return errorResponse('Task not found');
             }
 
-            const [task] = await db
-              .select()
-              .from(tasks)
-              .where(and(eq(tasks.userId, user.id), ilike(tasks.title, data.taskRef as string)))
-              .orderBy(desc(tasks.updatedAt))
-              .limit(1);
-
-            if (!task) {
-              throw new Error('Task not found');
+            if (action === 'move_task') {
+              if (!(await verifyColumnOwnership(db, String(data.columnId), user.id))) {
+                set.status = 404;
+                return errorResponse('Column not found');
+              }
+              return { success: true, data: await moveMatch(db, match, String(data.columnId)) };
             }
+            return { success: true, data: await completeMatch(db, match) };
+          }
 
-            const [currentColumn] = await db
-              .select()
-              .from(columns)
-              .where(eq(columns.id, task.columnId));
+          case 'list_tasks':
+            return { success: true, data: { path: data.path } };
 
-            if (!currentColumn) {
-              throw new Error('Task column not found');
-            }
-
-            const boardColumns = await db
-              .select({ id: columns.id, name: columns.name })
-              .from(columns)
-              .where(eq(columns.boardId, currentColumn.boardId));
-
-            const targetColumnId = resolveCompletionColumnId(boardColumns, true, task.columnId);
-
-            const [completedTask] = await db
-              .update(tasks)
-              .set({
-                columnId: targetColumnId,
-                updatedAt: new Date()
-              })
-              .where(eq(tasks.id, task.id))
-              .returning();
-
+          case 'start_pomodoro':
+          case 'stop_pomodoro':
             return {
               success: true,
-              data: completedTask
+              data: await setTimerRunning(db, user.id, action === 'start_pomodoro')
             };
 
           default:
-            throw new Error('Unknown action');
+            set.status = 400;
+            return errorResponse(`Unknown action: ${action}`);
         }
       } catch (error) {
+        if (error instanceof HTTPError) {
+          set.status = error.statusCode;
+          return errorResponse(error.message);
+        }
         console.error('Command execution error:', error);
         throw error;
       }

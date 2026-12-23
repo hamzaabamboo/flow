@@ -14,6 +14,7 @@ const createMockQueryBuilder = (resolvedValue: unknown) => {
     leftJoin: () => builder,
     innerJoin: () => builder,
     orderBy: () => builder,
+    onConflictDoUpdate: () => builder,
     limit: () => builder,
     insert: () => builder,
     values: () => builder,
@@ -317,49 +318,163 @@ describe('Command Routes', () => {
     });
   });
 
-  it('should execute complete_task by updating explicit completion state', async () => {
-    const task = {
-      id: 'task-1',
-      title: 'Fix agenda',
-      userId: 'user-1',
-      columnId: 'col-1'
+  describe('commands about existing tasks', () => {
+    const openMatch = {
+      task: { id: 'task-1', title: 'Fix agenda', userId: 'user-1', columnId: 'col-todo' },
+      columnName: 'To Do',
+      boardId: 'board-1',
+      boardName: 'Engineering'
     };
-    const currentColumn = { id: 'col-1', boardId: 'board-1', name: 'To Do' };
-    const boardColumns = [
-      { id: 'col-1', name: 'To Do' },
-      { id: 'col-done', name: 'Done' }
+    const boardRow = {
+      id: 'board-1',
+      name: 'Engineering',
+      description: null,
+      space: 'work',
+      columnOrder: []
+    };
+    const columnRows = [
+      { id: 'col-todo', name: 'To Do', boardId: 'board-1' },
+      { id: 'col-doing', name: 'In Progress', boardId: 'board-1' },
+      { id: 'col-done', name: 'Done', boardId: 'board-1' }
     ];
-    const updatedTask = { ...task, columnId: 'col-done' };
-    const updateBuilder = createMockUpdateBuilder([updatedTask]);
-    const setSpy = (updateBuilder as unknown as { set: ReturnType<typeof vi.fn> }).set;
+    const mockSelects = (...results: unknown[]) =>
+      results.forEach((result) =>
+        vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder(result))
+      );
 
-    vi.mocked(db.select)
-      .mockReturnValueOnce(createMockQueryBuilder([task]))
-      .mockReturnValueOnce(createMockQueryBuilder([currentColumn]))
-      .mockReturnValueOnce(createMockQueryBuilder(boardColumns));
-    vi.mocked(db.update).mockReturnValueOnce(updateBuilder);
+    const parse = async (intent: Record<string, unknown>, matches: unknown[]) => {
+      mockSelects([boardRow], columnRows, matches);
+      mockIntent(intent);
+      const response = await post('/', { command: 'the command', space: 'work' });
+      return response.json();
+    };
 
-    const response = await app.handle(
-      new Request('http://localhost/command/execute', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          action: 'complete_task',
-          data: { taskRef: 'Fix agenda' },
-          space: 'work'
-        })
-      })
+    it('should name the open task before completing it', async () => {
+      const done = { ...openMatch, task: { ...openMatch.task, id: 'old' }, columnName: 'Done' };
+
+      const suggestion = await parse({ action: 'complete_task', taskRef: 'agenda' }, [
+        done,
+        openMatch
+      ]);
+
+      expect(suggestion).toEqual({
+        action: 'complete_task',
+        data: { taskId: 'task-1', title: 'Fix agenda' },
+        description: 'Complete "Fix agenda" (Engineering → To Do)'
+      });
+    });
+
+    it('should keep the text when no open task matches', async () => {
+      const suggestion = await parse({ action: 'complete_task', taskRef: 'nothing' }, []);
+
+      expect(suggestion).toMatchObject({
+        action: 'create_inbox_item',
+        data: { title: 'the command' }
+      });
+    });
+
+    it("should move a task to a column on the task's own board", async () => {
+      const suggestion = await parse(
+        { action: 'move_task', taskRef: 'agenda', destination: 'in progress' },
+        [openMatch]
+      );
+
+      expect(suggestion).toMatchObject({
+        action: 'move_task',
+        data: { taskId: 'task-1', columnId: 'col-doing' }
+      });
+    });
+
+    it('should treat a move to Done as completing the task', async () => {
+      const suggestion = await parse(
+        { action: 'move_task', taskRef: 'agenda', destination: 'Done' },
+        [openMatch]
+      );
+
+      expect(suggestion.action).toBe('complete_task');
+    });
+
+    it('should complete a task by moving it to the Done column', async () => {
+      const updated = { ...openMatch.task, columnId: 'col-done', dueDate: null };
+      const updateBuilder = createMockUpdateBuilder([updated]);
+      const setSpy = (updateBuilder as unknown as { set: ReturnType<typeof vi.fn> }).set;
+      mockSelects([openMatch], [columnRows[0]], columnRows);
+      vi.mocked(db.update).mockReturnValueOnce(updateBuilder);
+
+      const response = await post('/execute', {
+        action: 'complete_task',
+        data: { taskId: 'task-1' },
+        space: 'work'
+      });
+
+      expect(response.status).toBe(200);
+      expect(setSpy).toHaveBeenCalledWith(expect.objectContaining({ columnId: 'col-done' }));
+      expect(wsManager.broadcastToUser).toHaveBeenCalledWith('user-1', {
+        type: 'task-update',
+        data: { taskId: 'task-1', columnId: 'col-done', action: 'updated' }
+      });
+    });
+
+    it('should complete one occurrence of a recurring task and keep the series', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-24T07:30:00Z'), toFake: ['Date'] });
+      const daily = {
+        ...openMatch.task,
+        dueDate: new Date('2026-12-01T00:00:00Z'),
+        createdAt: new Date('2026-12-01T00:00:00Z'),
+        recurringPattern: 'daily',
+        recurringEndDate: null
+      };
+      const values = createInsertSpy();
+      mockSelects([{ ...openMatch, task: daily }], [{ completedDate: '2026-12-24' }], [], []);
+
+      const response = await post('/execute', {
+        action: 'complete_task',
+        data: { taskId: 'task-1' },
+        space: 'work'
+      });
+      vi.useRealTimers();
+
+      expect(response.status).toBe(200);
+      expect(values).toHaveBeenCalledWith({
+        taskId: 'task-1',
+        completedDate: '2026-12-23',
+        userId: 'user-1'
+      });
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('should say so when the board has no Done column', async () => {
+      mockSelects([openMatch], [columnRows[0]], columnRows.slice(0, 2));
+
+      const response = await post('/execute', {
+        action: 'complete_task',
+        data: { taskId: 'task-1' },
+        space: 'work'
+      });
+
+      expect(response.status).toBe(409);
+      expect((await response.json()).error).toContain('no Done column');
+    });
+  });
+
+  it('should start the focus timer from a command', async () => {
+    const state = { userId: 'user-1', isRunning: true };
+    vi.mocked(db.insert).mockReturnValue(
+      createMockQueryBuilder([state]) as unknown as ReturnType<typeof db.insert>
     );
 
-    const data = await response.json();
+    const response = await post('/execute', { action: 'start_pomodoro', data: {}, space: 'work' });
 
-    expect(response.status).toBe(200);
-    expect(data.success).toBe(true);
-    expect(data.data.columnId).toBe('col-done');
-    expect(setSpy).toHaveBeenCalledWith(
-      expect.objectContaining({
-        columnId: 'col-done'
-      })
-    );
+    expect(await response.json()).toEqual({ success: true, data: state });
+    expect(wsManager.broadcastToUser).toHaveBeenCalledWith('user-1', {
+      type: 'pomodoro-state',
+      data: { event: 'started', state }
+    });
+  });
+
+  it('should reject an action it does not know', async () => {
+    const response = await post('/execute', { action: 'dance', data: {}, space: 'work' });
+
+    expect(response.status).toBe(400);
   });
 });
