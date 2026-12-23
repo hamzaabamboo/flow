@@ -3,13 +3,13 @@ import { Text } from '../ui/text';
 import { AccountRow, NavLinks, ToolRows } from './NavRows';
 import { SIDEBAR_ITEMS } from './navigation';
 import { SpaceSwitch } from './SpaceSwitch';
+import { TimerPopover } from './TimerEntry';
 
 interface SidebarContentProps {
   onOpenCommandBar: () => void;
-  onOpenTimer: () => void;
 }
 
-export function SidebarContent({ onOpenCommandBar, onOpenTimer }: SidebarContentProps) {
+export function SidebarContent({ onOpenCommandBar }: SidebarContentProps) {
   return (
     <VStack gap="2" alignItems="stretch" h="full" py="3" px="2.5" overflowY="auto">
       <HStack gap="2" px="2" pb="1">
@@ -23,7 +23,7 @@ export function SidebarContent({ onOpenCommandBar, onOpenTimer }: SidebarContent
         <NavLinks items={SIDEBAR_ITEMS} />
       </Box>
       <Divider color="border.subtle" />
-      <ToolRows onOpenCommandBar={onOpenCommandBar} onOpenTimer={onOpenTimer} />
+      <ToolRows onOpenCommandBar={onOpenCommandBar} timer={<TimerPopover />} />
       <Divider color="border.subtle" />
       <AccountRow />
     </VStack>

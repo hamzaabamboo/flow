@@ -8,7 +8,9 @@ const SPACES: Array<{ value: Space; label: string }> = [
 ];
 
 const option = css({
+  borderColor: 'transparent',
   borderRadius: 'l2',
+  borderWidth: '1px',
   minH: { base: '11', lg: '7' },
   color: 'fg.muted',
   fontSize: 'sm',
@@ -16,8 +18,7 @@ const option = css({
   cursor: 'pointer',
   _hover: { color: 'fg.default' },
   '&[aria-pressed=true]': {
-    outline: '1px solid',
-    outlineColor: 'border.subtle',
+    borderColor: 'border.subtle',
     color: 'fg.default',
     bg: 'bg.default'
   }

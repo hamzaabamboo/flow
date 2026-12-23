@@ -7,6 +7,7 @@ import { IconButton } from '../ui/icon-button';
 import { Kbd } from '../ui/kbd';
 import { Text } from '../ui/text';
 import { ColorModeToggle } from './ColorModeToggle';
+import { RunningTimerButton } from './TimerEntry';
 
 const NotificationDropdown = lazy(() =>
   import('./NotificationDropdown').then((m) => ({ default: m.NotificationDropdown }))
@@ -15,15 +16,16 @@ const NotificationDropdown = lazy(() =>
 interface TopBarProps {
   onAdd: () => void;
   onOpenCommandBar: () => void;
+  onOpenTimer: () => void;
 }
 
-export function TopBar({ onAdd, onOpenCommandBar }: TopBarProps) {
+export function TopBar({ onAdd, onOpenCommandBar, onOpenTimer }: TopBarProps) {
   const { currentSpace } = useSpace();
 
   return (
     <HStack
       as="header"
-      zIndex="30"
+      zIndex="50"
       position="sticky"
       top="0"
       gap={{ base: '0', lg: '2' }}
@@ -35,14 +37,8 @@ export function TopBar({ onAdd, onOpenCommandBar }: TopBarProps) {
       bg="bg.default"
     >
       <HStack display={{ base: 'flex', lg: 'none' }} gap="2" minW="0">
-        <img src="/logo-no-bg.svg" alt="" width={24} height={24} />
-        <Text fontWeight="semibold">HamFlow</Text>
-        <Text
-          color="colorPalette.text"
-          fontSize="sm"
-          fontWeight="medium"
-          textTransform="capitalize"
-        >
+        <img src="/logo-no-bg.svg" alt="HamFlow" width={24} height={24} />
+        <Text color="colorPalette.text" fontWeight="semibold" textTransform="capitalize">
           {currentSpace}
         </Text>
       </HStack>
@@ -68,6 +64,7 @@ export function TopBar({ onAdd, onOpenCommandBar }: TopBarProps) {
       </Button>
 
       <Box flex="1" />
+      <RunningTimerButton onClick={onOpenTimer} />
 
       <IconButton
         variant="ghost"

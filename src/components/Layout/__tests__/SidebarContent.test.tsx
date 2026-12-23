@@ -12,12 +12,16 @@ vi.mock('../../../contexts/AuthContext', () => ({
   useAuth: () => ({ user: { email: 'owner@example.com' }, logout })
 }));
 
+vi.mock('../../Pomodoro', () => ({
+  useTimer: () => ({ display: '24:10', isRunning: true }),
+  TimerPanel: () => <p>Timer controls</p>
+}));
+
 const setCurrentSpace = vi.fn();
 const spaceContext = { currentSpace: 'work' as const, setCurrentSpace, toggleSpace: vi.fn() };
 
 describe('SidebarContent', () => {
   const onOpenCommandBar = vi.fn();
-  const onOpenTimer = vi.fn();
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -28,7 +32,7 @@ describe('SidebarContent', () => {
     render(
       <QueryClientProvider client={new QueryClient()}>
         <SpaceContext.Provider value={spaceContext}>
-          <SidebarContent onOpenCommandBar={onOpenCommandBar} onOpenTimer={onOpenTimer} />
+          <SidebarContent onOpenCommandBar={onOpenCommandBar} />
         </SpaceContext.Provider>
       </QueryClientProvider>
     );
@@ -61,13 +65,17 @@ describe('SidebarContent', () => {
     expect(setCurrentSpace).toHaveBeenCalledWith('personal');
   });
 
-  it('should open the command bar and the timer, and log out', () => {
+  it('should open the command bar and log out', () => {
     fireEvent.click(screen.getByRole('button', { name: /^Command/ }));
-    fireEvent.click(screen.getByRole('button', { name: /^Timer/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Log out' }));
 
     expect(onOpenCommandBar).toHaveBeenCalledTimes(1);
-    expect(onOpenTimer).toHaveBeenCalledTimes(1);
     expect(logout).toHaveBeenCalledTimes(1);
+  });
+
+  it('should show the remaining time and open the timer beside the sidebar', async () => {
+    fireEvent.click(screen.getByRole('button', { name: 'Timer 24:10' }));
+
+    expect(await screen.findByText('Timer controls')).toBeInTheDocument();
   });
 });

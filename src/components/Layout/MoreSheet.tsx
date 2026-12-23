@@ -5,6 +5,7 @@ import { IconButton } from '../ui/icon-button';
 import { AccountRow, NavLinks, ToolRows } from './NavRows';
 import { MORE_ITEMS } from './navigation';
 import { SpaceSwitch } from './SpaceSwitch';
+import { TimerRow } from './TimerEntry';
 
 interface MoreSheetProps {
   open: boolean;
@@ -42,7 +43,14 @@ export function MoreSheet({ open, onOpenChange, onOpenCommandBar, onOpenTimer }:
             <Divider color="border.subtle" />
             <ToolRows
               onOpenCommandBar={onOpenCommandBar}
-              onOpenTimer={onOpenTimer}
+              timer={
+                <TimerRow
+                  onClick={() => {
+                    close();
+                    onOpenTimer();
+                  }}
+                />
+              }
               onNavigate={close}
             />
             <Divider color="border.subtle" />

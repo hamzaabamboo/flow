@@ -2,12 +2,13 @@ import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
 import { css } from 'styled-system/css';
 import { Box } from 'styled-system/jsx';
 import { useWebSocket } from '../../hooks/useWebSocket';
-import { openTimer } from '../Pomodoro/openTimer';
+import { TimerProvider } from '../Pomodoro';
 import { onOpenQuickAdd } from '../QuickAdd/openQuickAdd';
 import { BottomBar } from './BottomBar';
 import { MoreSheet } from './MoreSheet';
 import { Sidebar } from './Sidebar';
 import { useSpaceColor } from './SpaceColor';
+import { TimerSheet } from './TimerEntry';
 import { TopBar } from './TopBar';
 
 const CommandBar = lazy(() =>
@@ -15,9 +16,6 @@ const CommandBar = lazy(() =>
 );
 const QuickAddDialog = lazy(() =>
   import('../QuickAdd/QuickAddDialog').then((m) => ({ default: m.QuickAddDialog }))
-);
-const PomodoroTimer = lazy(() =>
-  import('../Pomodoro/PomodoroTimer').then((m) => ({ default: m.PomodoroTimer }))
 );
 
 const shell = css({
@@ -27,7 +25,7 @@ const shell = css({
   bg: 'bg.canvas'
 });
 
-type Overlay = 'command' | 'quick-add' | 'more';
+type Overlay = 'command' | 'quick-add' | 'more' | 'timer';
 
 export function AppShell({ children }: { children: ReactNode }) {
   const [overlay, setOverlay] = useState<Overlay | null>(null);
@@ -38,6 +36,7 @@ export function AppShell({ children }: { children: ReactNode }) {
     setOverlay((current) => (isOpen ? name : current === name ? null : current));
   const openCommandBar = () => setOverlay('command');
   const openQuickAdd = () => setOverlay('quick-add');
+  const openTimer = () => setOverlay('timer');
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -57,43 +56,43 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => onOpenQuickAdd(() => setOverlay('quick-add')), []);
 
   return (
-    <div className={shell}>
-      <Sidebar onOpenCommandBar={openCommandBar} onOpenTimer={openTimer} />
+    <TimerProvider>
+      <div className={shell}>
+        <Sidebar onOpenCommandBar={openCommandBar} />
 
-      <Box ml={{ base: '0', lg: '232px' }}>
-        <TopBar onAdd={openQuickAdd} onOpenCommandBar={openCommandBar} />
-        <Box
-          as="main"
-          maxW="1600px"
-          mx="auto"
-          p={{ base: '3', lg: '6' }}
-          pb={{ base: 'calc(var(--bottom-bar-height) + 12px)', lg: '6' }}
-        >
-          {children}
+        <Box ml={{ base: '0', lg: '232px' }}>
+          <TopBar onAdd={openQuickAdd} onOpenCommandBar={openCommandBar} onOpenTimer={openTimer} />
+          <Box
+            as="main"
+            maxW="1600px"
+            mx="auto"
+            p={{ base: '3', lg: '6' }}
+            pb={{ base: 'calc(var(--bottom-bar-height) + 12px)', lg: '6' }}
+          >
+            {children}
+          </Box>
         </Box>
-      </Box>
 
-      <BottomBar
-        isMoreOpen={overlay === 'more'}
-        onAdd={openQuickAdd}
-        onOpenMore={() => setOverlay('more')}
-      />
-      <MoreSheet
-        open={overlay === 'more'}
-        onOpenChange={toggle('more')}
-        onOpenCommandBar={openCommandBar}
-        onOpenTimer={openTimer}
-      />
+        <BottomBar
+          isMoreOpen={overlay === 'more'}
+          onAdd={openQuickAdd}
+          onOpenMore={() => setOverlay('more')}
+        />
+        <MoreSheet
+          open={overlay === 'more'}
+          onOpenChange={toggle('more')}
+          onOpenCommandBar={openCommandBar}
+          onOpenTimer={openTimer}
+        />
 
-      <Suspense fallback={null}>
-        <CommandBar open={overlay === 'command'} onOpenChange={toggle('command')} />
-      </Suspense>
-      <Suspense fallback={null}>
-        <QuickAddDialog open={overlay === 'quick-add'} onOpenChange={toggle('quick-add')} />
-      </Suspense>
-      <Suspense fallback={null}>
-        <PomodoroTimer />
-      </Suspense>
-    </div>
+        <Suspense fallback={null}>
+          <CommandBar open={overlay === 'command'} onOpenChange={toggle('command')} />
+        </Suspense>
+        <Suspense fallback={null}>
+          <QuickAddDialog open={overlay === 'quick-add'} onOpenChange={toggle('quick-add')} />
+        </Suspense>
+        <TimerSheet open={overlay === 'timer'} onOpenChange={toggle('timer')} />
+      </div>
+    </TimerProvider>
   );
 }
