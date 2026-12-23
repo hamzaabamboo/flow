@@ -63,4 +63,5 @@ jobs:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.USERNAME }}
           key: ${{ secrets.PRIVATE_KEY }}
+          command_timeout: 45m # the default of 10m is shorter than a slow start plus a rollback
           script: cd /home/hamweb/hamflow && sh release.sh sha-${{ github.sha }}
