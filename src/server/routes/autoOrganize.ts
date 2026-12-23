@@ -5,6 +5,7 @@ import { boards, columns, tasks } from '../../../drizzle/schema';
 import { autoOrganizer, AutoOrganizeOutputSchema } from '../../mastra/agents/autoOrganizer';
 import { getJstDateComponents } from '../../shared/utils/timezone';
 import type { AutoOrganizeResponse, SuggestionDetails } from '../../shared/types/autoOrganize';
+import { limitAiUse } from '../utils/ai-limit';
 import { getTaskCompletionState } from '../utils/taskCompletion';
 import type { z } from 'zod';
 
@@ -350,6 +351,7 @@ Focus on changes that will have the most positive impact on productivity.`;
       }
     },
     {
+      beforeHandle: limitAiUse,
       body: t.Object({
         space: t.Union([t.Literal('work'), t.Literal('personal')]),
         boardId: t.Optional(t.String()),

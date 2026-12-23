@@ -23,6 +23,7 @@ import {
   splitCaptureText,
   type CaptureDetails
 } from '../utils/capture';
+import { limitAiUse } from '../utils/ai-limit';
 import { errorResponse, HTTPError } from '../utils/errors';
 import { stripCodeFence } from '../utils/model-json';
 import { verifyColumnOwnership } from '../utils/ownership';
@@ -177,6 +178,7 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
       }
     },
     {
+      beforeHandle: limitAiUse,
       body: t.Object({
         command: t.String(),
         space: t.String(),

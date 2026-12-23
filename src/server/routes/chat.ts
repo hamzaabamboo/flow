@@ -9,6 +9,7 @@ import {
 } from '../services/chat-context';
 import { loadCommandBoards } from '../services/command-context';
 import { suggestAction, type SuggestedAction } from '../services/command-suggestion';
+import { limitAiUse } from '../utils/ai-limit';
 import { errorResponse } from '../utils/errors';
 
 const ANSWER_TIMEOUT_MS = 20_000;
@@ -74,6 +75,7 @@ export const chatRoutes = new Elysia({ prefix: '/chat' }).use(withAuth()).post(
     return { reply, suggestion: suggested } satisfies ChatReply;
   },
   {
+    beforeHandle: limitAiUse,
     body: t.Object({
       message: t.String({ minLength: 1, maxLength: TEXT_LIMIT, pattern: '\\S' }),
       space: t.Union([t.Literal('work'), t.Literal('personal')]),
