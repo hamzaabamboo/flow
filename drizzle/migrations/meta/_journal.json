@@ -78,6 +78,13 @@
       "when": 1797907800000,
       "tag": "0010_recurrence_exceptions",
       "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798042144073,
+      "tag": "0011_account_link_and_completion",
+      "breakpoints": true
     }
   ]
 }

@@ -21,6 +21,7 @@ export const users = pgTable('users', {
   id: uuid('id').primaryKey().defaultRandom(),
   email: varchar('email', { length: 255 }).notNull().unique(),
   name: varchar('name', { length: 255 }),
+  oidcSubject: varchar('oidc_subject', { length: 255 }).unique(), // HamAuth account ID, survives email changes
   settings: jsonb('settings')
     .$type<{
       eveningSummaryEnabled?: boolean;
@@ -101,9 +102,10 @@ export const tasks = pgTable('tasks', {
   recurringPattern: varchar('recurring_pattern', { length: 100 }), // 'daily', 'weekly', 'monthly', 'custom:cron'
   recurringEndDate: timestamp('recurring_end_date'), // When to stop recurring (optional)
   parentTaskId: uuid('parent_task_id').references((): AnyPgColumn => tasks.id, {
-    onDelete: 'cascade'
+    onDelete: 'set null'
   }),
   reminderMinutesBefore: integer('reminder_minutes_before'), // Task-level override (NULL = use board default)
+  completedAt: timestamp('completed_at'), // When the task entered a Done column (NULL = open)
   metadata: jsonb('metadata')
     .$type<{
       link?: string;
@@ -203,7 +205,7 @@ export const pomodoroSessions = pgTable('pomodoro_sessions', {
   userId: uuid('user_id')
     .references(() => users.id)
     .notNull(),
-  taskId: uuid('task_id').references(() => tasks.id),
+  taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
   duration: integer('duration').notNull(), // in minutes
   type: varchar('type', { length: 50 }), // 'focus', 'break', 'long_break'
   startTime: timestamp('start_time').notNull(),
@@ -223,7 +225,7 @@ export const pomodoroActiveState = pgTable('pomodoro_active_state', {
   isRunning: boolean('is_running').notNull().default(false),
   startTime: timestamp('start_time'), // when timer was started (for drift correction)
   completedSessions: integer('completed_sessions').notNull().default(0),
-  taskId: uuid('task_id').references(() => tasks.id),
+  taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
   taskTitle: text('task_title'),
   updatedAt: timestamp('updated_at').defaultNow().notNull()
 });
