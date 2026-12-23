@@ -1,20 +1,30 @@
-export async function showBrowserNotification(title: string, body: string, tag: string) {
+interface BrowserNotificationOptions {
+  requireInteraction?: boolean;
+}
+
+export async function showBrowserNotification(
+  title: string,
+  body: string,
+  tag: string,
+  { requireInteraction = false }: BrowserNotificationOptions = {}
+) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;
 
-  const options: NotificationOptions = { body, tag, icon: '/pwa-192x192.png' };
+  const options: NotificationOptions = { body, tag, icon: '/pwa-192x192.png', requireInteraction };
 
   try {
-    const registration =
-      'serviceWorker' in navigator ? await navigator.serviceWorker.getRegistration() : undefined;
-
-    if (registration?.active) {
-      await registration.showNotification(title, options);
-      return;
-    }
-
     const notification = new Notification(title, options);
-    void notification;
-  } catch (error) {
-    console.warn('Notification failed:', error);
+    notification.addEventListener('click', () => {
+      window.focus();
+      notification.close();
+    });
+  } catch {
+    // Android allows notifications from the service worker only
+    try {
+      const registration = await navigator.serviceWorker.getRegistration();
+      await registration?.showNotification(title, options);
+    } catch (error) {
+      console.warn('Notification failed:', error);
+    }
   }
 }

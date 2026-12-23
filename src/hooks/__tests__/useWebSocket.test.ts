@@ -107,7 +107,9 @@ describe('useWebSocket', () => {
   });
 
   it('should show reminders as a toast and a notification', async () => {
-    const notification = vi.fn();
+    const notification = vi.fn(function (this: EventTarget) {
+      return Object.assign(new EventTarget(), { close: vi.fn() });
+    });
     const toast = vi.fn();
     vi.stubGlobal('Notification', Object.assign(notification, { permission: 'granted' }));
     setGlobalToast(toast);
@@ -119,7 +121,7 @@ describe('useWebSocket', () => {
     await vi.waitFor(() =>
       expect(notification).toHaveBeenCalledWith(
         '⏰ HamFlow Reminder',
-        expect.objectContaining({ body: 'Test reminder' })
+        expect.objectContaining({ body: 'Test reminder', requireInteraction: true })
       )
     );
   });

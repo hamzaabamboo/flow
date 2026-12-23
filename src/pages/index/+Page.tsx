@@ -84,7 +84,7 @@ export default function AgendaPage() {
           <VStack gap="4" alignItems="stretch" minW="0">
             {events.isLoading ? (
               <AgendaLoading title={sectionTitle} />
-            ) : events.isError ? (
+            ) : events.isLoadingError ? (
               <AgendaLoadError title={sectionTitle} onRetry={() => void events.refetch()} />
             ) : (
               <>
@@ -114,7 +114,7 @@ export default function AgendaPage() {
             <HabitsCard
               habits={habits.data}
               isLoading={habits.isLoading}
-              isError={habits.isError}
+              isError={habits.isLoadingError}
               onToggleHabit={(habit) =>
                 actions.toggleHabits.mutate([
                   { habitId: habit.id, date: selectedDate, completed: !habit.completedToday }
@@ -135,7 +135,7 @@ export default function AgendaPage() {
         </Grid>
       ) : events.isLoading ? (
         <AgendaLoading title={sectionTitle} />
-      ) : events.isError ? (
+      ) : events.isLoadingError ? (
         <AgendaLoadError title={sectionTitle} onRetry={() => void events.refetch()} />
       ) : (
         <>
@@ -160,7 +160,7 @@ export default function AgendaPage() {
           <AgendaSidebar
             habits={habits.data}
             isLoadingHabits={habits.isLoading}
-            isErrorHabits={habits.isError}
+            isErrorHabits={habits.isLoadingError}
             stats={stats}
           />
         </>

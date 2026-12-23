@@ -185,12 +185,12 @@ describe('AgendaPage', () => {
 
   it('should undo a completed task from the message, for one date of a repeating task too', async () => {
     const user = userEvent.setup();
-    showEvents([event('e1', 'Task 1', `${today}T23:58:00+09:00`), weekly]);
+    showEvents([event('e1', 'Task 1', `${today}T23:58:00+09:00`, { columnId: 'waiting' }), weekly]);
     renderWithProviders(<AgendaPage />);
 
     await user.click(await screen.findByLabelText('Complete task: Task 1'));
     await user.click(await screen.findByRole('button', { name: 'Undo' }));
-    await waitFor(() => expect(patch).toHaveBeenLastCalledWith('e1', { completed: false }));
+    await waitFor(() => expect(patch).toHaveBeenLastCalledWith('e1', { columnId: 'waiting' }));
     await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
 
     await user.click(await screen.findByLabelText('Complete task: Take out trash'));
@@ -202,6 +202,26 @@ describe('AgendaPage', () => {
       })
     );
     expect(patch).toHaveBeenCalledTimes(4);
+  });
+
+  it('should say so when a task cannot be opened without a connection', async () => {
+    const user = userEvent.setup();
+    getTask.mockImplementation(() => Promise.reject(new TypeError('Failed to fetch')));
+    renderWithProviders(<AgendaPage />);
+    await user.click(await screen.findByText('Task 1'));
+    expect(await screen.findByText('Failed to open task')).toBeInTheDocument();
+  });
+
+  it('should keep the list when a later refresh fails', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<AgendaPage />);
+    const checkbox = await screen.findByLabelText('Complete task: Task 1');
+    const failing = vi.fn(() => Promise.resolve(new Response('', { status: 502 })));
+    vi.stubGlobal('fetch', failing);
+    await user.click(checkbox);
+    await waitFor(() => expect(failing).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByText('Overdue Task')).toBeInTheDocument());
+    expect(screen.queryByText(/could not be loaded/)).toBeNull();
   });
 
   it('should say so when a task could not be saved', async () => {

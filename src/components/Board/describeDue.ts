@@ -29,7 +29,9 @@ export function describeDue(event: CalendarEvent, now: Date): { text: string; to
   });
 
   return {
-    text: [date, formatEventTime(event), distance].filter(Boolean).join(' · '),
+    text: [[date, formatEventTime(event)].filter(Boolean).join(' '), distance]
+      .filter(Boolean)
+      .join(' · '),
     tone: isLate ? 'late' : distance === 'Today' ? 'today' : 'plain'
   };
 }

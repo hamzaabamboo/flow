@@ -56,7 +56,7 @@ export function QuickCommands({ recent, onRun }: QuickCommandsProps) {
           <CommandList commands={recent.slice(0, RECENT_LIMIT)} color="fg.muted" onRun={onRun} />
         </>
       )}
-      <Text mt="2" color="fg.subtle" fontSize="xs">
+      <Text mt="2" color="fg.muted" fontSize="xs">
         Tip: Press ↑↓ to navigate history • Esc to close
       </Text>
     </VStack>

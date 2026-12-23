@@ -48,7 +48,7 @@ export function SuggestionPanel({
             {sessionCommands.map((command, index) => (
               <React.Fragment key={sessionCommands.slice(0, index + 1).join('\n')}>
                 {index > 0 && (
-                  <Text fontSize="xs" color="fg.subtle">
+                  <Text fontSize="xs" color="fg.muted">
                     →
                   </Text>
                 )}
@@ -101,7 +101,7 @@ export function SuggestionPanel({
             </Button>
           </HStack>
         </HStack>
-        <Text color="fg.subtle" fontSize="xs" textAlign="center" pt="1">
+        <Text color="fg.muted" fontSize="xs" textAlign="center" pt="1">
           💡 Tip: Type follow-up commands like "today", "high priority", or "add to Engineering
           board" to refine this task
         </Text>

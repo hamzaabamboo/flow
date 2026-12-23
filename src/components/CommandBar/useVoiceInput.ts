@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useToaster } from '../../contexts/ToasterContext';
 
 type SpeechRecognitionConstructor = new () => SpeechRecognition;
@@ -18,6 +18,8 @@ export function useVoiceInput(onTranscript: (transcript: string) => void) {
     recognitionRef.current = null;
     setIsListening(false);
   }, []);
+
+  useEffect(() => cancel, [cancel]);
 
   const toggle = () => {
     if (recognitionRef.current) {

@@ -23,9 +23,9 @@ export function LinkifiedText({ children, ...textProps }: LinkifiedTextProps) {
               target="_blank"
               rel="noopener noreferrer"
               onClick={(e) => e.stopPropagation()}
-              color="colorPalette.default"
+              color="colorPalette.11"
               textDecoration="underline"
-              _hover={{ color: 'colorPalette.emphasized' }}
+              _hover={{ color: 'colorPalette.12' }}
             >
               {part}
             </Link>

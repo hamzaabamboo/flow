@@ -29,7 +29,7 @@ const Chip = styled('span', {
   variants: {
     kind: {
       plain: {},
-      secured: { color: 'green.11', bg: 'green.3' },
+      secured: { color: 'green.12', bg: 'green.3' },
       provisional: {
         borderColor: 'border.default',
         borderStyle: 'dashed',

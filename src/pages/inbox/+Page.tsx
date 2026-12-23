@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, Trash2 } from 'lucide-react';
 import { navigate } from 'vike/client/router';
@@ -30,10 +30,16 @@ export default function InboxPage() {
   const [pendingItems, setPendingItems] = useState<string[]>([]);
   const [selectedColumn, setSelectedColumn] = useState<string>('');
 
+  useEffect(() => {
+    setSelectedItems(new Set());
+    setPendingItems([]);
+    setShowDestinationModal(false);
+  }, [currentSpace]);
+
   const {
     data: items = [],
     isLoading,
-    isError,
+    isLoadingError,
     refetch
   } = useQuery<InboxEntry[]>({
     queryKey: ['inbox', currentSpace],
@@ -166,7 +172,7 @@ export default function InboxPage() {
       );
     }
 
-    if (isError) {
+    if (isLoadingError) {
       return (
         <VStack gap="3" py="8" px="4" textAlign="center">
           <Text role="alert">Could not load your inbox.</Text>

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from 'react';
+import { COMMAND_HISTORY_KEY } from '../../utils/offline-cache';
 
-const STORAGE_KEY = 'commandHistory';
 const HISTORY_LIMIT = 20;
 
 export function useCommandHistory() {
@@ -9,10 +9,10 @@ export function useCommandHistory() {
 
   useEffect(() => {
     try {
-      const saved: unknown = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '[]');
+      const saved: unknown = JSON.parse(localStorage.getItem(COMMAND_HISTORY_KEY) ?? '[]');
       if (Array.isArray(saved)) setCommands(saved);
     } catch {
-      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(COMMAND_HISTORY_KEY);
     }
   }, []);
 
@@ -25,7 +25,7 @@ export function useCommandHistory() {
       HISTORY_LIMIT
     );
     setCommands(next);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
+    localStorage.setItem(COMMAND_HISTORY_KEY, JSON.stringify(next));
   };
 
   const step = (offset: 1 | -1): string | null => {

@@ -30,7 +30,8 @@ export type InboxEntry = InboxItem & {
 const SOURCES: Record<string, { label: string; icon: typeof FileText }> = {
   command: { label: 'Command', icon: MessageCircle },
   hambot: { label: 'HamBot', icon: Bot },
-  email: { label: 'Email', icon: Mail }
+  email: { label: 'Email', icon: Mail },
+  manual: { label: 'Added by hand', icon: FileText }
 };
 
 const formatDay = (value: string) =>

@@ -42,7 +42,7 @@ export default function HabitsPage() {
   const {
     data: habits = [],
     isLoading,
-    isError,
+    isLoadingError,
     refetch
   } = useQuery({
     queryKey: ['habits', currentSpace],
@@ -122,7 +122,7 @@ export default function HabitsPage() {
 
   const renderHabits = () => {
     if (isLoading) return <PageLoading label="Loading habits..." />;
-    if (isError) {
+    if (isLoadingError) {
       return <PageLoadError message="Could not load your habits." onRetry={() => void refetch()} />;
     }
     if (habits.length === 0) {

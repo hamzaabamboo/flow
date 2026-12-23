@@ -337,7 +337,7 @@ export function SuggestionRow({
 
           {/* Confidence Score */}
           <HStack gap="2" alignItems="center">
-            <Text fontSize="xs" color="fg.subtle">
+            <Text fontSize="xs" color="fg.muted">
               Confidence:
             </Text>
             <Box

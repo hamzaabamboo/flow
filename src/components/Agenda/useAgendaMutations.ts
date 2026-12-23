@@ -20,6 +20,10 @@ export interface MovedEvent {
   dueDate: Date;
 }
 
+interface ToggledEvent extends CalendarEvent {
+  returnToColumnId?: string;
+}
+
 interface SeriesChange {
   event: CalendarEvent;
   values: TaskFormValues;
@@ -55,11 +59,15 @@ export function useAgendaMutations() {
   const settle = { onError: showError, onSettled: refresh };
 
   const toggleTask = useMutation({
-    mutationFn: async (event: CalendarEvent) => {
-      const { error } = await api.api.tasks({ id: event.id }).patch({
-        completed: !isTaskCompleted(event),
-        ...(event.instanceDate && { instanceDate: event.instanceDate })
-      });
+    mutationFn: async (event: ToggledEvent) => {
+      const { error } = await api.api.tasks({ id: event.id }).patch(
+        event.returnToColumnId
+          ? { columnId: event.returnToColumnId }
+          : {
+              completed: !isTaskCompleted(event),
+              ...(event.instanceDate && { instanceDate: event.instanceDate })
+            }
+      );
       if (error) throw new Error(`Failed to update "${event.title}"`);
     },
     onMutate: async (event) => {
@@ -87,7 +95,12 @@ export function useAgendaMutations() {
       type: 'success',
       action: {
         label: 'Undo',
-        onClick: () => toggleTask.mutate({ ...event, completed: true })
+        onClick: () =>
+          toggleTask.mutate({
+            ...event,
+            completed: true,
+            returnToColumnId: event.recurringPattern ? undefined : event.columnId
+          })
       }
     });
   }

@@ -10,11 +10,11 @@ describe('describeDue', () => {
   it.each([
     [undefined, 'No date', 'plain'],
     ['2026-12-12T00:00:00+09:00', 'Sat, Dec 12 · 12d\u00a0overdue', 'late'],
-    ['2026-12-24T09:00:00+09:00', 'Thu, Dec 24 · 09:00 · Overdue', 'late'],
+    ['2026-12-24T09:00:00+09:00', 'Thu, Dec 24 09:00 · Overdue', 'late'],
     ['2026-12-24T00:00:00+09:00', 'Thu, Dec 24 · Today', 'today'],
-    ['2026-12-24T15:00:00+09:00', 'Thu, Dec 24 · 15:00 · Today', 'today'],
-    ['2026-12-25T00:30:00+09:00', 'Fri, Dec 25 · 00:30 · Tomorrow', 'plain'],
-    ['2027-01-02T23:00:00+09:00', 'Sat, Jan 2 · 23:00 · in\u00a09d', 'plain']
+    ['2026-12-24T15:00:00+09:00', 'Thu, Dec 24 15:00 · Today', 'today'],
+    ['2026-12-25T00:30:00+09:00', 'Fri, Dec 25 00:30 · Tomorrow', 'plain'],
+    ['2027-01-02T23:00:00+09:00', 'Sat, Jan 2 23:00 · in\u00a09d', 'plain']
   ])('should describe %s', (dueDate, text, tone) => {
     expect(due(dueDate)).toEqual({ text, tone });
   });
@@ -25,7 +25,7 @@ describe('describeDue', () => {
       tone: 'plain'
     });
     expect(due('2026-12-12T18:00:00+09:00', { labels: ['event', 'status:not_going'] })).toEqual({
-      text: 'Sat, Dec 12 · 18:00',
+      text: 'Sat, Dec 12 18:00',
       tone: 'plain'
     });
   });

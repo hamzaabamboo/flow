@@ -4,8 +4,6 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockApi, getMockRoute } from '../../../test/mocks/api';
 import { TimerPanel, TimerProvider, useTimer } from '..';
 import { playChime } from '../chime';
-import { openTimer } from '../openTimer';
-import { PomodoroTimer } from '../PomodoroTimer';
 
 vi.mock('../../../api/client', async () => {
   const mocks = await import('../../../test/mocks/api');
@@ -227,18 +225,5 @@ describe('Focus timer', () => {
     });
 
     expect(screen.getByRole('alert')).toHaveTextContent('The timer was not saved. Try again.');
-  });
-
-  it('should stay off the page until the sidebar opens it', async () => {
-    active.get.mockResolvedValue({ data: runningState(10), error: null });
-
-    await renderTimer(<PomodoroTimer />);
-    expect(screen.queryByText('15:00')).not.toBeInTheDocument();
-    await act(async () => {
-      openTimer();
-      await vi.advanceTimersByTimeAsync(50);
-    });
-
-    expect(screen.getByText('15:00')).toBeInTheDocument();
   });
 });

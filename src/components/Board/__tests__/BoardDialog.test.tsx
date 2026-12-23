@@ -1,4 +1,5 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { useState } from 'react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -154,6 +155,34 @@ describe('BoardDialog', () => {
       'Board updated successfully',
       expect.any(Object)
     );
+  });
+
+  it('should keep typed text when the board changes in the background', async () => {
+    const user = userEvent.setup();
+    const board: Board = {
+      id: 'b1',
+      name: 'Existing Board',
+      description: '',
+      space: 'work',
+      columnOrder: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+    const Harness = () => {
+      const [shown, setShown] = useState(board);
+      return (
+        <>
+          <button onClick={() => setShown({ ...board, updatedAt: '2030-01-01T00:00:00Z' })}>
+            Change elsewhere
+          </button>
+          <BoardDialog open={true} onOpenChange={onOpenChange} board={shown} />
+        </>
+      );
+    };
+    renderWithProviders(<Harness />);
+    await user.type(screen.getByDisplayValue('Existing Board'), ' renamed');
+    fireEvent.click(screen.getByText('Change elsewhere'));
+    expect(screen.getByDisplayValue('Existing Board renamed')).toBeInTheDocument();
   });
 
   it('should handle board deletion', async () => {

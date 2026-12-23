@@ -40,13 +40,14 @@ export function useTaskEditor(actions: ReturnType<typeof useAgendaMutations>) {
   const saved = { onSuccess: close };
 
   const editTask = async (event: CalendarEvent) => {
-    const { data, error } = await api.api.tasks({ id: event.id }).get();
-    if (error || !data || 'error' in data) {
+    try {
+      const { data, error } = await api.api.tasks({ id: event.id }).get();
+      if (error || !data || 'error' in data) throw new Error('Task could not be read');
+      show({ event, task: { ...data, dueDate: toIso(event.dueDate) } as unknown as EditedTask });
+    } catch (error) {
+      console.error('Failed to open task:', error);
       toast?.('Failed to open task', { type: 'error' });
-      return;
     }
-    const task = { ...data, dueDate: toIso(event.dueDate) } as unknown as EditedTask;
-    show({ event, task });
   };
 
   const createCopy = ({ title, description, dueDate, priority }: CalendarEvent) =>
@@ -95,6 +96,10 @@ export function useTaskEditor(actions: ReturnType<typeof useAgendaMutations>) {
       onOpenChange: (isOpen: boolean) => (isOpen ? setOpen(true) : close()),
       mode: draft.event ? ('edit' as const) : ('create' as const),
       task: draft.task,
+      isSaving:
+        actions.createTask.isPending ||
+        actions.updateTask.isPending ||
+        actions.changeLaterDates.isPending,
       onSubmit: submit
     },
     moveDialog: {

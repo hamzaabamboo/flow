@@ -100,6 +100,11 @@ export default defineConfig({
         colors: {
           'space.work': { value: '{colors.work.500}' },
           'space.personal': { value: '{colors.personal.500}' },
+          // White text on blue.9 stays under 4.5:1
+          blue: {
+            default: { value: '{colors.blue.light.11}' },
+            emphasized: { value: '#0b64b3' }
+          },
           // Add semantic tokens for colors
           red: {
             ...red.semanticTokens

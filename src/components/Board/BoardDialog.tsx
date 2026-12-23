@@ -46,7 +46,8 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
       }
       setTimeout(() => inputRef.current?.focus(), 100);
     }
-  }, [open, board]);
+    // oxlint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, board?.id]);
 
   const createBoard = useMutation({
     mutationFn: async () => {

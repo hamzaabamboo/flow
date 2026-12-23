@@ -6,13 +6,19 @@ describe('clearOfflineCopies', () => {
     vi.unstubAllGlobals();
   });
 
-  it('should delete the stored pages and answers', async () => {
+  it('should delete the stored pages, answers and typed history', async () => {
+    localStorage.setItem('hamflow-chat', '{}');
+    localStorage.setItem('commandHistory', '[]');
+    localStorage.setItem('theme', 'dark');
     const remove = vi.fn().mockResolvedValue(true);
     vi.stubGlobal('caches', { delete: remove });
 
     await clearOfflineCopies();
 
     expect(remove.mock.calls).toEqual([['pages'], ['api-cache']]);
+    expect(localStorage.getItem('hamflow-chat')).toBeNull();
+    expect(localStorage.getItem('commandHistory')).toBeNull();
+    expect(localStorage.getItem('theme')).toBe('dark');
   });
 
   it('should not throw when the browser refuses', async () => {

@@ -92,7 +92,7 @@ export function Countdown({ targetDate, size = 'sm', showIcon = true }: Countdow
     <HStack gap="1" alignItems="center">
       {icon}
       <Text
-        color={timeLeft.isOverdue ? 'red.default' : isUrgent ? 'orange.default' : 'fg.muted'}
+        color={timeLeft.isOverdue ? 'red.11' : isUrgent ? 'orange.11' : 'fg.muted'}
         fontSize="xs"
         fontWeight={isUrgent ? 'semibold' : 'normal'}
       >

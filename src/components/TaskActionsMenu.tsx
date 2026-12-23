@@ -113,7 +113,7 @@ export function TaskActionsMenu<T extends TaskLike = TaskLike>({
                       onDelete(task);
                     }}
                     gap="2"
-                    color="red.default"
+                    color="red.11"
                   >
                     <Trash2 width="16" height="16" />
                     <Menu.ItemText>Delete</Menu.ItemText>

@@ -39,7 +39,7 @@ export function ChatMessages({
     <Box ref={listRef} flex="1" minH="0" overflowY="auto">
       <VStack role="log" aria-label="Conversation" gap="4" alignItems="stretch" py="2">
         {messages.length === 0 && (
-          <Text py="8" color="fg.muted" textAlign="center">
+          <Text py="8" color="fg.muted" textAlign="center" textWrap="balance">
             Ask about your {space} tasks, or say what to add, move or complete. Nothing changes
             until you confirm it.
           </Text>

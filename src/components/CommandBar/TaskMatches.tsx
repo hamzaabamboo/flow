@@ -60,7 +60,7 @@ export function TaskMatches({ text, onOpen }: TaskMatchesProps) {
           <HStack gap="2" minW="0">
             <Search width="14" height="14" />
             <Text truncate>{title}</Text>
-            <Text flexShrink="0" color="fg.subtle" fontSize="xs">
+            <Text flexShrink="0" color="fg.muted" fontSize="xs">
               {[boardName, columnName].filter(Boolean).join(' → ')}
             </Text>
           </HStack>

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import type { Space } from '../../contexts/SpaceContext';
 import { describeAiError } from '../../utils/ai-error';
+import { CHAT_KEY } from '../../utils/offline-cache';
 import type { CommandSuggestion } from '../CommandBar/commandActions';
 
 export type SuggestionStatus = 'open' | 'confirmed' | 'dismissed';
@@ -16,7 +17,6 @@ export interface ChatMessage {
 
 type Conversations = Record<Space, ChatMessage[]>;
 
-const STORAGE_KEY = 'hamflow-chat';
 const SAVED_LIMIT = 100;
 const HISTORY_LIMIT = 20;
 const TEXT_LIMIT = 4000;
@@ -31,13 +31,13 @@ const OUTCOMES: Record<SuggestionStatus, string> = {
 
 function readSaved(): Conversations {
   try {
-    const saved = JSON.parse(localStorage.getItem(STORAGE_KEY) ?? '{}') as Partial<Conversations>;
+    const saved = JSON.parse(localStorage.getItem(CHAT_KEY) ?? '{}') as Partial<Conversations>;
     return {
       work: Array.isArray(saved.work) ? saved.work : [],
       personal: Array.isArray(saved.personal) ? saved.personal : []
     };
   } catch {
-    localStorage.removeItem(STORAGE_KEY);
+    localStorage.removeItem(CHAT_KEY);
     return NO_CONVERSATIONS;
   }
 }
@@ -58,7 +58,7 @@ export function useChat(space: Space) {
 
   useEffect(() => {
     if (conversations === NO_CONVERSATIONS) return;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(conversations));
+    localStorage.setItem(CHAT_KEY, JSON.stringify(conversations));
   }, [conversations]);
 
   const update = (change: (current: ChatMessage[]) => ChatMessage[]) =>

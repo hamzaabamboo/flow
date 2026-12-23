@@ -4,6 +4,7 @@ import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import InboxPage from '../inbox/+Page';
+import { useSpace } from '../../contexts/SpaceContext';
 
 // oxlint-disable-next-line no-unassigned-import
 import '@testing-library/jest-dom';
@@ -162,6 +163,27 @@ describe('InboxPage Integration', () => {
 
     expect(screen.getByText('Move to board (1)')).toBeInTheDocument();
     expect(screen.getByText('Delete (1)')).toBeInTheDocument();
+  });
+
+  it('should drop the selection when the space changes', async () => {
+    const user = userEvent.setup();
+    mockInboxGet.mockResolvedValue({
+      data: [
+        { id: 'i1', title: 'Inbox Item 1', source: 'command', createdAt: new Date().toISOString() }
+      ],
+      error: null
+    });
+    const { rerender } = render(<InboxPage />, { wrapper });
+    await user.click((await screen.findAllByRole('checkbox'))[0]);
+    expect(screen.getByRole('button', { name: /Delete \(1\)/ })).toBeInTheDocument();
+
+    vi.mocked(useSpace).mockReturnValue({ currentSpace: 'personal' } as ReturnType<
+      typeof useSpace
+    >);
+    rerender(<InboxPage />);
+
+    expect(screen.queryByRole('button', { name: /Delete \(1\)/ })).toBeNull();
+    vi.mocked(useSpace).mockReturnValue({ currentSpace: 'work' } as ReturnType<typeof useSpace>);
   });
 
   it('should delete items', async () => {
