@@ -1,9 +1,10 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import SettingsPage from '../settings/+Page';
 import { SpaceContext, SpaceContextType } from '../../contexts/SpaceContext';
+import { ColorModeProvider } from '../../contexts/ColorModeContext';
 import { ToasterContext } from '../../contexts/ToasterContext';
 import { api } from '../../api/client';
 import { asMock } from '../../test/mocks/api';
@@ -83,14 +84,16 @@ const renderWithProviders = (ui: React.ReactElement) => {
   return render(
     <QueryClientProvider client={queryClient}>
       <SpaceContext.Provider value={mockSpaceContext}>
-        <ToasterContext.Provider value={mockToasterContext}>{ui}</ToasterContext.Provider>
+        <ColorModeProvider>
+          <ToasterContext.Provider value={mockToasterContext}>{ui}</ToasterContext.Provider>
+        </ColorModeProvider>
       </SpaceContext.Provider>
     </QueryClientProvider>
   );
 };
 
 const mockSettings = {
-  theme: 'auto',
+  theme: 'light',
   defaultSpace: 'work',
   pomodoroSettings: {
     workDuration: 25,
@@ -121,6 +124,7 @@ describe('SettingsPage', () => {
   beforeEach(() => {
     vi.clearAllMocks();
     queryClient.clear();
+    localStorage.clear();
 
     // Default mock responses
     asMock(api.api.settings.get).mockResolvedValue({ data: mockSettings, error: null });
@@ -352,5 +356,77 @@ describe('SettingsPage', () => {
     await user.click(resetBtn);
 
     expect(urlInput).toHaveValue(mockSettings.outlineApiUrl);
+  });
+
+  it('should keep the Outline fields filled when the page is opened again', async () => {
+    const first = renderWithProviders(<SettingsPage />);
+    await screen.findByText('Outline Integration');
+    first.unmount();
+
+    renderWithProviders(<SettingsPage />);
+
+    expect(screen.getByLabelText('Outline API URL')).toHaveValue(mockSettings.outlineApiUrl);
+    expect(screen.getByLabelText('API Key')).toHaveValue(mockSettings.outlineApiKey);
+  });
+
+  it('should name what was copied', async () => {
+    const user = userEvent.setup();
+    mockApiTokensPost.mockResolvedValue({ data: { token: 'new-test-token' }, error: null });
+    renderWithProviders(<SettingsPage />);
+    await screen.findByText('API Tokens');
+
+    await user.click(screen.getByRole('button', { name: /Create Token/i }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Token Name'), 'Raycast');
+    await user.click(within(dialog).getByRole('button', { name: 'Create Token' }));
+    const token = await screen.findByDisplayValue('new-test-token');
+    await user.click(within(token.parentElement!).getByText('Copy'));
+
+    expect(await navigator.clipboard.readText()).toBe('new-test-token');
+    expect(mockToasterContext.toast).toHaveBeenCalledWith(
+      'API token copied to clipboard',
+      expect.anything()
+    );
+  });
+
+  it('should show and change the theme this device uses', async () => {
+    const user = userEvent.setup();
+    localStorage.setItem('color-mode', '"dark"');
+    renderWithProviders(<SettingsPage />);
+
+    expect(await screen.findByRole('button', { name: 'Dark' })).toHaveAttribute(
+      'aria-pressed',
+      'true'
+    );
+    await user.click(screen.getByRole('button', { name: 'Light' }));
+
+    expect(screen.getByRole('button', { name: 'Light' })).toHaveAttribute('aria-pressed', 'true');
+    expect(localStorage.getItem('color-mode')).toBe('"light"');
+  });
+
+  it('should list only the shortcuts the app handles', async () => {
+    renderWithProviders(<SettingsPage />);
+    await screen.findByText('Keyboard Shortcuts');
+
+    expect(screen.getByText('⌘K or Ctrl+K')).toBeInTheDocument();
+    expect(screen.getByText('Ctrl+N')).toBeInTheDocument();
+    expect(screen.queryByText('⌘⇧A')).not.toBeInTheDocument();
+    expect(screen.queryByText('⌘/')).not.toBeInTheDocument();
+  });
+
+  it('should load the saved settings again when a change could not be saved', async () => {
+    const user = userEvent.setup();
+    asMock(api.api.settings.patch).mockResolvedValue({ data: null, error: { status: 500 } });
+    asMock(api.api.settings.get).mockImplementation(async () => ({
+      data: structuredClone(mockSettings),
+      error: null
+    }));
+    renderWithProviders(<SettingsPage />);
+    await screen.findByText('Daily Summaries (HamBot)');
+
+    await user.click(screen.getAllByRole('checkbox')[4]);
+
+    await waitFor(() => expect(api.api.settings.get).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(screen.getAllByRole('checkbox')[4]).toBeChecked());
   });
 });
