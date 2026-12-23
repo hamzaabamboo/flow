@@ -98,6 +98,11 @@ describe('BoardsPage', () => {
     expect(screen.getByText('1 open task')).toBeInTheDocument();
     expect(screen.getByText('12 open tasks')).toBeInTheDocument();
     expect(screen.getByText(/Last activity Dec 24/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Project Alpha/ })).toHaveAttribute(
+      'href',
+      '/board/b1'
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Boards' })).toBeInTheDocument();
   });
 
   it('should not claim there are no boards when loading fails', async () => {

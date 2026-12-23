@@ -7,9 +7,10 @@ import { Button } from '../../components/ui/button';
 import * as Card from '../../components/ui/styled/card';
 import { Text } from '../../components/ui/text';
 import { BoardDialog } from '../../components/Board/BoardDialog';
-import { VStack, HStack, Box } from 'styled-system/jsx';
+import { VStack, HStack, Box, Flex } from 'styled-system/jsx';
 import type { Board } from '~/shared/types/board';
 import { Heading } from '~/components/ui/heading';
+import { PageHeader } from '~/components/ui/page-header';
 import { Spinner } from '~/components/ui/spinner';
 
 type ListedBoard = Board & { taskCount: number };
@@ -50,7 +51,7 @@ export default function BoardsPage() {
   if (!isAuthenticated) {
     return (
       <VStack gap="4" justifyContent="center" alignItems="center" minHeight="60vh">
-        <Heading fontSize="xl" fontWeight="bold">
+        <Heading as="h1" fontSize="xl" fontWeight="bold">
           Please log in to continue
         </Heading>
         <Button onClick={() => login()} variant="solid">
@@ -60,104 +61,100 @@ export default function BoardsPage() {
     );
   }
 
-  if (isLoading) {
-    return (
-      <VStack gap="3" justifyContent="center" alignItems="center" minH="60vh" p="8">
-        <Spinner size="lg" />
-        <Text color="fg.muted">Loading boards...</Text>
-      </VStack>
-    );
-  }
-
-  if (isError && !boards) {
-    return (
-      <VStack gap="3" justifyContent="center" alignItems="center" minH="60vh" p="8">
-        <Text>Could not load your boards</Text>
-        <Button onClick={() => void refetch()}>Try again</Button>
-      </VStack>
-    );
-  }
-
   return (
-    <>
+    <VStack gap="4" alignItems="stretch" maxW="1180px">
       <BoardDialog
         open={isDialogOpen}
         onOpenChange={setIsDialogOpen}
         onSuccess={(boardId) => void navigate(`/board/${boardId}`)}
       />
 
-      <Box data-space={currentSpace} p="6">
-        <VStack gap="6" alignItems="stretch">
-          <HStack justifyContent="space-between" alignItems="center">
-            <VStack gap="1" alignItems="start">
-              <Heading size="2xl">Boards</Heading>
-              <Text color="fg.muted">
-                Your {currentSpace === 'work' ? 'work' : 'personal'} boards, latest activity first
-              </Text>
-            </VStack>
+      <PageHeader
+        title="Boards"
+        description={`Your ${currentSpace} boards, latest activity first`}
+        actions={
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setIsDialogOpen(true)}
+            h={{ base: '11', md: '9' }}
+          >
+            + New Board
+          </Button>
+        }
+      />
 
-            <Button onClick={() => setIsDialogOpen(true)} variant="solid">
-              + New Board
-            </Button>
-          </HStack>
-
-          {!boards || boards.length === 0 ? (
-            <Card.Root width="full" textAlign="center">
-              <Card.Header>
-                <Card.Title>Welcome to HamFlow</Card.Title>
-                <Card.Description>
-                  Create your first board to get started with task management
-                </Card.Description>
-              </Card.Header>
-              <Card.Body py="8">
-                <Text color="fg.muted" fontSize="lg">
-                  No boards yet in your {currentSpace} space
-                </Text>
-              </Card.Body>
-              <Card.Footer justifyContent="center">
-                <Button onClick={() => setIsDialogOpen(true)} variant="solid">
-                  + Create Your First Board
-                </Button>
-              </Card.Footer>
-            </Card.Root>
-          ) : (
-            <Box display="grid" gap="4" gridTemplateColumns="repeat(auto-fill, minmax(300px, 1fr))">
-              {boards.map((board) => (
-                <Card.Root
-                  key={board.id}
-                  onClick={() => void navigate(`/board/${board.id}`)}
-                  cursor="pointer"
-                  width="full"
-                  transition="all 0.2s"
-                  _hover={{
-                    transform: 'translateY(-2px)',
-                    borderColor: 'colorPalette.default',
-                    boxShadow: 'md'
-                  }}
-                >
-                  <Card.Header>
-                    <Card.Title>{board.name}</Card.Title>
-                    {board.description && <Card.Description>{board.description}</Card.Description>}
-                  </Card.Header>
-                  <Card.Body>
-                    <Text color="fg.muted" fontSize="sm">
-                      {board.taskCount} open {board.taskCount === 1 ? 'task' : 'tasks'}
-                    </Text>
-                    <Text color="fg.muted" fontSize="sm">
-                      Last activity {formatActivity(board.updatedAt)}
-                    </Text>
-                  </Card.Body>
-                  <Card.Footer>
-                    <Button size="sm" variant="ghost" justifyContent="center" w="full">
-                      Open Board →
-                    </Button>
-                  </Card.Footer>
-                </Card.Root>
-              ))}
-            </Box>
-          )}
+      {isLoading ? (
+        <HStack gap="3" justifyContent="center" py="16">
+          <Spinner size="sm" />
+          <Text color="fg.muted">Loading boards...</Text>
+        </HStack>
+      ) : isError && !boards ? (
+        <VStack gap="3" py="16">
+          <Text>Could not load your boards</Text>
+          <Button variant="outline" onClick={() => void refetch()}>
+            Try again
+          </Button>
         </VStack>
-      </Box>
-    </>
+      ) : !boards?.length ? (
+        <Card.Root alignItems="center" p="8" textAlign="center">
+          <Heading as="h2" fontSize="md">
+            No boards yet in your {currentSpace} space
+          </Heading>
+          <Text mt="1" mb="4" color="fg.muted" fontSize="sm">
+            Create your first board to get started with task management
+          </Text>
+          <Button variant="outline" onClick={() => setIsDialogOpen(true)}>
+            + Create Your First Board
+          </Button>
+        </Card.Root>
+      ) : (
+        <Box
+          display="grid"
+          gap="3"
+          gridTemplateColumns="repeat(auto-fill, minmax(min(100%, 280px), 1fr))"
+        >
+          {boards.map((board) => (
+            <BoardCard key={board.id} board={board} />
+          ))}
+        </Box>
+      )}
+    </VStack>
+  );
+}
+
+function BoardCard({ board }: { board: ListedBoard }) {
+  return (
+    <Card.Root asChild p="3.5" _hover={{ borderColor: 'border.default' }}>
+      <a href={`/board/${board.id}`}>
+        <Heading as="h2" fontSize={{ base: 'md', md: 'sm' }} lineClamp="2" overflowWrap="anywhere">
+          {board.name}
+        </Heading>
+        {board.description && (
+          <Text mt="0.5" color="fg.muted" fontSize="sm" lineClamp="2" overflowWrap="anywhere">
+            {board.description}
+          </Text>
+        )}
+        <Flex
+          gap="1"
+          justifyContent="space-between"
+          flexWrap="wrap"
+          mt="auto"
+          pt="3"
+          color="fg.muted"
+          fontSize="xs"
+          fontWeight="medium"
+          fontVariantNumeric="tabular-nums"
+        >
+          <span>
+            {board.taskCount} open {board.taskCount === 1 ? 'task' : 'tasks'}
+          </span>
+          <span>Last activity {formatActivity(board.updatedAt)}</span>
+        </Flex>
+        <Text mt="2" color="colorPalette.11" fontSize="xs" fontWeight="semibold">
+          Open Board →
+        </Text>
+      </a>
+    </Card.Root>
   );
 }
