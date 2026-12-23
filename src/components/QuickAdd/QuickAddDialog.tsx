@@ -138,7 +138,7 @@ export function QuickAddDialog({ open, onOpenChange }: QuickAddDialogProps) {
   };
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
       e.preventDefault();
       if (!isParsing && input.trim()) {
         void parseInput();

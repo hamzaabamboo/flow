@@ -68,6 +68,14 @@ vi.mock('../../api/client', () => ({
   }
 }));
 
+const createDeferred = () => {
+  let settle: (value: unknown) => void;
+  const promise = new Promise((resolve) => {
+    settle = resolve;
+  });
+  return { promise, resolve: (value: unknown) => settle(value) };
+};
+
 describe('QuickAddDialog', () => {
   const mockOnOpenChange = vi.fn();
   const mockToast = vi.fn();
@@ -208,14 +216,14 @@ describe('QuickAddDialog', () => {
     });
 
     it('should not open the task dialog after a cancelled parse', async () => {
-      let resolveParse: (value: unknown) => void = () => {};
-      mockPost.mockReturnValue(new Promise((resolve) => (resolveParse = resolve)));
+      const parse = createDeferred();
+      mockPost.mockReturnValue(parse.promise);
       const user = userEvent.setup({ pointerEventsCheck: 0 });
       render(<Harness />, { wrapper });
 
       await user.type(screen.getByPlaceholderText(/Type something quick/i), 'buy milk{Enter}');
       await user.click(screen.getByText('Close from outside'));
-      resolveParse({ data: { action: 'create_task', data: { title: 'Buy milk' } }, error: null });
+      parse.resolve({ data: { action: 'create_task', data: { title: 'Buy milk' } }, error: null });
       await new Promise((resolve) => setTimeout(resolve, 200));
 
       expect(screen.queryByTestId('task-dialog')).toBeNull();
