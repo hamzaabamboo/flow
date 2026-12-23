@@ -103,19 +103,23 @@ export function resolveCommandTarget(
   return board && column && { board, column };
 }
 
-function describeTime(now: Date): string {
-  const { year, month, day, hours, minutes, dayOfWeek } = getJstDateComponents(now);
-  const date = `${year}-${pad(month)}-${pad(day)}`;
+export function formatJst(date: Date): string {
+  const { year, month, day, hours, minutes } = getJstDateComponents(date);
+  return `${year}-${pad(month)}-${pad(day)}T${pad(hours)}:${pad(minutes)}:00+09:00`;
+}
+
+export function describeTime(now: Date): string {
+  const currentTime = formatJst(now);
 
   return `## Current Date and Time
-- Current time (JST): ${date}T${pad(hours)}:${pad(minutes)}:00+09:00
-- Current date: ${date}
-- Day of week: ${DAY_NAMES[dayOfWeek]}
+- Current time (JST): ${currentTime}
+- Current date: ${currentTime.slice(0, 10)}
+- Day of week: ${DAY_NAMES[getJstDateComponents(now).dayOfWeek]}
 
 Use this for calculating all relative dates like "today", "tomorrow", "end of today", "next Monday", etc.`;
 }
 
-function describeBoards(userBoards: CommandBoard[], space?: Space): string {
+export function describeBoards(userBoards: CommandBoard[], space?: Space): string {
   if (userBoards.length === 0) return '';
 
   const spaceRule = space

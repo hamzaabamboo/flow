@@ -29,7 +29,7 @@ export interface TaskMatch {
 
 const normalize = (text: string) => text.trim().toLowerCase();
 
-const selectMatches = (db: Database) =>
+export const selectMatches = (db: Database) =>
   db
     .select({
       task: tasks,

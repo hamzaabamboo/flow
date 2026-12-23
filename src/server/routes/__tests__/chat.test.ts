@@ -1,0 +1,245 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Elysia } from 'elysia';
+import { chatAssistant } from '../../../mastra/agents/chatAssistant';
+import { db } from '../../db';
+import { chatRoutes } from '../chat';
+
+const builders = vi.hoisted(() => ({ queue: [] as unknown[][], limits: [] as number[] }));
+
+vi.mock('../../db', () => {
+  const select = () => {
+    const rows = builders.queue.shift() ?? [];
+    const builder = {
+      from: () => builder,
+      innerJoin: () => builder,
+      where: () => builder,
+      orderBy: () => builder,
+      limit: (count: number) => {
+        builders.limits.push(count);
+        return builder;
+      },
+      // oxlint-disable-next-line unicorn/no-thenable
+      then: (resolve: (value: unknown) => void) => Promise.resolve(rows).then(resolve)
+    };
+    return builder;
+  };
+  return { db: { select: vi.fn(select), insert: vi.fn(), update: vi.fn(), delete: vi.fn() } };
+});
+
+vi.mock('../../auth/withAuth', async () => {
+  const { Elysia: MockElysia } = await import('elysia');
+  const { db: mockDb } = await import('../../db');
+  return {
+    withAuth: () =>
+      new MockElysia().derive({ as: 'global' }, () => ({ user: { id: 'user-1' }, db: mockDb }))
+  };
+});
+
+vi.mock('../../websocket', () => ({ wsManager: { broadcastToUser: vi.fn() } }));
+vi.mock('../../utils/board-activity', () => ({ touchBoards: vi.fn() }));
+vi.mock('../../services/reminder-sync', () => ({ ReminderSyncService: vi.fn() }));
+vi.mock('../../../mastra/agents/chatAssistant', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../../mastra/agents/chatAssistant')>()),
+  chatAssistant: { generate: vi.fn() }
+}));
+
+const board = {
+  id: 'board-1',
+  name: 'Engineering',
+  description: 'Software',
+  space: 'work',
+  columnOrder: ['todo', 'doing', 'done']
+};
+const boardColumns = [
+  { id: 'todo', name: 'To Do', boardId: 'board-1' },
+  { id: 'doing', name: 'In Progress', boardId: 'board-1' },
+  { id: 'done', name: 'Done', boardId: 'board-1' }
+];
+const openTask = (task: Record<string, unknown>) => ({
+  task: { id: 'task-1', title: 'Fix login', dueDate: null, priority: 'high', ...task },
+  columnName: 'To Do',
+  boardId: 'board-1',
+  boardName: 'Engineering'
+});
+
+describe('Chat Routes', () => {
+  const app = new Elysia().use(chatRoutes);
+  const generate = vi.mocked(chatAssistant.generate);
+
+  const post = (body: unknown) =>
+    app.handle(
+      new Request('http://localhost/chat', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+    );
+
+  const mockAnswer = (answer: unknown) =>
+    generate.mockResolvedValue({
+      text: typeof answer === 'string' ? answer : JSON.stringify(answer)
+    } as Awaited<ReturnType<typeof generate>>);
+
+  const sentMessages = () =>
+    generate.mock.calls.at(-1)![0] as unknown as Array<{ role: string; content: string }>;
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ now: new Date('2026-12-24T16:30:00Z'), toFake: ['Date'] });
+    builders.limits = [];
+    builders.queue = [[board], boardColumns, [openTask({})]];
+    mockAnswer({ reply: 'One open task: Fix login.' });
+  });
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('should give the assistant the time in Japan, the boards and up to 30 open tasks', async () => {
+    builders.queue[2] = [
+      openTask({ dueDate: new Date('2026-12-25T06:00:00Z') }),
+      openTask({
+        id: 'task-2',
+        title: 'Water plants',
+        dueDate: new Date('2026-01-01T00:00:00Z'),
+        recurringPattern: 'daily'
+      })
+    ];
+
+    const response = await post({ message: 'What is due today?', space: 'work' });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ reply: 'One open task: Fix login.', suggestion: null });
+    const { role, content } = sentMessages().at(-1)!;
+    expect(role).toBe('user');
+    expect(content).toContain('Current time (JST): 2026-12-25T01:30:00+09:00');
+    expect(content).toContain('Day of week: Friday');
+    expect(content).toContain('"name": "In Progress"');
+    expect(content).toContain('"title":"Fix login"');
+    expect(content).toContain('"due":"2026-12-25T15:00:00+09:00"');
+    expect(content).toContain('"repeats":"daily","firstDue":"2026-01-01T09:00:00+09:00"');
+    expect(content).toContain('What is due today?');
+    expect(builders.limits).toEqual([30]);
+  });
+
+  it('should tell the assistant which space is open', async () => {
+    builders.queue = [[]];
+
+    await post({ message: 'What is open?', space: 'personal' });
+
+    const { content } = sentMessages().at(-1)!;
+    expect(content).toContain('The owner is in the personal space');
+    expect(content).toContain('There are no open tasks in this space');
+    expect(db.select).toHaveBeenCalledTimes(1);
+  });
+
+  it('should send the earlier conversation, starting with a question', async () => {
+    await post({
+      message: 'And tomorrow?',
+      space: 'work',
+      history: [
+        { role: 'assistant', content: 'Cut off answer' },
+        { role: 'user', content: 'What is due today?' },
+        { role: 'assistant', content: 'Fix login.' }
+      ]
+    });
+
+    expect(sentMessages().map(({ role }) => role)).toEqual(['user', 'assistant', 'user']);
+    expect(sentMessages()[0].content).toBe('What is due today?');
+  });
+
+  it('should suggest an action on the task the assistant picked and change nothing', async () => {
+    mockAnswer({
+      reply: 'Shall I complete it?',
+      action: { action: 'complete_task', taskId: 'task-1', taskRef: 'login', priority: null }
+    });
+
+    const response = await post({ message: 'I finished the login fix', space: 'work' });
+
+    expect(await response.json()).toEqual({
+      reply: 'Shall I complete it?',
+      suggestion: {
+        action: 'complete_task',
+        data: { taskId: 'task-1', title: 'Fix login' },
+        description: 'Complete "Fix login" (Engineering → To Do)'
+      }
+    });
+    expect(db.insert).not.toHaveBeenCalled();
+    expect(db.update).not.toHaveBeenCalled();
+    expect(db.delete).not.toHaveBeenCalled();
+  });
+
+  it('should suggest a new task only in a column the owner has', async () => {
+    mockAnswer({
+      reply: 'Shall I add it?',
+      action: {
+        action: 'create_task',
+        title: 'Deploy staging',
+        boardId: 'board-1',
+        columnId: 'invented',
+        directToBoard: true,
+        deadline: '2026-12-26T15:00:00+09:00'
+      }
+    });
+
+    const { suggestion } = await (
+      await post({ message: 'add deploy staging', space: 'work' })
+    ).json();
+
+    expect(suggestion.data).toMatchObject({
+      title: 'Deploy staging',
+      space: 'work',
+      columnId: 'todo',
+      deadline: '2026-12-26T06:00:00.000Z'
+    });
+  });
+
+  it('should ask again when no open task fits', async () => {
+    builders.queue.push([]);
+    mockAnswer({
+      reply: 'Shall I complete it?',
+      action: { action: 'complete_task', taskId: 'invented', taskRef: 'taxes' }
+    });
+
+    const response = await post({ message: 'taxes are done', space: 'work' });
+
+    expect(await response.json()).toEqual({
+      reply: 'No open task matches "taxes". Which one do you mean?',
+      suggestion: null
+    });
+  });
+
+  it('should keep the reply when the action is not one the app knows', async () => {
+    mockAnswer('```json\n{"reply":"Hello","action":{"action":"delete_everything"}}\n```');
+
+    const response = await post({ message: 'hi', space: 'work' });
+
+    expect(await response.json()).toEqual({ reply: 'Hello', suggestion: null });
+  });
+
+  it.each([
+    ['fails', () => generate.mockRejectedValue(new Error('timeout'))],
+    ['answers with something unreadable', () => mockAnswer('{"reply":')]
+  ])('should say so when the assistant %s', async (_case, arrange) => {
+    arrange();
+
+    const response = await post({ message: 'hi', space: 'work' });
+
+    expect(response.status).toBe(502);
+    expect(await response.json()).toEqual({
+      error: 'The assistant did not answer. Please try again'
+    });
+  });
+
+  it.each([
+    ['no message', { space: 'work' }],
+    ['an empty message', { message: '  ', space: 'work' }],
+    ['an unknown space', { message: 'hi', space: 'auto' }],
+    ['a made-up role', { message: 'hi', space: 'work', history: [{ role: 'system', content: '' }] }]
+  ])('should refuse a body with %s', async (_case, body) => {
+    const response = await post(body);
+
+    expect(response.status).toBe(422);
+    expect(generate).not.toHaveBeenCalled();
+  });
+});
