@@ -2,6 +2,9 @@ import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vite
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockApi, getMockRoute } from '../../../test/mocks/api';
+import { TimerPanel, TimerProvider, useTimer } from '..';
+import { playChime } from '../chime';
+import { openTimer } from '../openTimer';
 import { PomodoroTimer } from '../PomodoroTimer';
 
 vi.mock('../../../api/client', async () => {
@@ -27,23 +30,34 @@ const runningState = (startedMinutesAgo: number, overrides = {}) => ({
   ...overrides
 });
 
-const renderTimer = async () => {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  render(
-    <QueryClientProvider client={queryClient}>
-      <PomodoroTimer />
-    </QueryClientProvider>
-  );
+const advance = async (ms: number) => {
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(ms);
+  });
   await act(async () => {
     await vi.advanceTimersByTimeAsync(0);
   });
 };
 
-describe('PomodoroTimer', () => {
+function Row() {
+  const { display, isRunning } = useTimer();
+  return <p>{`Row ${display} ${isRunning ? 'running' : 'paused'}`}</p>;
+}
+
+const renderTimer = async (ui = <TimerPanel />) => {
+  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={queryClient}>
+      <TimerProvider>{ui}</TimerProvider>
+    </QueryClientProvider>
+  );
+  await advance(0);
+};
+
+describe('Focus timer', () => {
   beforeEach(() => {
     vi.useFakeTimers();
     vi.setSystemTime(NOW);
-    localStorage.clear();
     pomodoro.get.mockResolvedValue({ data: [], error: null });
     pomodoro.post.mockResolvedValue({ data: {}, error: null });
     active.post.mockResolvedValue({ data: {}, error: null });
@@ -65,9 +79,7 @@ describe('PomodoroTimer', () => {
     active.get.mockResolvedValue({ data: runningState(10), error: null });
 
     await renderTimer();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(90 * 1000);
-    });
+    await advance(90 * 1000);
 
     expect(screen.getByText('13:30')).toBeInTheDocument();
     expect(active.post).not.toHaveBeenCalled();
@@ -77,14 +89,13 @@ describe('PomodoroTimer', () => {
     active.get.mockResolvedValue({ data: runningState(24), error: null });
 
     await renderTimer();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(65 * 1000);
-    });
+    await advance(65 * 1000);
 
     expect(pomodoro.post).toHaveBeenCalledTimes(1);
     expect(pomodoro.post).toHaveBeenCalledWith(
       expect.objectContaining({ duration: 25, startTime: minutesAgo(24).toISOString() })
     );
+    expect(playChime).toHaveBeenCalledTimes(1);
     expect(active.post).toHaveBeenCalledTimes(1);
     expect(active.post).toHaveBeenCalledWith(
       expect.objectContaining({ type: 'short-break', isRunning: false, completedSessions: 1 })
@@ -98,9 +109,7 @@ describe('PomodoroTimer', () => {
     });
 
     await renderTimer();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(65 * 1000);
-    });
+    await advance(65 * 1000);
 
     expect(pomodoro.post).not.toHaveBeenCalled();
     expect(active.post).not.toHaveBeenCalled();
@@ -113,9 +122,7 @@ describe('PomodoroTimer', () => {
       .mockResolvedValue({ data: null, error: { status: 502 } });
 
     await renderTimer();
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(30 * 1000);
-    });
+    await advance(30 * 1000);
 
     expect(screen.getByText('00:30')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Pause' })).toBeInTheDocument();
@@ -125,7 +132,6 @@ describe('PomodoroTimer', () => {
     active.get.mockResolvedValue({ data: runningState(1, { completedSessions: 3 }), error: null });
 
     await renderTimer();
-    fireEvent.click(screen.getByRole('button', { name: 'Expand Timer' }));
     await act(async () => {
       fireEvent.click(screen.getByRole('button', { name: 'Skip' }));
       await vi.advanceTimersByTimeAsync(0);
@@ -145,11 +151,94 @@ describe('PomodoroTimer', () => {
     pomodoro.get.mockResolvedValue({ data: [{ id: 's1' }, { id: 's2' }], error: null });
 
     await renderTimer();
+    await advance(20);
+
+    expect(screen.getByText('Sessions completed today: 2')).toBeInTheDocument();
+  });
+
+  it('should share one running time with every reader and draw nothing itself', async () => {
+    active.get.mockResolvedValue({ data: runningState(10), error: null });
+
+    await renderTimer(
+      <>
+        <Row />
+        <Row />
+      </>
+    );
+
+    expect(screen.getAllByText('Row 15:00 running')).toHaveLength(2);
+    expect(screen.queryByRole('button')).not.toBeInTheDocument();
+    expect(active.get).toHaveBeenCalledTimes(1);
+  });
+
+  it('should pause with the time that is left', async () => {
+    active.get.mockResolvedValue({ data: runningState(10, { taskId: 't1' }), error: null });
+
+    await renderTimer();
     await act(async () => {
-      fireEvent.click(screen.getByRole('button', { name: 'Expand Timer' }));
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
       await vi.advanceTimersByTimeAsync(0);
     });
 
-    expect(screen.getByText('Sessions completed today: 2')).toBeInTheDocument();
+    expect(active.post).toHaveBeenCalledWith(
+      expect.objectContaining({ timeLeft: 900, isRunning: false, taskId: 't1' })
+    );
+  });
+
+  it('should start a first timer from an empty state', async () => {
+    active.get.mockResolvedValue({ data: null, error: null });
+
+    await renderTimer();
+    expect(screen.getByRole('button', { name: 'Reset' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Skip' })).toBeDisabled();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Start' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(active.post).toHaveBeenCalledWith(
+      expect.objectContaining({ type: 'work', timeLeft: 1500, isRunning: true })
+    );
+  });
+
+  it('should offer a retry instead of a fresh timer when loading fails', async () => {
+    active.get
+      .mockResolvedValueOnce({ data: null, error: { status: 502 } })
+      .mockResolvedValue({ data: runningState(10), error: null });
+
+    await renderTimer();
+    expect(screen.queryByRole('button', { name: 'Start' })).not.toBeInTheDocument();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByText('15:00')).toBeInTheDocument();
+  });
+
+  it('should say when a change was not saved', async () => {
+    active.get.mockResolvedValue({ data: runningState(10), error: null });
+    active.post.mockResolvedValue({ data: null, error: { status: 500 } });
+
+    await renderTimer();
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Pause' }));
+      await vi.advanceTimersByTimeAsync(0);
+    });
+
+    expect(screen.getByRole('alert')).toHaveTextContent('The timer was not saved. Try again.');
+  });
+
+  it('should stay off the page until the sidebar opens it', async () => {
+    active.get.mockResolvedValue({ data: runningState(10), error: null });
+
+    await renderTimer(<PomodoroTimer />);
+    expect(screen.queryByText('15:00')).not.toBeInTheDocument();
+    await act(async () => {
+      openTimer();
+      await vi.advanceTimersByTimeAsync(50);
+    });
+
+    expect(screen.getByText('15:00')).toBeInTheDocument();
   });
 });
