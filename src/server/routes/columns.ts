@@ -6,6 +6,7 @@ import { wsManager } from '../websocket';
 import { errorResponse, successResponse } from '../utils/errors';
 import { touchBoards } from '../utils/board-activity';
 import { verifyBoardOwnership, verifyColumnOwnership } from '../utils/ownership';
+import { isColumnDone } from '../utils/taskCompletion';
 
 export const columnsRoutes = new Elysia({ prefix: '/columns' })
   .use(withAuth())
@@ -105,6 +106,13 @@ export const columnsRoutes = new Elysia({ prefix: '/columns' })
         .where(eq(columns.id, params.columnId))
         .returning();
 
+      if (isColumnDone(updated.name) !== isColumnDone(existingColumn.name)) {
+        // Writing column_id makes the database update completed_at for the column's tasks
+        await db
+          .update(tasks)
+          .set({ columnId: params.columnId })
+          .where(eq(tasks.columnId, params.columnId));
+      }
       await touchBoards(db, [params.columnId]);
 
       // Broadcast update
