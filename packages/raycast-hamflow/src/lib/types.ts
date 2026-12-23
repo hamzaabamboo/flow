@@ -51,6 +51,7 @@ export interface Board {
   name: string;
   description?: string;
   space: Space;
+  columnOrder?: string[];
   columns: Column[];
 }
 
