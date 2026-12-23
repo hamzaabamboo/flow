@@ -4,9 +4,10 @@ import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
 import { TaskDialog } from '../Board/TaskDialog';
+import { readTaskForm, type TaskFormValues } from '../Board/taskForm';
 // oxlint-disable-next-line no-unassigned-import
 import '@testing-library/jest-dom';
-import type { Task } from '../../shared/types/board';
+import type { Column, Task } from '../../shared/types/board';
 
 // Mock dependencies
 vi.mock('../../contexts/SpaceContext', () => ({
@@ -17,7 +18,7 @@ vi.mock('../../contexts/SpaceContext', () => ({
 
 // Mock NotesSection to avoid complexity
 vi.mock('../Notes/NotesSection', () => ({
-  NotesSection: () => <div data-testid="notes-section">Notes Section</div>
+  NotesSection: () => <button>Create Note</button>
 }));
 
 // Mock API client
@@ -225,5 +226,91 @@ describe('TaskDialog', () => {
     await user.click(removeBtn);
 
     expect(screen.queryByText('My Subtask')).not.toBeInTheDocument();
+  });
+
+  describe('saved values', () => {
+    const boards = [
+      {
+        id: 'b1',
+        name: 'Home',
+        columns: [
+          { id: 'c1', name: 'To Do' },
+          { id: 'c2', name: 'Done' }
+        ]
+      },
+      { id: 'b2', name: 'Trips', columns: [{ id: 'c3', name: 'Ideas' }] }
+    ];
+    const plainTask = { id: 't1', title: 'Task', columnId: 'c1' } as Task;
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    let saved: TaskFormValues | undefined;
+
+    const openDialog = (props: Partial<React.ComponentProps<typeof TaskDialog>>) =>
+      render(
+        <TaskDialog
+          open={true}
+          onOpenChange={mockOnOpenChange}
+          onSubmit={(e) => {
+            e.preventDefault();
+            saved = readTaskForm(e.currentTarget);
+          }}
+          mode="edit"
+          {...props}
+        />,
+        { wrapper }
+      );
+
+    const pickFirst = async (name: string) => {
+      await user.click(screen.getAllByRole('combobox')[0]);
+      await user.click(await screen.findByRole('option', { name }));
+    };
+    const save = () => user.click(screen.getByRole('button', { name: /Update Task/i }));
+
+    beforeEach(() => {
+      saved = undefined;
+      mockGetBoards.mockResolvedValue({ data: boards, error: null });
+    });
+
+    it('should keep the chosen board and use its first column', async () => {
+      openDialog({ task: { ...plainTask, columnId: 'c2' } });
+      await screen.findByText('Board');
+      await pickFirst('Trips');
+      await user.click(screen.getByText(/Advanced Options/i));
+      await save();
+
+      expect(saved?.columnId).toBe('c3');
+    });
+
+    it('should keep the chosen column after another field changes', async () => {
+      openDialog({ task: plainTask, columns: boards[0].columns as Column[] });
+      await pickFirst('Done');
+      await user.click(screen.getByRole('button', { name: 'Tomorrow 9 AM' }));
+      await save();
+
+      expect(saved?.columnId).toBe('c2');
+      expect(saved?.dueDate).toBeTruthy();
+    });
+
+    it('should not send subtasks that were never loaded', async () => {
+      openDialog({ task: plainTask });
+      await save();
+
+      expect(saved).toBeDefined();
+      expect(saved?.subtasks).toBeUndefined();
+    });
+
+    it('should not add a priority to a task that has none', async () => {
+      openDialog({ task: plainTask });
+      await save();
+
+      expect(saved).toBeDefined();
+      expect(saved?.priority).toBeUndefined();
+    });
+
+    it('should not save the task when a note button is used', async () => {
+      openDialog({ task: plainTask });
+      await user.click(screen.getByRole('button', { name: 'Create Note' }));
+
+      expect(saved).toBeUndefined();
+    });
   });
 });

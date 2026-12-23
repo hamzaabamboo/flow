@@ -1,53 +1,41 @@
 import React, { useState, useEffect } from 'react';
-import { X, Save, Plus, Tag, RefreshCw, Calendar, CheckSquare, Bell, XCircle } from 'lucide-react';
+import { X, Save, Plus, Calendar, Bell, XCircle } from 'lucide-react';
 import { Portal } from '@ark-ui/react/portal';
 import { useQuery } from '@tanstack/react-query';
 import type { Task, Column, SimpleSubtask } from '../../shared/types';
+import { toJstDateKey } from '../../shared/utils/timezone';
 import { useSpace } from '../../contexts/SpaceContext';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
-import { Select, createListCollection } from '../ui/select';
 import { RadioButtonGroup } from '../ui/radio-button-group';
 import { IconButton } from '../ui/icon-button';
 import { Text } from '../ui/text';
 import { Checkbox } from '../ui/checkbox';
-import { SimpleDatePicker } from '../ui/simple-date-picker';
 import { QuickDateTimePicker } from '../ui/quick-date-time-picker';
 import * as Dialog from '../ui/styled/dialog';
 import { Box, VStack, HStack, Grid } from 'styled-system/jsx';
 import { NotesSection } from '../Notes/NotesSection';
 import { api } from '../../api/client';
+import { TaskAdvancedFields } from './TaskAdvancedFields';
+import { TaskLocationFields, type BoardOption } from './TaskLocationFields';
+import { HOUR_BEFORE } from './taskForm';
 
 interface TaskDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
-  task?: Task | null;
+  task?: (Task & { reminderMinutesBefore?: number | null }) | null;
   onSubmit: (e: React.FormEvent<HTMLFormElement>) => void;
   mode: 'create' | 'edit';
   columns?: Column[];
   defaultColumnId?: string;
 }
 
-const recurringOptions = createListCollection({
-  items: [
-    { label: 'None', value: '' },
-    { label: 'Daily', value: 'daily' },
-    { label: 'Weekly', value: 'weekly' },
-    { label: 'Bi-weekly', value: 'biweekly' },
-    { label: 'Monthly', value: 'monthly' },
-    { label: 'End of Month', value: 'end_of_month' },
-    { label: 'Yearly', value: 'yearly' }
-  ]
-});
-
-const createSubtaskId = () => crypto.randomUUID();
-
 export function TaskDialog({
   open,
   onOpenChange,
   task,
-  onSubmit: originalOnSubmit,
+  onSubmit,
   mode,
   columns,
   defaultColumnId
@@ -55,206 +43,56 @@ export function TaskDialog({
   const isEdit = mode === 'edit';
   const { currentSpace } = useSpace();
   const [labels, setLabels] = useState<string[]>([]);
-  const [subtasks, setSubtasks] = useState<SimpleSubtask[]>([]);
-  const [newSubtask, setNewSubtask] = useState('');
-  const [newLabel, setNewLabel] = useState('');
+  const [subtasks, setSubtasks] = useState<SimpleSubtask[] | undefined>([]);
   const [createReminder, setCreateReminder] = useState(false);
   const [recurringPattern, setRecurringPattern] = useState('');
   const [recurringEndDate, setRecurringEndDate] = useState('');
   const [showAdvanced, setShowAdvanced] = useState(false);
-  const [selectedBoardId, setSelectedBoardId] = useState<string>('');
-  const [selectedColumnId, setSelectedColumnId] = useState<string>('');
+  const [chosenLocation, setChosenLocation] = useState<{ boardId: string; columnId: string }>();
   const [dueDate, setDueDate] = useState<Date | null>(null);
 
-  // Fetch boards to allow moving tasks between boards/columns
-  // The API returns boards with columns in a single request - no N+1!
-  const { data: boards = [] } = useQuery<Array<{ id: string; name: string; columns: Column[] }>>({
+  const { data: boards = [] } = useQuery<BoardOption[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
       const { data, error } = await api.api.boards.get({ query: { space: currentSpace } });
       if (error) throw new Error('Failed to fetch boards');
-      return data as unknown as Array<{ id: string; name: string; columns: Column[] }>;
-    }
+      return data as unknown as BoardOption[];
+    },
+    enabled: !columns
   });
 
-  const availableColumns =
-    columns || (selectedBoardId ? boards.find((b) => b.id === selectedBoardId)?.columns || [] : []);
+  const savedColumnId = task?.columnId || defaultColumnId;
+  const savedBoard = savedColumnId
+    ? boards.find((board) => board.columns.some((column) => column.id === savedColumnId))
+    : boards[0];
+  const boardId = chosenLocation?.boardId ?? savedBoard?.id ?? '';
+  const boardColumns = columns ?? boards.find((board) => board.id === boardId)?.columns ?? [];
+  const columnId = chosenLocation?.columnId ?? savedColumnId ?? boardColumns[0]?.id ?? '';
 
-  // Initialize board/column selection when dialog opens
+  const savedReminder = task?.reminderMinutesBefore;
+  const customReminder = savedReminder && savedReminder !== HOUR_BEFORE ? savedReminder : '';
+
   useEffect(() => {
-    if (open && boards.length > 0) {
-      // If task has columnId, find its board
-      if (task?.columnId) {
-        let taskBoard = null;
-        for (const board of boards) {
-          if (board.columns.some((col) => col.id === task.columnId)) {
-            taskBoard = board;
-            break;
-          }
-        }
-        if (taskBoard) {
-          setSelectedBoardId(taskBoard.id);
-          setSelectedColumnId(task.columnId);
-        }
-      } else if (!selectedBoardId) {
-        // No task column, use first board
-        const firstBoard = boards[0];
-        setSelectedBoardId(firstBoard.id);
-        if (firstBoard.columns && firstBoard.columns.length > 0) {
-          setSelectedColumnId(firstBoard.columns[0].id);
-        }
-      }
-    }
-  }, [open, boards, task?.columnId, selectedBoardId]);
+    const source = open ? task : undefined;
+    const hasReminder = source?.createReminder || source?.reminderMinutesBefore === HOUR_BEFORE;
 
-  // Reset state when dialog opens/closes or task changes
-  useEffect(() => {
-    if (open) {
-      setLabels(task?.labels || []);
-      // Convert full Subtask to SimpleSubtask for UI
-      setSubtasks(
-        task?.subtasks?.map((st) => ({
-          id: st.id || createSubtaskId(),
-          title: st.title,
-          completed: st.completed
-        })) || []
-      );
-      setCreateReminder(task?.createReminder || false);
-      setRecurringPattern(task?.recurringPattern || '');
-      setRecurringEndDate(task?.recurringEndDate || '');
-      setDueDate(task?.dueDate ? new Date(task.dueDate) : null);
-      setNewSubtask('');
-      setNewLabel('');
-
-      // Show advanced if any advanced features are used
-      setShowAdvanced(
-        !!(
-          task?.labels?.length ||
-          task?.subtasks?.length ||
-          task?.recurringPattern ||
-          task?.createReminder
-        )
-      );
-    } else {
-      // Reset when dialog closes
-      setLabels([]);
-      setSubtasks([]);
-      setCreateReminder(false);
-      setRecurringPattern('');
-      setRecurringEndDate('');
-      setDueDate(null);
-      setNewSubtask('');
-      setNewLabel('');
-      setShowAdvanced(false);
-      setSelectedBoardId('');
-      setSelectedColumnId('');
-    }
+    setLabels(source?.labels || []);
+    setSubtasks(
+      source?.subtasks?.map(({ id, title, completed }) => ({
+        id: id || crypto.randomUUID(),
+        title,
+        completed
+      })) ?? (source?.id ? undefined : [])
+    );
+    setCreateReminder(hasReminder || false);
+    setRecurringPattern(source?.recurringPattern || '');
+    setRecurringEndDate(source?.recurringEndDate ? toJstDateKey(source.recurringEndDate) : '');
+    setDueDate(source?.dueDate ? new Date(source.dueDate) : null);
+    setChosenLocation(undefined);
+    setShowAdvanced(
+      !!(source?.labels?.length || source?.subtasks?.length || source?.recurringPattern)
+    );
   }, [open, task]);
-
-  const handleSubmit = (e: React.FormEvent<HTMLFormElement>) => {
-    e.preventDefault();
-
-    // Add hidden fields for enhanced features
-    const form = e.currentTarget;
-
-    // Add due date as hidden input if set
-    // Always add dueDate to form data for consistency in tests/handlers
-    const dueDateInput = document.createElement('input');
-    dueDateInput.type = 'hidden';
-    dueDateInput.name = 'dueDate';
-    dueDateInput.value = dueDate ? dueDate.toISOString() : '';
-    form.appendChild(dueDateInput);
-
-    // Add labels as JSON
-    const labelsInput = document.createElement('input');
-    labelsInput.type = 'hidden';
-    labelsInput.name = 'labels';
-    labelsInput.value = JSON.stringify(labels);
-    form.appendChild(labelsInput);
-
-    // Add subtasks as JSON
-    const subtasksInput = document.createElement('input');
-    subtasksInput.type = 'hidden';
-    subtasksInput.name = 'subtasks';
-    subtasksInput.value = JSON.stringify(subtasks);
-    form.appendChild(subtasksInput);
-
-    // Add recurring pattern
-    const recurringInput = document.createElement('input');
-    recurringInput.type = 'hidden';
-    recurringInput.name = 'recurringPattern';
-    recurringInput.value = recurringPattern;
-    form.appendChild(recurringInput);
-
-    // Add recurring end date
-    const recurringEndInput = document.createElement('input');
-    recurringEndInput.type = 'hidden';
-    recurringEndInput.name = 'recurringEndDate';
-    recurringEndInput.value = recurringEndDate;
-    form.appendChild(recurringEndInput);
-
-    // Add reminder flag
-    const reminderInput = document.createElement('input');
-    reminderInput.type = 'hidden';
-    reminderInput.name = 'createReminder';
-    reminderInput.value = createReminder.toString();
-    form.appendChild(reminderInput);
-
-    // Call the original submit handler
-    originalOnSubmit(e);
-
-    // Clean up the added inputs
-    const existingDueDateInput = form.querySelector('input[name="dueDate"][type="hidden"]');
-    if (existingDueDateInput) form.removeChild(existingDueDateInput);
-    form.removeChild(labelsInput);
-    form.removeChild(subtasksInput);
-    form.removeChild(recurringInput);
-    form.removeChild(recurringEndInput);
-    form.removeChild(reminderInput);
-  };
-
-  const handleAddSubtask = () => {
-    if (newSubtask.trim()) {
-      setSubtasks([...subtasks, { id: createSubtaskId(), title: newSubtask, completed: false }]);
-      setNewSubtask('');
-      setShowAdvanced(true); // Auto-show when subtask is added
-    }
-  };
-
-  const toggleSubtask = (index: number) => {
-    const updated = [...subtasks];
-    updated[index].completed = !updated[index].completed;
-    setSubtasks(updated);
-  };
-
-  const removeSubtask = (index: number) => {
-    setSubtasks(subtasks.filter((_, i) => i !== index));
-  };
-
-  const handleAddLabel = (label: string) => {
-    if (label && !labels.includes(label)) {
-      setLabels([...labels, label]);
-      setShowAdvanced(true); // Auto-show when label is added
-    }
-  };
-
-  const handleRemoveLabel = (label: string) => {
-    setLabels(labels.filter((l) => l !== label));
-  };
-
-  const handleRecurringChange = (value: string) => {
-    setRecurringPattern(value);
-    if (value) {
-      setShowAdvanced(true); // Auto-show when recurring pattern is set
-    }
-  };
-
-  const handleReminderChange = (checked: boolean) => {
-    setCreateReminder(checked);
-    if (checked) {
-      setShowAdvanced(true); // Auto-show when reminder is enabled
-    }
-  };
 
   return (
     <Dialog.Root open={open} onOpenChange={(details) => onOpenChange(details.open)}>
@@ -282,11 +120,28 @@ export function TaskDialog({
               <form
                 id="task-form"
                 key={open ? task?.id || 'new' : 'closed'}
-                onSubmit={handleSubmit}
+                onSubmit={onSubmit}
                 style={{ width: '100%' }}
               >
+                <input type="hidden" name="dueDate" value={dueDate?.toISOString() ?? ''} />
+                <input type="hidden" name="labels" value={JSON.stringify(labels)} />
+                {subtasks && (
+                  <input type="hidden" name="subtasks" value={JSON.stringify(subtasks)} />
+                )}
+                <input type="hidden" name="recurringPattern" value={recurringPattern} />
+                <input
+                  type="hidden"
+                  name="recurringEndDate"
+                  value={recurringPattern ? recurringEndDate : ''}
+                />
+                <input type="hidden" name="createReminder" value={String(createReminder)} />
+                <input
+                  type="hidden"
+                  name="reminderMinutesBefore"
+                  value={createReminder ? HOUR_BEFORE : customReminder}
+                />
+
                 <VStack gap="4">
-                  {/* Title */}
                   <Box w="full">
                     <Text mb="1" fontSize="sm" fontWeight="medium">
                       Title
@@ -299,7 +154,6 @@ export function TaskDialog({
                     />
                   </Box>
 
-                  {/* Description */}
                   <Box w="full">
                     <Text mb="1" fontSize="sm" fontWeight="medium">
                       Description
@@ -312,7 +166,6 @@ export function TaskDialog({
                     />
                   </Box>
 
-                  {/* Link */}
                   <Box w="full">
                     <Text mb="1" fontSize="sm" fontWeight="medium">
                       Link
@@ -326,147 +179,21 @@ export function TaskDialog({
                   </Box>
 
                   <Grid gap="4" w="full" columns={{ base: 1, md: 2 }}>
-                    {/* Board & Column Selection - show when boards are available and no columns prop */}
-                    {boards.length > 0 && !columns && (
-                      <>
-                        <Box>
-                          <Text mb="1" fontSize="sm" fontWeight="medium">
-                            Board
-                          </Text>
-                          <Select.Root
-                            collection={createListCollection({
-                              items: boards.map((board) => ({ label: board.name, value: board.id }))
-                            })}
-                            value={[selectedBoardId]}
-                            onValueChange={(details) => {
-                              const newBoardId = details.value[0];
-                              setSelectedBoardId(newBoardId);
-                              const board = boards.find((b) => b.id === newBoardId);
-                              if (board?.columns && board.columns.length > 0) {
-                                setSelectedColumnId(board.columns[0].id);
-                              }
-                            }}
-                          >
-                            <Select.Control>
-                              <Select.Trigger w="full">
-                                <Select.ValueText placeholder="Select Board" />
-                              </Select.Trigger>
-                            </Select.Control>
-                            <Select.Positioner>
-                              <Select.Content>
-                                {boards.map((board) => (
-                                  <Select.Item
-                                    key={board.id}
-                                    item={{ label: board.name, value: board.id }}
-                                  >
-                                    <Select.ItemText>{board.name}</Select.ItemText>
-                                  </Select.Item>
-                                ))}
-                              </Select.Content>
-                            </Select.Positioner>
-                          </Select.Root>
-                        </Box>
-                        <Box>
-                          <Text mb="1" fontSize="sm" fontWeight="medium">
-                            Column
-                          </Text>
-                          <input type="hidden" name="columnId" value={selectedColumnId} />
-                          <Select.Root
-                            collection={createListCollection({
-                              items: availableColumns.map((col) => ({
-                                label: col.name,
-                                value: col.id
-                              }))
-                            })}
-                            value={[selectedColumnId]}
-                            onValueChange={(details) => {
-                              setSelectedColumnId(details.value[0]);
-                              const hiddenInput = document.querySelector(
-                                'input[name="columnId"]'
-                              ) as HTMLInputElement;
-                              if (hiddenInput) {
-                                hiddenInput.value = details.value[0];
-                              }
-                            }}
-                          >
-                            <Select.Control>
-                              <Select.Trigger w="full">
-                                <Select.ValueText placeholder="Select Column" />
-                              </Select.Trigger>
-                            </Select.Control>
-                            <Select.Positioner>
-                              <Select.Content>
-                                {availableColumns.map((col) => (
-                                  <Select.Item
-                                    key={col.id}
-                                    item={{ label: col.name, value: col.id }}
-                                  >
-                                    <Select.ItemText>{col.name}</Select.ItemText>
-                                  </Select.Item>
-                                ))}
-                              </Select.Content>
-                            </Select.Positioner>
-                          </Select.Root>
-                        </Box>
-                      </>
-                    )}
-                    {/* Column Selection (when columns provided - board page scenario) */}
-                    {columns && columns.length > 0 && (
-                      <Box>
-                        <Text mb="1" fontSize="sm" fontWeight="medium">
-                          Column
-                        </Text>
-                        <input
-                          type="hidden"
-                          name="columnId"
-                          value={task?.columnId || defaultColumnId}
-                        />
-                        <Select.Root
-                          collection={createListCollection({
-                            items: columns.map((col) => ({ label: col.name, value: col.id }))
-                          })}
-                          defaultValue={
-                            task?.columnId
-                              ? [task.columnId]
-                              : defaultColumnId
-                                ? [defaultColumnId]
-                                : []
-                          }
-                          onValueChange={(details) => {
-                            const hiddenInput = document.querySelector(
-                              'input[name="columnId"]'
-                            ) as HTMLInputElement;
-                            if (hiddenInput) {
-                              hiddenInput.value = details.value[0];
-                            }
-                          }}
-                        >
-                          <Select.Control>
-                            <Select.Trigger w="full">
-                              <Select.ValueText />
-                            </Select.Trigger>
-                          </Select.Control>
-                          <Select.Positioner>
-                            <Select.Content>
-                              {columns.map((col) => (
-                                <Select.Item key={col.id} item={{ label: col.name, value: col.id }}>
-                                  <Select.ItemText>{col.name}</Select.ItemText>
-                                </Select.Item>
-                              ))}
-                            </Select.Content>
-                          </Select.Positioner>
-                        </Select.Root>
-                      </Box>
-                    )}
+                    <TaskLocationFields
+                      boards={columns ? undefined : boards}
+                      columns={boardColumns}
+                      boardId={boardId}
+                      columnId={columnId}
+                      onChange={setChosenLocation}
+                    />
 
-                    {/* Priority */}
                     <Box>
                       <Text mb="2" fontSize="sm" fontWeight="medium">
                         Priority
                       </Text>
                       <RadioButtonGroup.Root
                         name="priority"
-                        defaultValue={task?.priority || 'medium'}
+                        defaultValue={task?.priority || (isEdit ? undefined : 'medium')}
                       >
                         <RadioButtonGroup.Item value="low" colorPalette="green">
                           <RadioButtonGroup.ItemText>Low</RadioButtonGroup.ItemText>
@@ -491,7 +218,6 @@ export function TaskDialog({
                       </RadioButtonGroup.Root>
                     </Box>
 
-                    {/* Due Date */}
                     <Box>
                       <HStack justifyContent="space-between" mb="2">
                         <Text fontSize="sm" fontWeight="medium">
@@ -513,12 +239,11 @@ export function TaskDialog({
                       <QuickDateTimePicker value={dueDate} onChange={setDueDate} size="md" />
                     </Box>
 
-                    {/* Reminder */}
                     <Box>
                       <HStack gap="2">
                         <Checkbox
                           checked={createReminder}
-                          onCheckedChange={(e) => handleReminderChange(e.checked as boolean)}
+                          onCheckedChange={(details) => setCreateReminder(details.checked === true)}
                         />
                         <Text fontSize="sm">
                           <Bell size={14} style={{ display: 'inline', marginRight: '4px' }} />
@@ -528,7 +253,6 @@ export function TaskDialog({
                     </Box>
                   </Grid>
 
-                  {/* Advanced Options Toggle */}
                   <Button
                     type="button"
                     variant="ghost"
@@ -538,202 +262,27 @@ export function TaskDialog({
                     {showAdvanced ? 'Hide' : 'Show'} Advanced Options
                   </Button>
 
-                  {/* Advanced Options */}
                   {showAdvanced && (
-                    <VStack
-                      gap="4"
-                      borderColor="border.default"
-                      borderTopWidth="1px"
-                      w="full"
-                      pt="4"
-                    >
-                      {/* Recurring Pattern */}
-                      <Box w="full">
-                        <Text mb="1" fontSize="sm" fontWeight="medium">
-                          <RefreshCw size={14} style={{ display: 'inline', marginRight: '4px' }} />
-                          Recurring
-                        </Text>
-                        <Select.Root
-                          collection={recurringOptions}
-                          value={[recurringPattern]}
-                          onValueChange={(e) => handleRecurringChange(e.value[0] || '')}
-                        >
-                          <Select.Control>
-                            <Select.Trigger w="full">
-                              <Select.ValueText placeholder="No recurrence" />
-                            </Select.Trigger>
-                          </Select.Control>
-                          <Select.Positioner>
-                            <Select.Content>
-                              {recurringOptions.items.map((item) => (
-                                <Select.Item key={item.value} item={item}>
-                                  <Select.ItemText>{item.label}</Select.ItemText>
-                                </Select.Item>
-                              ))}
-                            </Select.Content>
-                          </Select.Positioner>
-                        </Select.Root>
-                      </Box>
-
-                      {/* Recurring End Date */}
-                      {recurringPattern && recurringPattern !== '' && (
-                        <Box w="full">
-                          <Text mb="1" fontSize="sm" fontWeight="medium">
-                            <Calendar size={14} style={{ display: 'inline', marginRight: '4px' }} />
-                            End Date (optional)
-                          </Text>
-                          <SimpleDatePicker
-                            value={
-                              recurringEndDate
-                                ? new Date(recurringEndDate).toISOString().split('T')[0]
-                                : ''
-                            }
-                            onChange={(value) => {
-                              setRecurringEndDate(value ? new Date(value).toISOString() : '');
-                            }}
-                            placeholder="Leave empty for indefinite"
-                          />
-                          <Text mt="1" color="fg.muted" fontSize="xs">
-                            Leave empty to repeat indefinitely
-                          </Text>
-                        </Box>
-                      )}
-
-                      {/* Labels */}
-                      <Box w="full">
-                        <Text mb="1" fontSize="sm" fontWeight="medium">
-                          <Tag size={14} style={{ display: 'inline', marginRight: '4px' }} />
-                          Labels
-                        </Text>
-                        <HStack gap="2" flexWrap="wrap">
-                          {labels.map((label) => (
-                            <HStack
-                              key={label}
-                              gap="1"
-                              borderRadius="md"
-                              py="1"
-                              px="2"
-                              fontSize="sm"
-                              bg="colorPalette.subtle"
-                            >
-                              <Text>{label}</Text>
-                              <IconButton
-                                size="xs"
-                                variant="ghost"
-                                aria-label={`Remove label ${label}`}
-                                onClick={(e) => {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleRemoveLabel(label);
-                                }}
-                                type="button"
-                              >
-                                <X size={12} />
-                              </IconButton>
-                            </HStack>
-                          ))}
-                          <Input
-                            placeholder="Add label..."
-                            size="sm"
-                            value={newLabel}
-                            onChange={(e) => setNewLabel(e.target.value)}
-                            onKeyDown={(e) => {
-                              if (e.key === 'Enter') {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                handleAddLabel(newLabel);
-                                setNewLabel('');
-                              }
-                            }}
-                            maxW="150px"
-                          />
-                        </HStack>
-                      </Box>
-
-                      {/* Subtasks */}
-                      <Box w="full">
-                        <Text mb="1" fontSize="sm" fontWeight="medium">
-                          <CheckSquare
-                            size={14}
-                            style={{ display: 'inline', marginRight: '4px' }}
-                          />
-                          Subtasks
-                        </Text>
-                        <VStack gap="2" alignItems="start">
-                          {subtasks.map((subtask, index) => (
-                            <HStack key={subtask.id || subtask.title} gap="2" w="full">
-                              <Checkbox
-                                size="sm"
-                                checked={subtask.completed}
-                                onCheckedChange={() => {
-                                  toggleSubtask(index);
-                                }}
-                              />
-                              <Text
-                                flex="1"
-                                color={subtask.completed ? 'fg.muted' : 'fg.default'}
-                                textDecoration={subtask.completed ? 'line-through' : 'none'}
-                                fontSize="sm"
-                              >
-                                {subtask.title}
-                              </Text>
-                              <IconButton
-                                size="xs"
-                                variant="ghost"
-                                aria-label="Remove subtask"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  e.preventDefault();
-                                  removeSubtask(index);
-                                }}
-                              >
-                                <X size={14} />
-                              </IconButton>
-                            </HStack>
-                          ))}
-                          <HStack gap="2" w="full">
-                            <Input
-                              size="sm"
-                              placeholder="Add subtask..."
-                              value={newSubtask}
-                              onChange={(e) => setNewSubtask(e.target.value)}
-                              onKeyDown={(e) => {
-                                if (e.key === 'Enter') {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  handleAddSubtask();
-                                }
-                              }}
-                            />
-                            <IconButton
-                              size="sm"
-                              aria-label="Add subtask"
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                handleAddSubtask();
-                              }}
-                              variant="outline"
-                              type="button"
-                            >
-                              <Plus size={14} />
-                            </IconButton>
-                          </HStack>
-                        </VStack>
-                      </Box>
-                    </VStack>
-                  )}
-
-                  {/* Notes Section */}
-                  {isEdit && task && (
-                    <Box w="full" mt="4">
-                      <NotesSection taskId={task.id} taskTitle={task.title} />
-                    </Box>
+                    <TaskAdvancedFields
+                      recurringPattern={recurringPattern}
+                      onRecurringPatternChange={setRecurringPattern}
+                      recurringEndDate={recurringEndDate}
+                      onRecurringEndDateChange={setRecurringEndDate}
+                      labels={labels}
+                      onLabelsChange={setLabels}
+                      subtasks={subtasks}
+                      onSubtasksChange={setSubtasks}
+                    />
                   )}
                 </VStack>
               </form>
 
-              {/* Dialog Footer */}
+              {isEdit && task && (
+                <Box w="full">
+                  <NotesSection taskId={task.id} taskTitle={task.title} />
+                </Box>
+              )}
+
               <Box borderColor="border.default" borderTopWidth="1px" w="full" mt="6" pt="4">
                 <HStack gap="3" justifyContent="flex-end" width="full">
                   <Dialog.CloseTrigger asChild>
