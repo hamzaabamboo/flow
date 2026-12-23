@@ -10,6 +10,7 @@ import { connect } from 'elysia-connect-middleware';
 import { eq } from 'drizzle-orm';
 
 import { db } from './db';
+import { handleRequestError } from './error-handler';
 import { logger } from './logger';
 import { webhookRoutes } from './routes/webhook';
 import { calendarRoutes, publicCalendarRoutes } from './routes/calendar';
@@ -61,6 +62,7 @@ if (!isProduction) {
 }
 
 const app = _app
+  .onError(handleRequestError)
   .use(
     cors({
       origin: process.env.FRONTEND_URL || 'http://localhost:3001',
@@ -265,11 +267,6 @@ const app = _app
       status: statusCode,
       headers: headers as HeadersInit
     });
-  })
-  .onError(({ error, set }) => {
-    logger.error(error, 'Server error');
-    set.status = 500;
-    return { error: 'Internal server error' };
   });
 
 export { app, _app };
