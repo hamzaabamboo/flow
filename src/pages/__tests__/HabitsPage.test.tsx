@@ -113,6 +113,34 @@ describe('HabitsPage', () => {
     expect(screen.getByText('Weekly Habits').parentElement).toHaveTextContent('Weekly Habits0');
   });
 
+  it('should mark a paused habit and name the habit on each button', async () => {
+    getMockRoute(mockApi.api.habits).get.mockResolvedValue({
+      data: [mockHabits[0], { ...mockHabits[1], active: false }],
+      error: null
+    });
+
+    renderWithProviders(<HabitsPage />);
+
+    expect(await screen.findByRole('button', { name: 'Disable habit Morning Run' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Enable habit Read Books' })).toBeVisible();
+    expect(screen.getAllByText('Paused')).toHaveLength(1);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(document.title).toBe('Habits · HamFlow');
+  });
+
+  it('should load the habits again after a failed load', async () => {
+    const user = userEvent.setup();
+    getMockRoute(mockApi.api.habits).get.mockResolvedValueOnce({
+      data: null,
+      error: { status: 502 }
+    });
+
+    renderWithProviders(<HabitsPage />);
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Morning Run')).toBeInTheDocument();
+  });
+
   it('should say when habits cannot be loaded', async () => {
     getMockRoute(mockApi.api.habits).get.mockResolvedValue({ data: null, error: { status: 502 } });
 
@@ -230,7 +258,7 @@ describe('HabitsPage', () => {
 
     await waitFor(() => expect(screen.getByText('Morning Run')).toBeInTheDocument());
 
-    const editBtns = screen.getAllByLabelText('Edit habit');
+    const editBtns = screen.getAllByLabelText(/^Edit habit/);
     await user.click(editBtns[0]);
 
     expect(screen.getByText('Edit Habit')).toBeInTheDocument();

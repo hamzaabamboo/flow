@@ -1,19 +1,20 @@
 import { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Plus, Target } from 'lucide-react';
-import { Box, Center, Grid, VStack, HStack } from '../../../styled-system/jsx';
-import * as Card from '../../components/ui/styled/card';
+import { Plus } from 'lucide-react';
+import { VStack } from 'styled-system/jsx';
+import { PageSection } from '../../components/Settings/PageSection';
+import { PageLoadError, PageLoading } from '../../components/Settings/PageStatus';
+import { StatGrid } from '../../components/Settings/StatGrid';
 import { Button } from '../../components/ui/button';
+import { PageHeader } from '../../components/ui/page-header';
 import { Text } from '../../components/ui/text';
-import { Heading } from '../../components/ui/heading';
-import { Spinner } from '../../components/ui/spinner';
 import { useSpace } from '../../contexts/SpaceContext';
 import { useToaster } from '../../contexts/ToasterContext';
 import { useDialogs } from '../../utils/useDialogs';
 import type { Habit } from '../../shared/types/calendar';
 import { api } from '../../api/client';
-import { HabitCard } from './HabitCard';
 import { HabitDialog } from './HabitDialog';
+import { HabitRow } from './HabitRow';
 import {
   EMPTY_HABIT_FORM,
   formatDays,
@@ -21,6 +22,8 @@ import {
   type HabitFormData,
   type HabitWithStats
 } from './habitForm';
+
+const TAP_HEIGHT = { base: '11', lg: '9' } as const;
 
 const averageStreak = (habits: Habit[]) =>
   Math.round(
@@ -117,84 +120,43 @@ export default function HabitsPage() {
     { label: 'Avg. Streak', value: formatDays(averageStreak(activeHabits)) }
   ];
 
-  return (
-    <Box data-space={currentSpace} p={{ base: '2', md: '4' }}>
-      <VStack gap="6" alignItems="stretch">
-        <HStack justifyContent="space-between">
-          <VStack gap="1" alignItems="start">
-            <Heading size="2xl">Habits</Heading>
-            <Text color="fg.muted">Build consistent routines and track your progress</Text>
-          </VStack>
-          <Button onClick={() => setIsCreateOpen(true)} size="lg" colorPalette="blue">
-            <Plus width="20" height="20" />
-            New Habit
-          </Button>
-        </HStack>
-
-        {habits.length > 0 && (
-          <Grid
-            gap="4"
-            columns={{ base: 2, md: 4 }}
-            borderColor="border.default"
-            borderRadius="lg"
-            borderWidth="1px"
-            p="4"
-            bg="bg.subtle"
-          >
-            {summary.map(({ label, value }) => (
-              <VStack key={label} gap="1" alignItems="start">
-                <Text color="fg.muted" fontSize="sm">
-                  {label}
-                </Text>
-                <Text fontSize="2xl" fontWeight="bold">
-                  {value}
-                </Text>
-              </VStack>
-            ))}
-          </Grid>
-        )}
-
-        {isLoading ? (
-          <Center minH="40vh">
-            <Spinner size="lg" label="Loading habits..." />
-          </Center>
-        ) : isError ? (
-          <Center flexDirection="column" gap="3" minH="40vh">
-            <Text color="fg.muted">Could not load your habits.</Text>
-            <Button variant="outline" onClick={() => void refetch()}>
-              Try again
+  const renderHabits = () => {
+    if (isLoading) return <PageLoading label="Loading habits..." />;
+    if (isError) {
+      return <PageLoadError message="Could not load your habits." onRetry={() => void refetch()} />;
+    }
+    if (habits.length === 0) {
+      return (
+        <PageSection title="Your habits">
+          <VStack gap="3" py="8" px="3.5" textAlign="center">
+            <Text fontSize="sm" fontWeight="medium">
+              No habits yet
+            </Text>
+            <Text color="fg.muted" fontSize="sm">
+              Create your first habit to start building consistent routines
+            </Text>
+            <Button
+              variant="outline"
+              size="sm"
+              h={TAP_HEIGHT}
+              onClick={() => setIsCreateOpen(true)}
+            >
+              <Plus width="16" height="16" />
+              Create Habit
             </Button>
-          </Center>
-        ) : habits.length === 0 ? (
-          <Card.Root>
-            <Card.Body py="12" textAlign="center">
-              <VStack gap="4">
-                <Target style={{ margin: '0 auto', opacity: 0.5 }} width="48" height="48" />
-                <VStack gap="2">
-                  <Text fontSize="lg" fontWeight="medium">
-                    No habits yet
-                  </Text>
-                  <Text color="fg.muted">
-                    Create your first habit to start building consistent routines
-                  </Text>
-                </VStack>
-                <Button onClick={() => setIsCreateOpen(true)} colorPalette="blue">
-                  <Plus width="16" height="16" />
-                  Create Habit
-                </Button>
-              </VStack>
-            </Card.Body>
-          </Card.Root>
-        ) : (
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: 'repeat(auto-fill, minmax(min(300px, 100%), 1fr))',
-              gap: '1rem'
-            }}
-          >
+          </VStack>
+        </PageSection>
+      );
+    }
+    return (
+      <>
+        <PageSection title="Summary">
+          <StatGrid stats={summary} />
+        </PageSection>
+        <PageSection title="Your habits">
+          <ul>
             {habits.map((habit) => (
-              <HabitCard
+              <HabitRow
                 key={habit.id}
                 habit={habit}
                 onToggleActive={() =>
@@ -204,19 +166,36 @@ export default function HabitsPage() {
                 onDelete={() => void handleDelete(habit)}
               />
             ))}
-          </div>
-        )}
+          </ul>
+        </PageSection>
+      </>
+    );
+  };
 
-        <HabitDialog
-          open={isCreateOpen || editingHabit !== null}
-          isEditing={editingHabit !== null}
-          isSaving={saveMutation.isPending}
-          formData={formData}
-          onChange={setFormData}
-          onSubmit={() => saveMutation.mutate({ id: editingHabit?.id, data: formData })}
-          onClose={closeDialog}
-        />
-      </VStack>
-    </Box>
+  return (
+    <VStack gap="4" alignItems="stretch" w="full" maxW="1180px">
+      <PageHeader
+        title="Habits"
+        description="Build consistent routines and track your progress"
+        actions={
+          <Button variant="outline" size="sm" h={TAP_HEIGHT} onClick={() => setIsCreateOpen(true)}>
+            <Plus width="16" height="16" />
+            New Habit
+          </Button>
+        }
+      />
+
+      {renderHabits()}
+
+      <HabitDialog
+        open={isCreateOpen || editingHabit !== null}
+        isEditing={editingHabit !== null}
+        isSaving={saveMutation.isPending}
+        formData={formData}
+        onChange={setFormData}
+        onSubmit={() => saveMutation.mutate({ id: editingHabit?.id, data: formData })}
+        onClose={closeDialog}
+      />
+    </VStack>
   );
 }
