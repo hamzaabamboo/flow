@@ -18,6 +18,9 @@ vi.mock('../../api/client', () => ({
         patch: vi.fn(),
         'test-summary': {
           post: vi.fn()
+        },
+        export: {
+          get: vi.fn()
         }
       },
       notes: {
@@ -34,6 +37,12 @@ vi.mock('../../api/client', () => ({
       'external-calendars': vi.fn()
     }
   }
+}));
+
+const confirmMock = vi.fn();
+
+vi.mock('../../utils/useDialogs', () => ({
+  useDialogs: () => ({ confirm: confirmMock })
 }));
 
 interface MockEndpoint extends Mock {
@@ -125,6 +134,7 @@ describe('SettingsPage', () => {
     vi.clearAllMocks();
     queryClient.clear();
     localStorage.clear();
+    confirmMock.mockResolvedValue(true);
 
     // Default mock responses
     asMock(api.api.settings.get).mockResolvedValue({ data: mockSettings, error: null });
@@ -148,8 +158,8 @@ describe('SettingsPage', () => {
 
   it('should render settings content', async () => {
     renderWithProviders(<SettingsPage />);
-    expect(await screen.findByText('Settings')).toBeInTheDocument();
-    expect(screen.getByText('Notifications')).toBeInTheDocument();
+    expect(await screen.findByText('Notifications')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent('Settings');
     expect(screen.getByText('Calendar Integration')).toBeInTheDocument();
     expect(screen.getByText('External Calendars')).toBeInTheDocument();
     expect(screen.getByText('API Tokens')).toBeInTheDocument();
@@ -416,7 +426,10 @@ describe('SettingsPage', () => {
 
   it('should load the saved settings again when a change could not be saved', async () => {
     const user = userEvent.setup();
-    asMock(api.api.settings.patch).mockResolvedValue({ data: null, error: { status: 500 } });
+    asMock(api.api.settings.patch).mockImplementation(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return { data: null, error: { status: 500 } };
+    });
     asMock(api.api.settings.get).mockImplementation(async () => ({
       data: structuredClone(mockSettings),
       error: null
@@ -428,5 +441,113 @@ describe('SettingsPage', () => {
 
     await waitFor(() => expect(api.api.settings.get).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(screen.getAllByRole('checkbox')[4]).toBeChecked());
+  });
+
+  it('should offer a retry when the settings cannot be loaded', async () => {
+    const user = userEvent.setup();
+    asMock(api.api.settings.get).mockResolvedValueOnce({ data: null, error: { status: 502 } });
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Notifications')).toBeInTheDocument();
+  });
+
+  it('should name every switch and flip it before the server answers', async () => {
+    const user = userEvent.setup();
+    asMock(api.api.settings.patch).mockImplementation(() => new Promise(() => {}));
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByRole('checkbox', { name: 'Morning summary' }));
+
+    expect(screen.getByRole('checkbox', { name: 'Morning summary' })).not.toBeChecked();
+    expect(api.api.settings.patch).toHaveBeenCalledWith({
+      notifications: { ...mockSettings.notifications, morningSummary: false }
+    });
+    expect(mockSettings.notifications.morningSummary).toBe(true);
+  });
+
+  it('should keep one summary space chosen', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Work' }));
+
+    expect(api.api.settings.patch).not.toHaveBeenCalled();
+  });
+
+  it('should keep a calendar when the delete is not confirmed', async () => {
+    const user = userEvent.setup();
+    confirmMock.mockResolvedValue(false);
+    mockExternalCalendarsGet.mockResolvedValue({
+      data: [
+        { id: 'c1', name: 'Team', icalUrl: 'http://u', enabled: true, space: 'work', color: 'red' }
+      ],
+      error: null
+    });
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete calendar Team' }));
+
+    expect(confirmMock).toHaveBeenCalled();
+    expect(mockExternalCalendarsDelete).not.toHaveBeenCalled();
+    expect(screen.getByRole('checkbox', { name: 'Team' })).toBeChecked();
+  });
+
+  it('should ask before it deletes an API token', async () => {
+    const user = userEvent.setup();
+    mockApiTokensDelete.mockResolvedValue({ data: {}, error: null });
+    mockApiTokensGet.mockResolvedValue({
+      data: [{ id: 't1', name: 'Raycast', createdAt: '2026-12-01T00:00:00Z', lastUsedAt: null }],
+      error: null
+    });
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Delete token Raycast' }));
+
+    expect(confirmMock).toHaveBeenCalled();
+    await waitFor(() => expect(mockApiTokensDelete).toHaveBeenCalled());
+  });
+
+  it('should say when calendars and tokens cannot be loaded', async () => {
+    mockExternalCalendarsGet.mockResolvedValue({ data: null, error: { status: 502 } });
+    mockApiTokensGet.mockResolvedValue({ data: null, error: { status: 502 } });
+    renderWithProviders(<SettingsPage />);
+
+    expect(await screen.findByText('Could not load your calendars.')).toBeInTheDocument();
+    expect(await screen.findByText('Could not load your API tokens.')).toBeInTheDocument();
+    expect(screen.queryByText('No external calendars added yet.')).not.toBeInTheDocument();
+  });
+
+  it('should download the export as a JSON file', async () => {
+    const user = userEvent.setup();
+    const exported = { exportDate: '2026-12-24T00:00:00.000Z', data: { tasks: [{ id: 't1' }] } };
+    asMock(api.api.settings.export.get).mockResolvedValue({ data: exported, error: null });
+    const createUrl = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:export');
+    const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {});
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Export' }));
+
+    await waitFor(() => expect(click).toHaveBeenCalledTimes(1));
+    const file = createUrl.mock.calls[0][0] as Blob;
+    expect(JSON.parse(await file.text())).toEqual(exported);
+    createUrl.mockRestore();
+    click.mockRestore();
+  });
+
+  it('should say when the export fails', async () => {
+    const user = userEvent.setup();
+    asMock(api.api.settings.export.get).mockResolvedValue({ data: null, error: { status: 500 } });
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Export' }));
+
+    await waitFor(() =>
+      expect(mockToasterContext.toast).toHaveBeenCalledWith(
+        'Could not export your data. Try again.',
+        expect.anything()
+      )
+    );
   });
 });
