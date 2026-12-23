@@ -8,6 +8,7 @@ import { QuickAddDialog } from '../QuickAdd/QuickAddDialog';
 import '@testing-library/jest-dom';
 import { useToaster } from '../../contexts/ToasterContext';
 import { asMock } from '../../test/mocks/api';
+import type { Task } from '../../shared/types';
 
 // Mocks
 vi.mock('../../contexts/SpaceContext', () => ({
@@ -20,7 +21,7 @@ vi.mock('../../contexts/ToasterContext', () => ({
   useToaster: vi.fn()
 }));
 
-// Enhanced Mock TaskDialog to allow triggering submit
+// Mirrors the field names and encodings the real TaskDialog submits
 vi.mock('../Board/TaskDialog', () => ({
   TaskDialog: ({
     open,
@@ -29,17 +30,22 @@ vi.mock('../Board/TaskDialog', () => ({
   }: {
     open: boolean;
     onSubmit: React.FormEventHandler;
-    task: { title: string };
+    task: Task;
   }) =>
     open ? (
-      <div data-testid="task-dialog" data-title={task.title}>
+      <div data-testid="task-dialog" data-title={task.title} data-due={task.dueDate}>
         <form onSubmit={onSubmit}>
           <input type="hidden" name="title" defaultValue={task.title} />
-          <input type="hidden" name="priority" defaultValue="high" />
-          <input type="hidden" name="description" defaultValue="" />
-          <input type="hidden" name="deadline" defaultValue="" />
-          <input type="hidden" name="labels" defaultValue="" />
-          <input type="hidden" name="columnId" defaultValue="" />
+          <input type="hidden" name="description" defaultValue={task.description ?? ''} />
+          <input type="hidden" name="link" defaultValue={task.link ?? ''} />
+          <input type="hidden" name="columnId" defaultValue={task.columnId} />
+          <input type="hidden" name="priority" defaultValue={task.priority} />
+          <input type="hidden" name="dueDate" defaultValue={task.dueDate ?? ''} />
+          <input type="hidden" name="labels" defaultValue={JSON.stringify(task.labels ?? [])} />
+          <input type="hidden" name="subtasks" defaultValue="[]" />
+          <input type="hidden" name="recurringPattern" defaultValue="" />
+          <input type="hidden" name="recurringEndDate" defaultValue="" />
+          <input type="hidden" name="createReminder" defaultValue="true" />
           <button type="submit">Submit Task</button>
         </form>
       </div>
@@ -81,6 +87,18 @@ describe('QuickAddDialog', () => {
 
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: queryClient }, children);
+
+  const Harness = () => {
+    const [open, setOpen] = React.useState(true);
+    return (
+      <>
+        <button type="button" onClick={() => setOpen(false)}>
+          Close from outside
+        </button>
+        <QuickAddDialog open={open} onOpenChange={setOpen} />
+      </>
+    );
+  };
 
   it('should render input when open', () => {
     render(<QuickAddDialog open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
@@ -157,6 +175,94 @@ describe('QuickAddDialog', () => {
     });
   });
 
+  describe('With a parent that closes the dialog', () => {
+    it('should still open the task dialog with the parsed task', async () => {
+      mockPost.mockResolvedValue({
+        data: { action: 'create_task', data: { title: 'Buy milk' } },
+        error: null
+      });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      render(<Harness />, { wrapper });
+
+      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'buy milk{Enter}');
+
+      await waitFor(() =>
+        expect(screen.getByTestId('task-dialog')).toHaveAttribute('data-title', 'Buy milk')
+      );
+      expect(screen.queryByPlaceholderText(/Type something quick/i)).toBeNull();
+    });
+
+    it('should use the typed text when the parser falls back to the inbox', async () => {
+      mockPost.mockResolvedValue({
+        data: { action: 'create_inbox_item', data: { title: 'Add task: buy milk' } },
+        error: null
+      });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      render(<Harness />, { wrapper });
+
+      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'buy milk{Enter}');
+
+      await waitFor(() =>
+        expect(screen.getByTestId('task-dialog')).toHaveAttribute('data-title', 'buy milk')
+      );
+    });
+
+    it('should not open the task dialog after a cancelled parse', async () => {
+      let resolveParse: (value: unknown) => void = () => {};
+      mockPost.mockReturnValue(new Promise((resolve) => (resolveParse = resolve)));
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      render(<Harness />, { wrapper });
+
+      await user.type(screen.getByPlaceholderText(/Type something quick/i), 'buy milk{Enter}');
+      await user.click(screen.getByText('Close from outside'));
+      resolveParse({ data: { action: 'create_task', data: { title: 'Buy milk' } }, error: null });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+
+      expect(screen.queryByTestId('task-dialog')).toBeNull();
+    });
+
+    it('should save every field the task dialog submits', async () => {
+      mockPost.mockResolvedValue({
+        data: {
+          action: 'create_task',
+          data: {
+            title: 'Check docs',
+            deadline: '2026-12-28T15:00:00+09:00',
+            labels: ['docs', 'review'],
+            link: 'https://example.com',
+            columnId: 'col-1'
+          }
+        },
+        error: null
+      });
+      mockTaskPost.mockResolvedValue({ data: { id: 't1' }, error: null });
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      render(<Harness />, { wrapper });
+
+      await user.type(
+        screen.getByPlaceholderText(/Type something quick/i),
+        'check docs https://example.com{Enter}'
+      );
+      await user.click(await screen.findByText('Submit Task'));
+
+      await waitFor(() =>
+        expect(mockTaskPost).toHaveBeenCalledWith({
+          title: 'Check docs',
+          description: undefined,
+          dueDate: '2026-12-28T15:00:00+09:00',
+          priority: 'medium',
+          labels: ['docs', 'review'],
+          subtasks: [],
+          columnId: 'col-1',
+          reminderMinutesBefore: 60,
+          recurringPattern: undefined,
+          recurringEndDate: undefined,
+          link: 'https://example.com'
+        })
+      );
+    });
+  });
+
   describe('Task Submission', () => {
     it('should submit task via TaskDialog', async () => {
       // Setup: get to TaskDialog state first
@@ -182,7 +288,8 @@ describe('QuickAddDialog', () => {
         expect(mockTaskPost).toHaveBeenCalledWith(
           expect.objectContaining({
             title: 'Submitted Task',
-            priority: 'high'
+            priority: 'medium',
+            labels: []
           })
         );
         expect(mockToast).toHaveBeenCalledWith(

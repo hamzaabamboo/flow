@@ -1,5 +1,6 @@
 import type { KeyboardEvent, FormEvent } from 'react';
 import { useState, useRef, useEffect } from 'react';
+import { addDays, startOfDay } from 'date-fns';
 import { Sparkles, Loader2, ArrowRight } from 'lucide-react';
 import { useQueryClient } from '@tanstack/react-query';
 import { useSpace } from '../../contexts/SpaceContext';
@@ -11,171 +12,128 @@ import { Spinner } from '../ui/spinner';
 import { Dialog } from '../ui/dialog';
 import { TaskDialog } from '../Board/TaskDialog';
 import { HStack, VStack, Box } from 'styled-system/jsx';
+import type { Task } from '../../shared/types';
+import { jstToUtc, nowInJst } from '../../shared/utils/timezone';
 import { api } from '../../api/client';
+import { refreshTaskViews } from './refreshTaskViews';
 
 interface QuickAddDialogProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
 
-interface ParsedTask {
-  title: string;
-  description?: string;
-  dueDate?: string;
-  priority?: 'urgent' | 'high' | 'medium' | 'low';
-  labels?: string[];
-  boardId?: string;
-  columnId?: string;
-}
+const COMMAND_PREFIX = 'Add task: ';
+
+const tomorrowInJst = () => jstToUtc(startOfDay(addDays(nowInJst(), 1))).toISOString();
 
 export function QuickAddDialog({ open, onOpenChange }: QuickAddDialogProps) {
   const [input, setInput] = useState('');
   const [isParsing, setIsParsing] = useState(false);
-  const [parsedTask, setParsedTask] = useState<ParsedTask | null>(null);
+  const [draft, setDraft] = useState<Task | null>(null);
   const [showTaskDialog, setShowTaskDialog] = useState(false);
   const { currentSpace } = useSpace();
   const queryClient = useQueryClient();
   const inputRef = useRef<HTMLInputElement>(null);
+  const parseRequest = useRef(0);
+  const isSubmitting = useRef(false);
   const { toast } = useToaster();
 
-  // Focus input when dialog opens
   useEffect(() => {
     if (open) {
       setTimeout(() => inputRef.current?.focus(), 100);
-    }
-  }, [open]);
-
-  // Reset state when quick add dialog closes
-  useEffect(() => {
-    if (!open) {
+    } else {
+      parseRequest.current += 1;
       setInput('');
-      setParsedTask(null);
       setIsParsing(false);
-      setShowTaskDialog(false);
     }
   }, [open]);
 
   const parseInput = async () => {
-    if (!input.trim()) return;
+    const text = input.trim();
+    if (!text) return;
 
+    parseRequest.current += 1;
+    const request = parseRequest.current;
     setIsParsing(true);
+
+    const parsed: Task = {
+      id: '',
+      title: text,
+      dueDate: tomorrowInJst(),
+      priority: 'medium',
+      labels: [],
+      columnId: '',
+      space: currentSpace,
+      subtasks: []
+    };
 
     try {
       const { data: result, error } = await api.api.command.post({
-        command: `Add task: ${input}`,
+        command: `${COMMAND_PREFIX}${text}`,
         space: currentSpace
       });
+      if (error || !result) throw new Error('Command parsing failed');
 
-      if (!error && result) {
-        // Extract parsed data from command response
-        if (result.action === 'create_task' || result.action === 'create_inbox_item') {
-          // Calculate smart defaults
-          const tomorrow = new Date();
-          tomorrow.setDate(tomorrow.getDate() + 1);
-          const tomorrowISO = tomorrow.toISOString().split('T')[0];
+      if (result.action === 'create_task') {
+        const { title, description, deadline, priority, labels, link, columnId } =
+          result.data as Partial<Task> & { deadline?: string };
 
-          const parsed = {
-            title: result.data.title || input,
-            description: result.data.description,
-            dueDate: result.data.deadline || tomorrowISO, // Default to tomorrow
-            priority: result.data.priority || 'medium', // Default to medium priority
-            labels: result.data.labels || [],
-            boardId: result.data.boardId,
-            columnId: result.data.columnId
-          };
-          setParsedTask(parsed);
-
-          // Close quick add dialog and open task dialog
-          onOpenChange(false);
-          // Delay opening task dialog to ensure state is set
-          setTimeout(() => {
-            setShowTaskDialog(true);
-          }, 100);
-        } else {
-          // Fallback: use input as title with smart defaults
-          const tomorrow = new Date();
-          tomorrow.setDate(tomorrow.getDate() + 1);
-          const tomorrowISO = tomorrow.toISOString().split('T')[0];
-
-          setParsedTask({
-            title: input,
-            dueDate: tomorrowISO, // Default to tomorrow
-            priority: 'medium', // Default priority
-            labels: []
-          });
-          onOpenChange(false);
-          setTimeout(() => setShowTaskDialog(true), 100);
-        }
-      } else {
-        toast?.('Failed to parse input. Opening task dialog with raw input.', {
-          type: 'warning'
-        });
-        const tomorrow = new Date();
-        tomorrow.setDate(tomorrow.getDate() + 1);
-        const tomorrowISO = tomorrow.toISOString().split('T')[0];
-
-        setParsedTask({
-          title: input,
-          dueDate: tomorrowISO, // Default to tomorrow
-          priority: 'medium', // Default priority
-          labels: []
-        });
-        onOpenChange(false);
-        setTimeout(() => setShowTaskDialog(true), 100);
+        parsed.title = title?.replace(COMMAND_PREFIX, '') || text;
+        parsed.description = description;
+        parsed.dueDate = deadline || parsed.dueDate;
+        parsed.priority = priority || parsed.priority;
+        parsed.labels = labels || [];
+        parsed.link = link;
+        parsed.columnId = columnId || '';
       }
     } catch (error) {
       console.error('Failed to parse input:', error);
-      toast?.('Failed to parse input. Opening task dialog with raw input.', { type: 'warning' });
-      const tomorrow = new Date();
-      tomorrow.setDate(tomorrow.getDate() + 1);
-      const tomorrowISO = tomorrow.toISOString().split('T')[0];
-
-      setParsedTask({
-        title: input,
-        dueDate: tomorrowISO, // Default to tomorrow
-        priority: 'medium', // Default priority
-        labels: []
-      });
-      onOpenChange(false);
-      setTimeout(() => setShowTaskDialog(true), 100);
-    } finally {
-      setIsParsing(false);
+      if (parseRequest.current === request) {
+        toast?.('Failed to parse input. Opening task dialog with raw input.', { type: 'warning' });
+      }
     }
+
+    if (parseRequest.current !== request) return;
+
+    setIsParsing(false);
+    setDraft(parsed);
+    onOpenChange(false);
+    setTimeout(() => setShowTaskDialog(true), 100);
   };
 
   const handleTaskSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const formData = new FormData(e.currentTarget);
+    if (isSubmitting.current) return;
+    isSubmitting.current = true;
 
-    const labelsString = formData.get('labels') as string;
-    const taskData = {
-      title: formData.get('title') as string,
-      description: formData.get('description') as string,
-      dueDate: formData.get('deadline') as string,
-      priority: formData.get('priority') as string,
-      labels: labelsString ? labelsString.split(',').map((l) => l.trim()) : [],
-      columnId: formData.get('columnId') as string,
-      reminderMinutesBefore: formData.get('createReminder') === 'on' ? 60 : undefined,
-      recurringPattern: (formData.get('recurringPattern') as string) || undefined,
-      recurringEndDate: (formData.get('recurringEndDate') as string) || undefined,
-      link: (formData.get('link') as string) || undefined
-    };
+    const formData = new FormData(e.currentTarget);
+    const field = (name: string) => (formData.get(name) as string | null) || undefined;
 
     try {
-      const { error } = await api.api.tasks.post(taskData);
+      const { error } = await api.api.tasks.post({
+        title: formData.get('title') as string,
+        description: field('description'),
+        dueDate: field('dueDate'),
+        priority: field('priority'),
+        labels: JSON.parse(field('labels') ?? '[]'),
+        subtasks: JSON.parse(field('subtasks') ?? '[]'),
+        columnId: field('columnId'),
+        reminderMinutesBefore: field('createReminder') === 'true' ? 60 : undefined,
+        recurringPattern: field('recurringPattern'),
+        recurringEndDate: field('recurringEndDate'),
+        link: field('link')
+      });
+      if (error) throw new Error('Task creation failed');
 
-      if (!error) {
-        toast?.('Task created successfully!', { type: 'success' });
-        queryClient.invalidateQueries({ queryKey: ['tasks', currentSpace] });
-        queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
-        setShowTaskDialog(false);
-        setParsedTask(null);
-      } else {
-        toast?.('Failed to create task', { type: 'error' });
-      }
+      toast?.('Task created successfully!', { type: 'success' });
+      void refreshTaskViews(queryClient);
+      setShowTaskDialog(false);
+      setDraft(null);
     } catch (error) {
       console.error('Failed to create task:', error);
       toast?.('Failed to create task', { type: 'error' });
+    } finally {
+      isSubmitting.current = false;
     }
   };
 
@@ -276,40 +234,17 @@ export function QuickAddDialog({ open, onOpenChange }: QuickAddDialogProps) {
       )}
 
       {/* Task Dialog with Pre-filled Data */}
-      {parsedTask && showTaskDialog && (
+      {draft && showTaskDialog && (
         <TaskDialog
           open={showTaskDialog}
           onOpenChange={(isOpen) => {
             setShowTaskDialog(isOpen);
-            // Clean up when dialog closes
-            if (!isOpen) {
-              setTimeout(() => {
-                setInput('');
-                setParsedTask(null);
-                setIsParsing(false);
-              }, 100);
-            }
+            if (!isOpen) setDraft(null);
           }}
-          task={{
-            id: '',
-            title: parsedTask.title,
-            description: parsedTask.description,
-            dueDate: parsedTask.dueDate,
-            priority: parsedTask.priority,
-            labels: parsedTask.labels,
-            columnId: parsedTask.columnId || '',
-            space: currentSpace,
-            createdAt: new Date().toISOString(),
-            updatedAt: new Date().toISOString(),
-            createReminder: false,
-            recurringPattern: undefined,
-            recurringEndDate: undefined,
-            parentTaskId: undefined,
-            subtasks: []
-          }}
+          task={draft}
           onSubmit={(e) => void handleTaskSubmit(e)}
           mode="create"
-          defaultColumnId={parsedTask.columnId}
+          defaultColumnId={draft.columnId}
         />
       )}
     </>
