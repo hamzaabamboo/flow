@@ -22,6 +22,7 @@ import { pomodoroRoutes } from './routes/pomodoro';
 import { habitsRoutes } from './routes/habits';
 import { commandRoutes } from './routes/command';
 import { chatRoutes } from './routes/chat';
+import { chatRoutes } from './routes/chat';
 import { searchRoutes } from './routes/search';
 import { settingsRoutes } from './routes/settings';
 import { autoOrganizeRoutes } from './routes/autoOrganize';
@@ -97,6 +98,7 @@ const app = _app
       .use(pomodoroRoutes)
       .use(habitsRoutes)
       .use(commandRoutes)
+      .use(chatRoutes)
       .use(chatRoutes)
       .use(searchRoutes)
       .use(settingsRoutes)
