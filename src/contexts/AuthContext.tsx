@@ -3,7 +3,7 @@ import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
 import type { User, AuthContextType } from '@hamflow/shared';
 export type { AuthContextType };
 import { api } from '../api/client';
-import { clearOfflineCopies } from '../utils/offline-cache';
+import { clearOfflineCopies, clearTypedHistory } from '../utils/offline-cache';
 
 export const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
@@ -77,6 +77,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Still redirect even if request fails
+      clearTypedHistory();
       await clearOfflineCopies();
       window.location.href = '/login';
     }

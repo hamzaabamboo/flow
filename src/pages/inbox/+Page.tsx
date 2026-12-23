@@ -50,6 +50,8 @@ export default function InboxPage() {
     }
   });
 
+  const selectedIds = items.filter(({ id }) => selectedItems.has(id)).map(({ id }) => id);
+
   const { data: boards } = useQuery<BoardWithColumns[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
@@ -92,7 +94,7 @@ export default function InboxPage() {
   });
 
   const openDestinationModal = (itemId?: string) => {
-    const itemsToConvert = itemId ? [itemId] : Array.from(selectedItems);
+    const itemsToConvert = itemId ? [itemId] : selectedIds;
 
     const defaultColumn = destinations.flatMap(
       (board) => pickCaptureColumn(board.columns) ?? []
@@ -220,7 +222,7 @@ export default function InboxPage() {
             : 'Sort incoming items into boards'
         }
         actions={
-          selectedItems.size > 0 && (
+          selectedIds.length > 0 && (
             <>
               <Button
                 onClick={() => openDestinationModal()}
@@ -229,17 +231,17 @@ export default function InboxPage() {
                 h={{ base: '11', lg: '9' }}
               >
                 <ArrowRight />
-                Move to board ({selectedItems.size})
+                Move to board ({selectedIds.length})
               </Button>
               <Button
-                onClick={() => void handleDelete(Array.from(selectedItems))}
+                onClick={() => void handleDelete(selectedIds)}
                 variant="outline"
                 size="sm"
                 h={{ base: '11', lg: '9' }}
                 color="red.11"
               >
                 <Trash2 />
-                Delete ({selectedItems.size})
+                Delete ({selectedIds.length})
               </Button>
               <Button
                 onClick={() => setSelectedItems(new Set())}

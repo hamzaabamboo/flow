@@ -218,6 +218,7 @@ export function TaskDialog({
                       </Text>
                       <RadioButtonGroup.Root
                         name="priority"
+                        size="sm"
                         defaultValue={task ? (task.priority ?? NO_PRIORITY) : 'medium'}
                       >
                         {PRIORITIES.map(({ value, label, colorPalette }) => (

@@ -146,6 +146,11 @@ export default defineConfig({
             title: { textStyle: 'md' }
           }
         },
+        menu: {
+          base: {
+            content: { minW: '40', maxW: 'calc(100vw - 16px)', width: 'auto' }
+          }
+        },
         dialog: {
           base: {
             backdrop: {

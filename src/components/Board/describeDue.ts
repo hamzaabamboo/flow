@@ -20,13 +20,15 @@ export function describeDue(event: CalendarEvent, now: Date): { text: string; to
   const isLate = isPastDue(event, now);
   const distance = describeDistance(event, toJstDayNumber(due) - toJstDayNumber(now), isLate);
   const isOtherYear = getJstDateComponents(due).year !== getJstDateComponents(now).year;
-  const date = due.toLocaleDateString('en-US', {
-    weekday: 'short',
-    month: 'short',
-    day: 'numeric',
-    year: isOtherYear && !distance ? 'numeric' : undefined,
-    timeZone: 'Asia/Tokyo'
-  });
+  const date = due
+    .toLocaleDateString('en-US', {
+      weekday: 'short',
+      month: 'short',
+      day: 'numeric',
+      year: isOtherYear && !distance ? 'numeric' : undefined,
+      timeZone: 'Asia/Tokyo'
+    })
+    .replace(', ', ' ');
 
   return {
     text: [[date, formatEventTime(event)].filter(Boolean).join(' '), distance]

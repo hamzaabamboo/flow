@@ -55,7 +55,13 @@ export function useAgendaMutations() {
   const refresh = () => {
     void refreshTaskViews(queryClient);
   };
-  const showError = (error: Error) => toast?.(error.message, { type: 'error' });
+  const showError = (error: Error) =>
+    toast?.(
+      error instanceof TypeError ? 'No connection. The change was not saved' : error.message,
+      {
+        type: 'error'
+      }
+    );
   const settle = { onError: showError, onSettled: refresh };
 
   const toggleTask = useMutation({

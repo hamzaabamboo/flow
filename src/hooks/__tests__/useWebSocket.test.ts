@@ -107,8 +107,10 @@ describe('useWebSocket', () => {
   });
 
   it('should show reminders as a toast and a notification', async () => {
+    const shown = Object.assign(new EventTarget(), { close: vi.fn() });
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
     const notification = vi.fn(function (this: EventTarget) {
-      return Object.assign(new EventTarget(), { close: vi.fn() });
+      return shown;
     });
     const toast = vi.fn();
     vi.stubGlobal('Notification', Object.assign(notification, { permission: 'granted' }));
@@ -124,6 +126,10 @@ describe('useWebSocket', () => {
         expect.objectContaining({ body: 'Test reminder', requireInteraction: true })
       )
     );
+
+    shown.dispatchEvent(new Event('click'));
+    expect(focus).toHaveBeenCalled();
+    expect(shown.close).toHaveBeenCalled();
   });
 
   it('should come back after a server restart and refresh what it missed', () => {

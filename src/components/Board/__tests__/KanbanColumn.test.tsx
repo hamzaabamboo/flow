@@ -77,7 +77,7 @@ describe('KanbanColumn', () => {
     );
 
     const card = screen.getByRole('group', { name: 'Winter Live' });
-    expect(card).toHaveTextContent(/^Sat, Dec 26 18:30 · in 2dWinter Live/);
+    expect(card).toHaveTextContent(/^Sat Dec 26 18:30 · in 2dWinter Live/);
     expect(within(card).getByText('Provisional')).toBeInTheDocument();
     expect(within(card).getByText('Ticket secured')).toBeInTheDocument();
     expect(within(card).getByText('tokyo')).toBeInTheDocument();

@@ -95,6 +95,7 @@ export function Countdown({ targetDate, size = 'sm', showIcon = true }: Countdow
         color={timeLeft.isOverdue ? 'red.11' : isUrgent ? 'orange.11' : 'fg.muted'}
         fontSize="xs"
         fontWeight={isUrgent ? 'semibold' : 'normal'}
+        whiteSpace="nowrap"
       >
         {label}
       </Text>

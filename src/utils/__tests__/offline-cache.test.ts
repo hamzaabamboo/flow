@@ -1,12 +1,12 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { clearOfflineCopies } from '../offline-cache';
+import { clearOfflineCopies, clearTypedHistory } from '../offline-cache';
 
 describe('clearOfflineCopies', () => {
   afterEach(() => {
     vi.unstubAllGlobals();
   });
 
-  it('should delete the stored pages, answers and typed history', async () => {
+  it('should delete the stored pages and answers and keep what the user typed', async () => {
     localStorage.setItem('hamflow-chat', '{}');
     localStorage.setItem('commandHistory', '[]');
     localStorage.setItem('theme', 'dark');
@@ -16,6 +16,10 @@ describe('clearOfflineCopies', () => {
     await clearOfflineCopies();
 
     expect(remove.mock.calls).toEqual([['pages'], ['api-cache']]);
+    expect(localStorage.getItem('hamflow-chat')).toBe('{}');
+
+    clearTypedHistory();
+
     expect(localStorage.getItem('hamflow-chat')).toBeNull();
     expect(localStorage.getItem('commandHistory')).toBeNull();
     expect(localStorage.getItem('theme')).toBe('dark');

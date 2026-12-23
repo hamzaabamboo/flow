@@ -63,6 +63,16 @@ vi.mock('../../api/client', () => ({
   }
 }));
 
+const listed = (...ids: string[]) => ({
+  data: ids.map((id) => ({
+    id,
+    title: `Item ${id}`,
+    source: 'command',
+    createdAt: new Date().toISOString()
+  })),
+  error: null
+});
+
 describe('InboxPage Integration', () => {
   let queryClient: QueryClient;
 
@@ -163,6 +173,25 @@ describe('InboxPage Integration', () => {
 
     expect(screen.getByText('Move to board (1)')).toBeInTheDocument();
     expect(screen.getByText('Delete (1)')).toBeInTheDocument();
+  });
+
+  it('should keep the list and count only listed items after a background refresh', async () => {
+    const user = userEvent.setup();
+    mockInboxGet.mockResolvedValueOnce(listed('i1', 'i2'));
+    render(<InboxPage />, { wrapper });
+    await user.click((await screen.findAllByRole('checkbox'))[0]);
+    await user.click(screen.getAllByRole('checkbox')[1]);
+    expect(screen.getByRole('button', { name: 'Delete (2)' })).toBeInTheDocument();
+
+    mockInboxGet.mockResolvedValueOnce(listed('i2'));
+    await queryClient.invalidateQueries({ queryKey: ['inbox'] });
+    expect(await screen.findByRole('button', { name: 'Delete (1)' })).toBeInTheDocument();
+
+    mockInboxGet.mockResolvedValueOnce({ data: null, error: { status: 502 } });
+    await queryClient.invalidateQueries({ queryKey: ['inbox'] });
+    expect(mockInboxGet).toHaveBeenCalledTimes(3);
+    expect(screen.getByText('Item i2')).toBeInTheDocument();
+    expect(screen.queryByText('Could not load your inbox.')).toBeNull();
   });
 
   it('should drop the selection when the space changes', async () => {

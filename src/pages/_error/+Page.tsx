@@ -2,7 +2,15 @@ export { Page };
 
 import React from 'react';
 import { usePageContext } from 'vike-react/usePageContext';
-import { Home, RefreshCw, ChevronLeft, Search, ServerCrash, ShieldOff } from 'lucide-react';
+import {
+  Home,
+  RefreshCw,
+  ChevronLeft,
+  Search,
+  ServerCrash,
+  ShieldOff,
+  WifiOff
+} from 'lucide-react';
 import { Button } from '../../components/ui/button';
 import { Text } from '../../components/ui/text';
 import { Box, VStack, HStack, Center } from 'styled-system/jsx';
@@ -27,6 +35,9 @@ const handleGoHome = () => {
     window.location.href = '/';
   }
 };
+
+// The words Chrome, Firefox and Safari use when a request gets no answer
+const NO_ANSWER = /failed to fetch|networkerror|load failed/i;
 
 function Page() {
   const pageContext = usePageContext();
@@ -67,6 +78,16 @@ function Page() {
         subtitle: 'Authentication Required',
         message: 'Please log in to access this page.',
         icon: <ShieldOff width="64" height="64" />
+      };
+    }
+
+    const failure = pageContext.errorWhileRendering;
+    if (failure instanceof TypeError && NO_ANSWER.test(failure.message)) {
+      return {
+        title: 'No connection',
+        subtitle: 'HamFlow does not answer',
+        message: 'Check your connection, or wait a minute if HamFlow is being updated.',
+        icon: <WifiOff width="64" height="64" />
       };
     }
 

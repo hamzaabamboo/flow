@@ -80,7 +80,7 @@ export default function AnalyticsPage() {
   const {
     data: analyticsData,
     isLoading,
-    isError,
+    isLoadingError,
     refetch
   } = useQuery({
     queryKey: ['analytics', 'completions', startDate, endDate, currentSpace],
@@ -114,7 +114,7 @@ export default function AnalyticsPage() {
 
   const renderStats = () => {
     if (isLoading) return <PageLoading label="Loading analytics..." />;
-    if (isError) {
+    if (isLoadingError) {
       return (
         <PageLoadError
           message="Failed to load analytics data. Check your connection."
