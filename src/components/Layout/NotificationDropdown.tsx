@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Bell, Clock, X } from 'lucide-react';
 import { formatDistanceToNow } from 'date-fns';
 import { VStack, HStack, Box } from '../../../styled-system/jsx';
@@ -7,6 +7,7 @@ import * as Popover from '../ui/styled/popover';
 import { IconButton } from '../ui/icon-button';
 import { Text } from '../ui/text';
 import { Badge } from '../ui/badge';
+import { useToaster } from '../../contexts/ToasterContext';
 import { api } from '../../api/client';
 
 interface Reminder {
@@ -20,13 +21,15 @@ interface Reminder {
 
 export function NotificationDropdown() {
   const [open, setOpen] = useState(false);
+  const queryClient = useQueryClient();
+  const { toast } = useToaster();
 
   // Fetch upcoming reminders (API returns only unsent, future reminders)
-  const { data: reminders = [], refetch } = useQuery<Reminder[]>({
+  const { data: reminders = [], isError } = useQuery<Reminder[]>({
     queryKey: ['reminders', 'upcoming'],
     queryFn: async () => {
       const { data, error } = await api.api.reminders.get();
-      if (error) return [];
+      if (error) throw new Error('Failed to fetch reminders');
       return data as unknown as Reminder[];
     },
     refetchInterval: 30000 // Refetch every 30 seconds
@@ -34,14 +37,14 @@ export function NotificationDropdown() {
 
   const upcomingCount = reminders.length;
 
-  const handleDismiss = async (id: string) => {
-    try {
-      await api.api.reminders({ id }).delete();
-      refetch();
-    } catch (error) {
-      console.error('Failed to dismiss reminder:', error);
-    }
-  };
+  const cancelReminder = useMutation({
+    mutationFn: async (id: string) => {
+      const { error } = await api.api.reminders({ id }).delete();
+      if (error) throw new Error('Could not cancel the reminder. Try again.');
+    },
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['reminders'] }),
+    onError: (error) => toast?.(error.message, { title: 'Error', type: 'error' })
+  });
 
   return (
     <Popover.Root open={open} onOpenChange={({ open: nextOpen }) => setOpen(nextOpen)}>
@@ -97,7 +100,7 @@ export function NotificationDropdown() {
             {reminders.length === 0 ? (
               <Box py="8" textAlign="center">
                 <Text color="fg.muted" fontSize="sm">
-                  No upcoming reminders
+                  {isError ? 'Could not load your reminders' : 'No upcoming reminders'}
                 </Text>
               </Box>
             ) : (
@@ -128,10 +131,10 @@ export function NotificationDropdown() {
                       <IconButton
                         variant="ghost"
                         size="xs"
-                        aria-label="Dismiss"
-                        onClick={() => {
-                          void handleDismiss(reminder.id);
-                        }}
+                        aria-label="Cancel reminder"
+                        title="Cancel reminder"
+                        disabled={cancelReminder.isPending}
+                        onClick={() => cancelReminder.mutate(reminder.id)}
                         flexShrink="0"
                       >
                         <X width="14" height="14" />
