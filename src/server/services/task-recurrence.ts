@@ -1,7 +1,9 @@
-import { and, eq } from 'drizzle-orm';
+import { and, eq, gte, inArray } from 'drizzle-orm';
 import { taskCompletions, taskRecurrenceExceptions, tasks } from '../../../drizzle/schema';
 import type { Database } from '../db';
-import { createJstDate } from '../../shared/utils/timezone';
+import type { Task } from '../../shared/types/board';
+import { createJstDate, getJstDayStart, toJstDateKey } from '../../shared/utils/timezone';
+import { buildExceptionsMap, resolveRecurringInstances } from '../utils/recurring';
 import { normalizeRecurringEndDate, resolveInstanceDate } from '../utils/task-dates';
 
 export type TaskRow = typeof tasks.$inferSelect;
@@ -143,5 +145,47 @@ export async function splitSeries(
       .returning();
 
     return { previousTask, newTask };
+  });
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const LOOKAHEAD_DAYS = 62;
+const YEARLY_LOOKAHEAD_DAYS = 366;
+
+export async function withNextOccurrence<
+  T extends Pick<TaskRow, 'id' | 'dueDate' | 'createdAt' | 'recurringPattern' | 'recurringEndDate'>
+>(db: Database, rows: T[], now = new Date()) {
+  const recurring = rows.filter((row) => row.recurringPattern);
+  if (recurring.length === 0) return rows;
+
+  const ids = recurring.map((row) => row.id);
+  const today = toJstDateKey(now);
+  const windowStart = getJstDayStart(today);
+  const [completions, exceptions] = await Promise.all([
+    db
+      .select()
+      .from(taskCompletions)
+      .where(and(inArray(taskCompletions.taskId, ids), gte(taskCompletions.completedDate, today))),
+    db.select().from(taskRecurrenceExceptions).where(inArray(taskRecurrenceExceptions.taskId, ids))
+  ]);
+
+  const completionMap = new Map(ids.map((id) => [id, new Set<string>()]));
+  for (const { taskId, completedDate } of completions)
+    completionMap.get(taskId)?.add(completedDate);
+  const exceptionsMap = buildExceptionsMap(exceptions);
+
+  return rows.map((row) => {
+    if (!row.recurringPattern) return row;
+
+    const days = row.recurringPattern === 'yearly' ? YEARLY_LOOKAHEAD_DAYS : LOOKAHEAD_DAYS;
+    const next = resolveRecurringInstances({
+      tasks: [row as unknown as Task],
+      windowStart,
+      windowEnd: new Date(windowStart.getTime() + days * DAY_MS),
+      completionMap,
+      exceptionsMap
+    }).find((instance) => !instance.completed);
+
+    return { ...row, nextDueDate: next?.dueDate ?? null, instanceDate: next?.instanceDate };
   });
 }

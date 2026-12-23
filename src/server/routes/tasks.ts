@@ -14,7 +14,7 @@ import type { Database } from '../db';
 import { wsManager } from '../websocket';
 import { reconcileRecurringTasks } from '../services/recurrence-reconcile';
 import { ReminderSyncService } from '../services/reminder-sync';
-import { changeInstance, splitSeries } from '../services/task-recurrence';
+import { changeInstance, splitSeries, withNextOccurrence } from '../services/task-recurrence';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
 import { getTaskCompletionState, resolveCompletionColumnId } from '../utils/taskCompletion';
 
@@ -170,7 +170,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         .where(and(...conditions))
         .orderBy(...orderByClause);
 
-      const userTasks = (await withSubtasks(db, rows)).map((task) =>
+      const userTasks = (await withSubtasks(db, await withNextOccurrence(db, rows))).map((task) =>
         withCompletionState({ ...task, link: task.metadata?.link })
       );
 
