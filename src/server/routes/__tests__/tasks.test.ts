@@ -4,6 +4,7 @@ import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../../../../drizzle/schema';
 import { tasksRoutes } from '../tasks';
 import { db } from '../../db';
+import { verifyColumnOwnership } from '../../utils/ownership';
 import { wsManager } from '../../websocket';
 
 // Helper to serialize dates to string (simulating JSON response)
@@ -87,7 +88,7 @@ vi.mock('../../auth/withAuth', async () => {
 // Mock WebSocket manager
 vi.mock('../../websocket', () => ({
   wsManager: {
-    broadcastTaskUpdate: vi.fn()
+    broadcastToUser: vi.fn()
   }
 }));
 
@@ -327,7 +328,10 @@ describe('Task Routes', () => {
 
       expect(response.status).toBe(200);
       expect(data).toEqual(toResponse(createdTask));
-      expect(wsManager.broadcastTaskUpdate).toHaveBeenCalledWith('task-new', 'col-1', 'created');
+      expect(wsManager.broadcastToUser).toHaveBeenCalledWith(mockUser.id, {
+        type: 'task-update',
+        data: { taskId: 'task-new', columnId: 'col-1', action: 'created' }
+      });
     });
 
     it('should put a task without a column on the first open column of the space', async () => {
@@ -606,7 +610,7 @@ describe('Task Routes', () => {
       expect(data.recurring).toBe(true);
       expect(data.instanceDate).toBe('2024-01-01');
       expect(db.insert).toHaveBeenCalled();
-      expect(db.update).not.toHaveBeenCalled();
+      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.boards]]);
     });
 
     it('should complete non-recurring task by moving it to semantic done column', async () => {
@@ -697,35 +701,49 @@ describe('Task Routes', () => {
   });
 
   describe('POST /tasks/reorder', () => {
-    it('should reorder tasks in a column', async () => {
-      const columnId = 'col-1';
-      const taskIds = ['task-2', 'task-1'];
-
-      vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([{ id: columnId }]));
-      vi.mocked(db.update).mockReturnValue(createMockUpdateBuilder([]));
-
-      const response = await app.handle(
+    const reorder = (body: unknown) =>
+      app.handle(
         new Request('http://localhost/tasks/reorder', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ columnId, taskIds })
+          body: JSON.stringify(body)
         })
       );
+
+    it('should store the order without touching tasks already in the column', async () => {
+      const columnUpdate = createMockUpdateBuilder([]);
+      vi.mocked(db.update).mockReturnValueOnce(columnUpdate);
+
+      const response = await reorder({ columnId: 'col-1', taskIds: ['task-2', 'task-1'] });
 
       expect(response.status).toBe(200);
-      expect(db.update).toHaveBeenCalled();
+      expect(columnUpdate.set).toHaveBeenCalledWith(
+        expect.objectContaining({ taskOrder: ['task-2', 'task-1'] })
+      );
+      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.columns], [schema.boards]]);
     });
 
-    it('should return 500 if column not found during reorder', async () => {
-      vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([]));
-      const response = await app.handle(
-        new Request('http://localhost/tasks/reorder', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ columnId: 'bad', taskIds: [] })
-        })
-      );
-      expect(response.status).toBe(500);
+    it('should move a card that comes from another column', async () => {
+      const arriving = { id: 'task-1', columnId: 'col-0' };
+      const taskUpdate = createMockUpdateBuilder([{ ...arriving, columnId: 'col-1' }]);
+      vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([arriving]));
+      vi.mocked(db.update)
+        .mockReturnValueOnce(createMockUpdateBuilder([]))
+        .mockReturnValueOnce(taskUpdate);
+
+      await reorder({ columnId: 'col-1', taskIds: ['task-2', 'task-1'] });
+
+      expect(taskUpdate.set).toHaveBeenCalledWith(expect.objectContaining({ columnId: 'col-1' }));
+      expect(syncReminders).toHaveBeenCalledTimes(1);
+    });
+
+    it("should reject another user's column", async () => {
+      vi.mocked(verifyColumnOwnership).mockResolvedValueOnce(false);
+
+      const response = await reorder({ columnId: 'bad', taskIds: [] });
+
+      expect(response.status).toBe(404);
+      expect(db.update).not.toHaveBeenCalled();
     });
   });
 });

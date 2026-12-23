@@ -4,6 +4,7 @@ import { withAuth } from '../auth/withAuth';
 import { boards, columns, tasks } from '../../../drizzle/schema';
 import { wsManager } from '../websocket';
 import { errorResponse, successResponse } from '../utils/errors';
+import { touchBoards } from '../utils/board-activity';
 import { verifyBoardOwnership, verifyColumnOwnership } from '../utils/ownership';
 
 export const columnsRoutes = new Elysia({ prefix: '/columns' })
@@ -55,7 +56,7 @@ export const columnsRoutes = new Elysia({ prefix: '/columns' })
         const newColumnOrder = [...((board.columnOrder as string[]) || []), newColumn.id];
         await tx
           .update(boards)
-          .set({ columnOrder: newColumnOrder })
+          .set({ columnOrder: newColumnOrder, updatedAt: new Date() })
           .where(eq(boards.id, body.boardId));
 
         return newColumn;
@@ -103,6 +104,8 @@ export const columnsRoutes = new Elysia({ prefix: '/columns' })
         .set(updateData)
         .where(eq(columns.id, params.columnId))
         .returning();
+
+      await touchBoards(db, [params.columnId]);
 
       // Broadcast update
       wsManager.broadcastToUser(user.id, {
@@ -154,7 +157,10 @@ export const columnsRoutes = new Elysia({ prefix: '/columns' })
         const newColumnOrder = ((board.columnOrder as string[]) || []).filter(
           (id: string) => id !== params.columnId
         );
-        await tx.update(boards).set({ columnOrder: newColumnOrder }).where(eq(boards.id, board.id));
+        await tx
+          .update(boards)
+          .set({ columnOrder: newColumnOrder, updatedAt: new Date() })
+          .where(eq(boards.id, board.id));
 
         // Delete the column
         const [result] = await tx
@@ -189,7 +195,7 @@ export const columnsRoutes = new Elysia({ prefix: '/columns' })
       // Update board's columnOrder
       await db
         .update(boards)
-        .set({ columnOrder: body.columnOrder })
+        .set({ columnOrder: body.columnOrder, updatedAt: new Date() })
         .where(eq(boards.id, body.boardId));
 
       // Broadcast reorder update

@@ -1,9 +1,10 @@
 import { Elysia, t } from 'elysia';
-import { eq, sql } from 'drizzle-orm';
+import { and, eq, sql } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import { subtasks } from '../../../drizzle/schema';
 import { wsManager } from '../websocket';
 import { errorResponse, successResponse } from '../utils/errors';
+import { touchBoardOfTask } from '../utils/board-activity';
 import { verifyTaskOwnership, verifySubtaskOwnership } from '../utils/ownership';
 
 export const subtasksRoutes = new Elysia({ prefix: '/subtasks' })
@@ -55,6 +56,8 @@ export const subtasksRoutes = new Elysia({ prefix: '/subtasks' })
         })
         .returning();
 
+      await touchBoardOfTask(db, body.taskId);
+
       // Broadcast subtask creation
       wsManager.broadcastToUser(user.id, {
         type: 'subtask-update',
@@ -93,6 +96,8 @@ export const subtasksRoutes = new Elysia({ prefix: '/subtasks' })
         .where(eq(subtasks.id, params.id))
         .returning();
 
+      await touchBoardOfTask(db, updated.taskId);
+
       // Broadcast subtask update
       wsManager.broadcastToUser(user.id, {
         type: 'subtask-update',
@@ -121,6 +126,8 @@ export const subtasksRoutes = new Elysia({ prefix: '/subtasks' })
 
       const [deleted] = await db.delete(subtasks).where(eq(subtasks.id, params.id)).returning();
 
+      await touchBoardOfTask(db, deleted.taskId);
+
       // Broadcast subtask deletion
       wsManager.broadcastToUser(user.id, {
         type: 'subtask-update',
@@ -148,10 +155,15 @@ export const subtasksRoutes = new Elysia({ prefix: '/subtasks' })
       await db.transaction(async (tx) => {
         await Promise.all(
           subtaskIds.map((id, i) =>
-            tx.update(subtasks).set({ order: i }).where(eq(subtasks.id, id))
+            tx
+              .update(subtasks)
+              .set({ order: i })
+              .where(and(eq(subtasks.id, id), eq(subtasks.taskId, taskId)))
           )
         );
       });
+
+      await touchBoardOfTask(db, taskId);
 
       // Broadcast reorder
       wsManager.broadcastToUser(user.id, {

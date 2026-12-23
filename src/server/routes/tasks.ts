@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, or, sql, ilike, desc, asc, inArray } from 'drizzle-orm';
+import { eq, and, or, sql, ilike, desc, asc, inArray, ne } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import {
   boards,
@@ -24,6 +24,7 @@ import {
   splitSeries,
   withNextOccurrence
 } from '../services/task-recurrence';
+import { touchBoards } from '../utils/board-activity';
 import { badRequest } from '../utils/errors';
 import { verifyColumnOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
@@ -103,6 +104,20 @@ async function withSubtasks<T extends { id: string }>(db: Database, rows: T[]) {
     byTask.set(subtask.taskId, [...(byTask.get(subtask.taskId) ?? []), subtask]);
   }
   return rows.map((row) => ({ ...row, subtasks: byTask.get(row.id) ?? [] }));
+}
+
+async function announce(
+  db: Database,
+  userId: string,
+  taskId: string,
+  action: 'created' | 'updated' | 'deleted',
+  columnIds: string[]
+) {
+  await touchBoards(db, columnIds);
+  wsManager.broadcastToUser(userId, {
+    type: 'task-update',
+    data: { taskId, columnId: columnIds[0], action }
+  });
 }
 
 async function findDefaultColumnId(db: Database, userId: string, space?: 'work' | 'personal') {
@@ -326,7 +341,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       await syncTaskReminders(db, newTask);
-      wsManager.broadcastTaskUpdate(newTask.id, newTask.columnId, 'created');
+      await announce(db, user.id, newTask.id, 'created', [newTask.columnId]);
 
       return {
         ...newTask,
@@ -420,7 +435,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       });
 
       await syncTaskReminders(db, updated);
-      wsManager.broadcastTaskUpdate(updated.id, updated.columnId, 'updated');
+      await announce(db, user.id, updated.id, 'updated', [updated.columnId, currentTask.columnId]);
 
       return {
         ...updated,
@@ -467,7 +482,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body.instanceDate
       );
 
-      wsManager.broadcastTaskUpdate(task.id, task.columnId, 'updated');
+      await announce(db, user.id, task.id, 'updated', [task.columnId]);
 
       if (instanceDate) {
         return {
@@ -531,8 +546,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
           .returning();
       });
 
-      // Broadcast task deletion
-      wsManager.broadcastTaskUpdate(deleted.id, deleted.columnId, 'deleted');
+      await announce(db, user.id, deleted.id, 'deleted', [deleted.columnId]);
 
       return deleted;
     },
@@ -564,7 +578,15 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return [];
       });
 
-      if (updated.length > 0) wsManager.broadcastTaskUpdate('', updated[0].columnId, 'updated');
+      if (updated.length > 0) {
+        await announce(
+          db,
+          user.id,
+          '',
+          'updated',
+          updated.map((task) => task.columnId)
+        );
+      }
 
       return {
         success: true,
@@ -582,23 +604,51 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   )
   .post(
     '/reorder',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
       const { columnId, taskIds } = body;
 
-      // Verify user owns the column
-      const [column] = await db
-        .select()
-        .from(columns)
-        .leftJoin(boards, eq(columns.boardId, boards.id))
-        .where(and(eq(columns.id, columnId), eq(boards.userId, user.id)));
+      if (!(await verifyColumnOwnership(db, columnId, user.id))) {
+        set.status = 404;
+        return { error: 'Column not found' };
+      }
 
-      if (!column) throw new Error('Column not found');
+      const arriving = taskIds.length
+        ? await db
+            .select()
+            .from(tasks)
+            .where(
+              and(
+                inArray(tasks.id, taskIds),
+                eq(tasks.userId, user.id),
+                ne(tasks.columnId, columnId)
+              )
+            )
+        : [];
 
-      // Update the column's task order
-      await db.update(columns).set({ taskOrder: taskIds }).where(eq(columns.id, columnId));
+      const moved = await db.transaction(async (tx) => {
+        await tx
+          .update(columns)
+          .set({ taskOrder: taskIds, updatedAt: new Date() })
+          .where(eq(columns.id, columnId));
 
-      // Broadcast task reorder
-      wsManager.broadcastTaskUpdate('', columnId, 'updated');
+        if (arriving.length === 0) return [];
+        return tx
+          .update(tasks)
+          .set({ columnId, updatedAt: new Date() })
+          .where(
+            inArray(
+              tasks.id,
+              arriving.map((task) => task.id)
+            )
+          )
+          .returning();
+      });
+
+      await Promise.all(moved.map((task) => syncTaskReminders(db, task)));
+      await announce(db, user.id, moved[0]?.id ?? '', 'updated', [
+        columnId,
+        ...arriving.map((task) => task.columnId)
+      ]);
 
       return { success: true, taskOrder: taskIds };
     },
@@ -634,7 +684,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body
       );
 
-      wsManager.broadcastTaskUpdate(currentTask.id, currentTask.columnId, 'updated');
+      await announce(db, user.id, currentTask.id, 'updated', [currentTask.columnId]);
       return result;
     },
     {
@@ -681,8 +731,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body
       );
 
-      wsManager.broadcastTaskUpdate(previousTask.id, previousTask.columnId, 'updated');
-      wsManager.broadcastTaskUpdate(newTask.id, newTask.columnId, 'created');
+      await announce(db, user.id, newTask.id, 'created', [newTask.columnId]);
 
       return {
         previousTask: { ...previousTask, link: previousTask.metadata?.link },
