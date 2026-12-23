@@ -1,9 +1,9 @@
-import { useState } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl } from 'react-native';
 import { Surface, Text, FAB, useTheme, Card, Checkbox, IconButton } from 'react-native-paper';
 import { format } from 'date-fns';
 import { useHabits } from '@/hooks/useHabits';
 import { useCompleteHabit } from '@/hooks/useCompleteHabit';
+import { useToday } from '@/hooks/useToday';
 import { useSpaceStore } from '@/store/spaceStore';
 import * as Haptics from 'expo-haptics';
 import type { Habit } from '@/types';
@@ -63,15 +63,15 @@ function HabitCard({ habit, onToggle, isCompleting }: HabitCardProps) {
 export default function HabitsScreen() {
   const theme = useTheme();
   const currentSpace = useSpaceStore((state) => state.currentSpace);
-  const [selectedDate] = useState(new Date());
-  const { data: habits, isLoading, refetch } = useHabits(currentSpace, selectedDate);
+  const today = useToday();
+  const { data: habits, isLoading, refetch } = useHabits(currentSpace, today);
   const completeHabit = useCompleteHabit();
 
   const handleToggleHabit = async (habitId: string, completed: boolean) => {
     try {
       await completeHabit.mutateAsync({
         habitId,
-        date: selectedDate,
+        date: today,
         completed
       });
     } catch (error) {
@@ -91,7 +91,7 @@ export default function HabitsScreen() {
             Habits
           </Text>
           <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-            {format(new Date(), 'EEEE, MMMM d')}
+            {format(today, 'EEEE, MMMM d')}
           </Text>
         </View>
       </View>

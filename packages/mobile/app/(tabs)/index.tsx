@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl, Pressable } from 'react-native';
 import {
   Surface,
@@ -23,6 +23,7 @@ import Animated, {
 import { useAgendaTasks } from '@/hooks/useAgendaTasks';
 import { useHabits } from '@/hooks/useHabits';
 import { useCompleteHabit } from '@/hooks/useCompleteHabit';
+import { useToday } from '@/hooks/useToday';
 import { TaskCard } from '@/components/TaskCard';
 import { useSpaceStore } from '@/store/spaceStore';
 import type { Habit } from '@/types';
@@ -70,7 +71,8 @@ function HabitItem({ habit, onToggle, isCompleting }: HabitItemProps) {
 
 export default function AgendaScreen() {
   const [view, setView] = useState<'day' | 'week'>('day');
-  const [selectedDate, setSelectedDate] = useState(new Date());
+  const today = useToday();
+  const [selectedDate, setSelectedDate] = useState(today);
   const theme = useTheme();
   const router = useRouter();
   const currentSpace = useSpaceStore((state) => state.currentSpace);
@@ -88,6 +90,8 @@ export default function AgendaScreen() {
   const completeHabit = useCompleteHabit();
 
   const isLoading = tasksLoading || habitsLoading;
+
+  useEffect(() => setSelectedDate(today), [today]);
 
   // Swipe gesture animation
   const translateX = useSharedValue(0);
