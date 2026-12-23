@@ -25,10 +25,15 @@ fail() {
   exit 1
 }
 
+# Images from before /healthz existed declare no health check, so they are asked for the login page
+health_path() {
+  docker inspect --format '{{if .Config.Healthcheck}}/healthz{{else}}/login{{end}}' "$1"
+}
+
 wait_until_healthy() {
   attempt=0
   while [ "$attempt" -lt "${HEALTH_ATTEMPTS:-60}" ]; do
-    if compose exec -T hamflow wget -q -T 4 -O /dev/null http://127.0.0.1:3000/healthz 2>/dev/null; then
+    if compose exec -T hamflow wget -q -T 4 -O /dev/null "http://127.0.0.1:3000$1" 2>/dev/null; then
       return 0
     fi
     attempt=$((attempt + 1))
@@ -38,7 +43,8 @@ wait_until_healthy() {
 }
 
 start_image() {
-  docker tag "$1" "$image:latest" && compose up -d --no-build hamflow && wait_until_healthy
+  path=$(health_path "$1") && docker tag "$1" "$image:latest" &&
+    compose up -d --no-build hamflow && wait_until_healthy "$path"
 }
 
 umask 077
