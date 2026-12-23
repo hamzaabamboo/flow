@@ -4,8 +4,16 @@ import { db as database } from '../db';
 import { tasks, columns, boards, inboxItems } from '../../../drizzle/schema';
 import { withAuth } from '../auth/withAuth';
 import { getTaskCompletionState } from '../utils/taskCompletion';
+import { loadTaskEvents } from '../services/agenda-events';
 import { countOpenHabits } from '../services/habit-queries';
-import { jstToUtc, getJstDateComponents, toJstDateKey } from '../../shared/utils/timezone';
+import { isDeclined } from '../../shared/utils/ownerAnswer';
+import {
+  jstToUtc,
+  getJstDateComponents,
+  getJstDayEnd,
+  getJstDayStart,
+  toJstDateKey
+} from '../../shared/utils/timezone';
 
 export const statsRoutes = new Elysia({ prefix: '/stats' })
   .decorate('db', database)
@@ -53,14 +61,19 @@ export const statsRoutes = new Elysia({ prefix: '/stats' })
       }));
 
       const openTasks = tasksWithColumns.filter((task) => !getTaskCompletionState(task));
-      const dueTasks = openTasks.filter(
-        (task) => task.dueDate && toJstDateKey(task.dueDate) <= today
-      );
+      const agendaEvents = await loadTaskEvents(db, {
+        userId: user.id,
+        space,
+        start: getJstDayStart(today),
+        end: getJstDayEnd(today),
+        includeOverdue: true
+      });
+      const dueEvents = agendaEvents.filter((event) => !event.completed && !isDeclined(event));
       const openHabits = await countOpenHabits(db, user.id, space, today);
 
       return {
         inbox: inboxCount,
-        agenda: dueTasks.length + openHabits,
+        agenda: dueEvents.length + openHabits,
         tasks: openTasks.length
       };
     },

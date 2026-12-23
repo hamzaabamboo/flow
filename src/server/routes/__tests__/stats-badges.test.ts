@@ -1,13 +1,18 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { Elysia } from 'elysia';
 
-const { db } = vi.hoisted(() => ({ db: { select: vi.fn() } }));
+const { db, loadTaskEvents } = vi.hoisted(() => ({
+  db: { select: vi.fn() },
+  loadTaskEvents: vi.fn()
+}));
 
 vi.mock('../../db', () => ({ db }));
 
 vi.mock('../../auth/withAuth', () => ({
   withAuth: () => (app: Elysia) => app.derive(() => ({ db, user: { id: 'user-1' } }))
 }));
+
+vi.mock('../../services/agenda-events', () => ({ loadTaskEvents }));
 
 import { statsRoutes } from '../stats';
 
@@ -21,10 +26,7 @@ const rows = (result: unknown[]) => {
   return query;
 };
 
-const taskDue = (id: string, dueDate: string | null, columnName = 'To Do') => ({
-  task: { id, dueDate: dueDate && new Date(dueDate) },
-  columnName
-});
+const inColumn = (id: string, columnName = 'To Do') => ({ task: { id }, columnName });
 
 describe('GET /stats/badges', () => {
   beforeEach(() => {
@@ -40,11 +42,11 @@ describe('GET /stats/badges', () => {
       .mockReturnValueOnce(rows([{ id: 'i1' }]))
       .mockReturnValueOnce(
         rows([
-          taskDue('today', '2026-12-24T09:00:00Z'),
-          taskDue('overdue', '2026-12-20T00:00:00Z'),
-          taskDue('tomorrow', '2026-12-24T15:30:00Z'),
-          taskDue('someday', null),
-          taskDue('finished', '2026-12-24T01:00:00Z', 'Done')
+          inColumn('today'),
+          inColumn('overdue'),
+          inColumn('weekly'),
+          inColumn('someday'),
+          inColumn('finished', 'Done')
         ])
       )
       .mockReturnValueOnce(
@@ -56,10 +58,24 @@ describe('GET /stats/badges', () => {
       )
       .mockReturnValueOnce(rows([{ habitId: 'h1', date: new Date('2026-12-24T00:00:00Z') }]));
 
+    loadTaskEvents.mockResolvedValue([
+      { id: 'today', completed: false },
+      { id: 'overdue', completed: false },
+      { id: 'weekly', completed: true },
+      { id: 'declined', completed: false, labels: ['status:not_going'] }
+    ]);
+
     const response = await new Elysia()
       .use(statsRoutes)
       .handle(new Request('http://localhost/stats/badges?space=work'));
 
     expect(await response.json()).toEqual({ inbox: 1, agenda: 3, tasks: 4 });
+    expect(loadTaskEvents).toHaveBeenCalledWith(db, {
+      userId: 'user-1',
+      space: 'work',
+      start: new Date('2026-12-24T00:00:00+09:00'),
+      end: new Date('2026-12-24T23:59:59+09:00'),
+      includeOverdue: true
+    });
   });
 });
