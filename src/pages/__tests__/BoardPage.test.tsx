@@ -128,8 +128,9 @@ describe('BoardPage', () => {
     renderWithProviders(<BoardPage />);
 
     expect(await screen.findByRole('heading', { name: 'Main Board' })).toBeInTheDocument();
-    expect(screen.getByText('To Do (1)')).toBeInTheDocument();
-    expect(screen.getByText('In Progress (1)')).toBeInTheDocument();
+    expect(document.title).toBe('Main Board · HamFlow');
+    expect(screen.getByRole('tab', { name: 'To Do 1' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'In Progress 1' })).toBeInTheDocument();
     expect(screen.getByText('Task 1')).toBeInTheDocument();
     expect(screen.getByText('Task 2')).toBeInTheDocument();
     expect(fetch).toHaveBeenCalledExactlyOnceWith(
@@ -172,7 +173,8 @@ describe('BoardPage', () => {
 
     renderWithProviders(<BoardPage />);
 
-    expect(await screen.findByText('Board not found')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Board not found' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to Boards' })).toBeInTheDocument();
   });
 
   it('should handle "Auto Organize" click', async () => {
