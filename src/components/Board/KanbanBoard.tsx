@@ -19,6 +19,7 @@ import { Input } from '../ui/input';
 import { Text } from '../ui/text';
 import * as Dialog from '../ui/styled/dialog';
 import type { BoardWithColumns, Task } from '../../shared/types';
+import { isColumnDone } from '../../shared/utils/taskCompletion';
 import { MoveTaskDialog } from '../MoveTaskDialog';
 import { TaskDialog } from './TaskDialog';
 import { KanbanColumn } from './KanbanColumn';
@@ -93,7 +94,10 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
     const draggedTop = active.rect?.current.translated?.top;
     const isBelow = draggedTop !== undefined && draggedTop > over.rect.top + over.rect.height / 2;
     const drop = placeTask(layout, draggedId, targetId, isBelow);
-    if (drop) mutations.dropTask.mutate(drop);
+    const isSortedByCompletion =
+      drop?.columnId === tasksById.get(draggedId)?.columnId &&
+      columns.some((column) => column.id === drop?.columnId && isColumnDone(column.name));
+    if (drop && !isSortedByCompletion) mutations.dropTask.mutate(drop);
   };
 
   const handleTaskSubmit = (e: React.FormEvent<HTMLFormElement>) => {

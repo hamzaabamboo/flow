@@ -1,7 +1,12 @@
 import { arrayMove } from '@dnd-kit/sortable';
 import type { Column, Task } from '../../shared/types';
+import { isColumnDone } from '../../shared/utils/taskCompletion';
 
 export type BoardLayout = Record<string, string[]>;
+export type BoardTask = Task & { completedAt?: string | null };
+
+const completedTime = (task: BoardTask) =>
+  Date.parse(task.completedAt ?? task.updatedAt ?? '') || 0;
 
 export function orderColumns<T extends { id: string }>(columns: T[], columnOrder?: string[]): T[] {
   const rank = new Map(columnOrder?.map((id, index) => [id, index]));
@@ -10,10 +15,16 @@ export function orderColumns<T extends { id: string }>(columns: T[], columnOrder
   );
 }
 
-export function buildLayout(columns: Column[], tasks: Task[]): BoardLayout {
+export function buildLayout(columns: Column[], tasks: BoardTask[]): BoardLayout {
   return Object.fromEntries(
     columns.map((column) => {
-      const ids = tasks.filter((task) => task.columnId === column.id).map((task) => task.id);
+      const columnTasks = tasks.filter((task) => task.columnId === column.id);
+      if (isColumnDone(column.name)) {
+        columnTasks.sort((a, b) => completedTime(b) - completedTime(a));
+        return [column.id, columnTasks.map((task) => task.id)];
+      }
+
+      const ids = columnTasks.map((task) => task.id);
       const placed = new Set((column.taskOrder ?? []).filter((id) => ids.includes(id)));
       return [column.id, [...placed, ...ids.filter((id) => !placed.has(id))]];
     })

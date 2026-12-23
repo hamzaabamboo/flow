@@ -72,6 +72,21 @@ describe('KanbanColumn', () => {
     expect(screen.getByText('Over WIP')).toBeInTheDocument();
   });
 
+  it('should show the latest 20 cards of a Done column until asked for more', () => {
+    const doneTasks = Array.from({ length: 25 }, (_, i) => ({ id: `t${i}`, title: `Done ${i}` }));
+    render(
+      <KanbanColumn
+        column={{ ...mockColumn, name: 'Done' } as unknown as Column}
+        tasks={doneTasks as unknown as Task[]}
+        {...mockHandlers}
+      />
+    );
+
+    expect(screen.queryByText('Done 20')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 5 older' }));
+    expect(screen.getByText('Done 24')).toBeInTheDocument();
+  });
+
   it('should call onAddTask when plus button is clicked', () => {
     render(
       <KanbanColumn

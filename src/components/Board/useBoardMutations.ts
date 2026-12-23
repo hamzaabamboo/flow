@@ -1,9 +1,10 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import type { BoardWithColumns, Column, Task } from '../../shared/types';
+import type { BoardWithColumns, Column } from '../../shared/types';
 import { refreshTaskViews } from '../../shared/queryKeys';
 import { isColumnDone } from '../../shared/utils/taskCompletion';
 import { useToaster } from '../../contexts/ToasterContext';
 import { api } from '../../api/client';
+import type { BoardTask } from './boardLayout';
 import type { TaskFormValues } from './taskForm';
 
 interface TaskDrop {
@@ -23,14 +24,17 @@ export function useBoardMutations(boardId: string, onSaved: () => void) {
   const showError = (error: Error) => toast?.(error.message, { type: 'error' });
 
   const updateCache = async (
-    update: (board: BoardWithColumns, tasks: Task[]) => { board: BoardWithColumns; tasks: Task[] }
+    update: (
+      board: BoardWithColumns,
+      tasks: BoardTask[]
+    ) => { board: BoardWithColumns; tasks: BoardTask[] }
   ) => {
     await Promise.all([
       queryClient.cancelQueries({ queryKey: boardKey }),
       queryClient.cancelQueries({ queryKey: tasksKey })
     ]);
     const board = queryClient.getQueryData<BoardWithColumns>(boardKey);
-    const tasks = queryClient.getQueryData<Task[]>(tasksKey);
+    const tasks = queryClient.getQueryData<BoardTask[]>(tasksKey);
     if (board && tasks) {
       const next = update(board, tasks);
       queryClient.setQueryData(boardKey, next.board);
@@ -77,6 +81,7 @@ export function useBoardMutations(boardId: string, onSaved: () => void) {
       updateCache((board, tasks) => {
         const column = board.columns.find((item) => item.id === columnId);
         const completed = isColumnDone(column?.name ?? '');
+        const completedAt = completed ? new Date().toISOString() : null;
         return {
           board: {
             ...board,
@@ -85,8 +90,8 @@ export function useBoardMutations(boardId: string, onSaved: () => void) {
             )
           },
           tasks: tasks.map((task) =>
-            taskIds.includes(task.id)
-              ? { ...task, columnId, columnName: column?.name, completed }
+            taskIds.includes(task.id) && task.columnId !== columnId
+              ? { ...task, columnId, columnName: column?.name, completed, completedAt }
               : task
           )
         };

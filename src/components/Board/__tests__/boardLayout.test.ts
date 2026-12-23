@@ -25,6 +25,22 @@ describe('buildLayout', () => {
   });
 });
 
+describe('buildLayout for a Done column', () => {
+  it('should put the latest completion first, whatever the saved order', () => {
+    const done = { ...column('col', ['a', 'b', 'c']), name: 'Done' };
+    const completed = (id: string, completedAt: string) => ({ ...task(id, 'col'), completedAt });
+    const layout = buildLayout(
+      [done],
+      [
+        completed('a', '2026-12-01T00:00:00Z'),
+        completed('b', '2026-12-24T00:00:00Z'),
+        { ...task('c', 'col'), updatedAt: '2026-12-10T00:00:00Z' }
+      ]
+    );
+    expect(layout).toEqual({ col: ['b', 'c', 'a'] });
+  });
+});
+
 describe('placeTask', () => {
   const layout = { todo: ['a', 'b', 'c'], done: ['x', 'y'], empty: [] };
 

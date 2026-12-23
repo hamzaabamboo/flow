@@ -28,7 +28,9 @@ import * as Dialog from '../ui/styled/dialog';
 import type { Task, Column } from '../../shared/types';
 import { Box, VStack, HStack } from 'styled-system/jsx';
 import { css } from 'styled-system/css';
-import { isTaskCompleted } from '../../shared/utils/taskCompletion';
+import { isColumnDone, isTaskCompleted } from '../../shared/utils/taskCompletion';
+
+const RECENT_DONE_COUNT = 20;
 
 interface KanbanColumnProps {
   column: Column;
@@ -61,6 +63,7 @@ export function KanbanColumn({
   const [isEditDialogOpen, setIsEditDialogOpen] = useState(false);
   const [columnName, setColumnName] = useState(column.name);
   const [wipLimit, setWipLimit] = useState(column.wipLimit?.toString() || '');
+  const [showOlder, setShowOlder] = useState(false);
 
   // Make the column itself sortable
   const {
@@ -79,6 +82,8 @@ export function KanbanColumn({
   };
 
   const isOverWipLimit = column.wipLimit && tasks.length > column.wipLimit;
+  const visibleTasks =
+    showOlder || !isColumnDone(column.name) ? tasks : tasks.slice(0, RECENT_DONE_COUNT);
 
   const openEditDialog = () => {
     setColumnName(column.name);
@@ -221,9 +226,12 @@ export function KanbanColumn({
         </HStack>
 
         <Box flex="1" overflowX="hidden" overflowY="auto">
-          <SortableContext items={tasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
+          <SortableContext
+            items={visibleTasks.map((t) => t.id)}
+            strategy={verticalListSortingStrategy}
+          >
             <VStack gap="2" minH="200px" pb="2">
-              {tasks.map((task) => (
+              {visibleTasks.map((task) => (
                 <TaskCard
                   key={task.id}
                   task={task}
@@ -234,6 +242,11 @@ export function KanbanColumn({
                   onMove={onMoveTask}
                 />
               ))}
+              {tasks.length > visibleTasks.length && (
+                <Button variant="ghost" size="sm" w="full" onClick={() => setShowOlder(true)}>
+                  Show {tasks.length - visibleTasks.length} older
+                </Button>
+              )}
             </VStack>
           </SortableContext>
         </Box>
