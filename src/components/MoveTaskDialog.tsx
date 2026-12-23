@@ -1,7 +1,7 @@
 import { useState, useEffect } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { Portal } from '@ark-ui/react/portal';
-import { useSpace } from '../contexts/SpaceContext';
+import { useSpace, type Space } from '../contexts/SpaceContext';
 import { Button } from './ui/button';
 import { Text } from './ui/text';
 import { Box, VStack, HStack } from 'styled-system/jsx';
@@ -16,6 +16,7 @@ interface MoveTaskDialogProps {
   task: CalendarEvent | ExtendedTask | Task | null;
   onMove: (taskId: string, columnId: string) => void;
   isMoving?: boolean;
+  space?: Space;
 }
 
 export function MoveTaskDialog({
@@ -23,31 +24,32 @@ export function MoveTaskDialog({
   onOpenChange,
   task,
   onMove,
-  isMoving
+  isMoving,
+  space
 }: MoveTaskDialogProps) {
   const { currentSpace } = useSpace();
+  const boardSpace = space ?? currentSpace;
   const [selectedTargetBoardId, setSelectedTargetBoardId] = useState<string>('');
   const [selectedTargetColumnId, setSelectedTargetColumnId] = useState<string>('');
 
   // Fetch boards for move options
   const { data: boards = [] } = useQuery<Array<{ id: string; name: string; columns: Column[] }>>({
-    queryKey: ['boards', currentSpace],
+    queryKey: ['boards', boardSpace],
     queryFn: async () => {
-      const { data, error } = await api.api.boards.get({ query: { space: currentSpace } });
+      const { data, error } = await api.api.boards.get({ query: { space: boardSpace } });
       if (error) throw new Error('Failed to fetch boards');
       return data as unknown as Array<{ id: string; name: string; columns: Column[] }>;
     }
   });
 
-  // Set initial board/column when task changes
   useEffect(() => {
-    if (task && 'boardId' in task && task.boardId) {
+    if (open && task && 'boardId' in task && task.boardId) {
       setSelectedTargetBoardId(task.boardId);
       if ('columnId' in task && task.columnId) {
         setSelectedTargetColumnId(task.columnId);
       }
     }
-  }, [task]);
+  }, [open, task]);
 
   const handleMove = () => {
     if (task && selectedTargetColumnId) {

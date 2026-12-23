@@ -3,12 +3,9 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { KanbanColumn } from '../KanbanColumn';
 import type { Column, Task } from '../../../shared/types/board';
+import { css } from 'styled-system/css';
 
 // Mock dnd-kit
-vi.mock('@dnd-kit/core', () => ({
-  useDroppable: () => ({ setNodeRef: vi.fn(), isOver: false })
-}));
-
 vi.mock('@dnd-kit/sortable', () => ({
   useSortable: () => ({
     attributes: {},
@@ -40,10 +37,8 @@ describe('KanbanColumn', () => {
     onAddTask: vi.fn(),
     onEditTask: vi.fn(),
     onDeleteTask: vi.fn(),
-    getPriorityColor: vi.fn(() => 'blue'),
-    onRenameColumn: vi.fn(),
-    onDeleteColumn: vi.fn(),
-    onUpdateWipLimit: vi.fn()
+    onUpdateColumn: vi.fn(),
+    onDeleteColumn: vi.fn()
   };
 
   beforeEach(() => {
@@ -55,7 +50,6 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={mockTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
@@ -71,7 +65,6 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={overloadedTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
@@ -84,7 +77,6 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={mockTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
@@ -98,7 +90,6 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={mockTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
@@ -122,8 +113,45 @@ describe('KanbanColumn', () => {
 
     fireEvent.click(within(dialog).getByText('Save Changes'));
 
-    expect(mockHandlers.onRenameColumn).toHaveBeenCalledWith('col-1', 'New Name');
-    expect(mockHandlers.onUpdateWipLimit).toHaveBeenCalledWith('col-1', 10);
+    expect(mockHandlers.onUpdateColumn).toHaveBeenCalledExactlyOnceWith({
+      name: 'New Name',
+      wipLimit: 10
+    });
+  });
+
+  it('should not save a blank name or an unchanged column', async () => {
+    render(
+      <KanbanColumn
+        column={mockColumn as unknown as Column}
+        tasks={mockTasks as unknown as Task[]}
+        {...mockHandlers}
+      />
+    );
+
+    fireEvent.click(screen.getByLabelText('Column options'));
+    fireEvent.click((await screen.findAllByText('Edit Column'))[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter column name'), {
+      target: { value: '  ' }
+    });
+    fireEvent.click(within(dialog).getByText('Save Changes'));
+
+    expect(mockHandlers.onUpdateColumn).not.toHaveBeenCalled();
+  });
+
+  it('should let a swipe on a card scroll and only capture touches on the grip', () => {
+    render(
+      <KanbanColumn
+        column={mockColumn as unknown as Column}
+        tasks={mockTasks as unknown as Task[]}
+        {...mockHandlers}
+      />
+    );
+
+    const blocksScrolling = css({ touchAction: 'none' });
+    const card = screen.getByText('Task 1').closest('[data-priority]')!;
+    expect(card).not.toHaveClass(blocksScrolling);
+    expect(card.getElementsByClassName(blocksScrolling)).toHaveLength(1);
   });
 
   it('should prevent deletion if tasks are present', async () => {
@@ -131,7 +159,6 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={mockTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
@@ -149,21 +176,14 @@ describe('KanbanColumn', () => {
 
   it('should call onDeleteColumn when empty and confirmed', async () => {
     mockConfirm.mockResolvedValue(true);
-    render(
-      <KanbanColumn
-        column={mockColumn as unknown as Column}
-        tasks={[]}
-        boardId="b1"
-        {...mockHandlers}
-      />
-    );
+    render(<KanbanColumn column={mockColumn as unknown as Column} tasks={[]} {...mockHandlers} />);
 
     fireEvent.click(screen.getByLabelText('Column options'));
     fireEvent.click(await screen.findByText('Delete Column'));
 
     await waitFor(() => {
       expect(mockConfirm).toHaveBeenCalled();
-      expect(mockHandlers.onDeleteColumn).toHaveBeenCalledWith('col-1');
+      expect(mockHandlers.onDeleteColumn).toHaveBeenCalled();
     });
   });
 });

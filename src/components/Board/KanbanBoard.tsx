@@ -1,433 +1,128 @@
 import React, { useState } from 'react';
-import { useMutation, useQueryClient, useQuery } from '@tanstack/react-query';
 import { Plus } from 'lucide-react';
 import {
   DndContext,
+  type CollisionDetection,
   type DragEndEvent,
-  type DragOverEvent,
-  type DragStartEvent,
   DragOverlay,
   PointerSensor,
   TouchSensor,
   useSensor,
   useSensors,
+  closestCenter,
   rectIntersection
 } from '@dnd-kit/core';
-import { SortableContext, horizontalListSortingStrategy } from '@dnd-kit/sortable';
-import { useDialogs } from '../../utils/useDialogs';
+import { SortableContext, arrayMove, horizontalListSortingStrategy } from '@dnd-kit/sortable';
+import { useTaskActions } from '../../hooks/useTaskActions';
 import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Text } from '../ui/text';
 import * as Dialog from '../ui/styled/dialog';
-import { Select, createListCollection } from '../ui/select';
-import type { BoardWithColumns, Task, Column } from '../../shared/types';
+import type { BoardWithColumns, Task } from '../../shared/types';
+import { MoveTaskDialog } from '../MoveTaskDialog';
 import { TaskDialog } from './TaskDialog';
 import { KanbanColumn } from './KanbanColumn';
+import { buildLayout, findColumnId, orderColumns, placeTask } from './boardLayout';
+import { readTaskForm } from './taskForm';
+import { useBoardMutations } from './useBoardMutations';
 import { Box, HStack, VStack } from 'styled-system/jsx';
-import { api } from '../../api/client';
 
 interface KanbanBoardProps {
   board: BoardWithColumns;
   tasks: Task[];
-  onTaskUpdate?: () => void;
   onCopySummary?: (columnId: string) => void;
 }
 
-const getPriorityColor = (priority?: string) => {
-  switch (priority) {
-    case 'urgent':
-      return 'red';
-    case 'high':
-      return 'orange';
-    case 'medium':
-      return 'yellow';
-    case 'low':
-      return 'green';
-    default:
-      return 'gray';
-  }
-};
-
-export function KanbanBoard({ board, tasks, onTaskUpdate, onCopySummary }: KanbanBoardProps) {
-  const queryClient = useQueryClient();
-  const { alert } = useDialogs();
+export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
+  const [overId, setOverId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
   const [newTaskColumnId, setNewTaskColumnId] = useState<string | null>(null);
   const [isTaskDialogOpen, setIsTaskDialogOpen] = useState(false);
   const [isAddColumnDialogOpen, setIsAddColumnDialogOpen] = useState(false);
   const [newColumnName, setNewColumnName] = useState('');
-  const [isMoveDialogOpen, setIsMoveDialogOpen] = useState(false);
-  const [taskToMove, setTaskToMove] = useState<Task | null>(null);
-  const [selectedTargetBoardId, setSelectedTargetBoardId] = useState<string>('');
-  const [selectedTargetColumnId, setSelectedTargetColumnId] = useState<string>('');
+
+  const mutations = useBoardMutations(board.id, () => setIsTaskDialogOpen(false));
+  const taskActions = useTaskActions({ onSuccess: mutations.refresh });
 
   const sensors = useSensors(
-    useSensor(PointerSensor, {
-      activationConstraint: {
-        distance: 3
-      }
-    }),
-    useSensor(TouchSensor, {
-      activationConstraint: {
-        delay: 50,
-        tolerance: 5
-      }
-    })
+    useSensor(PointerSensor, { activationConstraint: { distance: 3 } }),
+    useSensor(TouchSensor, { activationConstraint: { delay: 50, tolerance: 5 } })
   );
 
-  // Fetch all boards for move dialog
-  const { data: allBoards = [] } = useQuery<BoardWithColumns[]>({
-    queryKey: ['boards', board.space],
-    queryFn: async () => {
-      const { data, error } = await api.api.boards.get({ query: { space: board.space } });
-      if (error) throw new Error('Failed to fetch boards');
-      return data as unknown as BoardWithColumns[];
-    }
-  });
+  const columns = orderColumns(board.columns, board.columnOrder);
+  const columnIds = columns.map((column) => column.id);
+  const layout = buildLayout(columns, tasks);
+  const tasksById = new Map(tasks.map((task) => [task.id, task]));
 
-  // Create task mutation
-  const createTaskMutation = useMutation({
-    mutationFn: async (taskData: Partial<Task>) => {
-      const { data: result, error } = await api.api.tasks.post(
-        taskData as unknown as { title: string }
-      );
-      if (error) throw new Error('Failed to create task');
-      return result;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks', board.id] });
-      setIsTaskDialogOpen(false);
-      setNewTaskColumnId(null);
-      onTaskUpdate?.();
-    }
-  });
+  const activeTask = activeId ? tasksById.get(activeId) : undefined;
+  const activeColumn = columns.find((column) => column.id === activeId);
+  const overColumnId = activeTask && overId ? findColumnId(layout, overId) : undefined;
 
-  // Update task mutation
-  const updateTaskMutation = useMutation({
-    mutationFn: async ({ taskId, updates }: { taskId: string; updates: Partial<Task> }) => {
-      const { data, error } = await api.api.tasks({ id: taskId }).patch(updates);
-      if (error) throw new Error('Failed to update task');
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks', board.id] });
-      setEditingTask(null);
-      setIsTaskDialogOpen(false);
-      onTaskUpdate?.();
-    }
-  });
-
-  // Delete task mutation
-  const deleteTaskMutation = useMutation({
-    mutationFn: async (taskId: string) => {
-      const { data, error } = await api.api.tasks({ id: taskId }).delete();
-      if (error) throw new Error('Failed to delete task');
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks', board.id] });
-      onTaskUpdate?.();
-    }
-  });
-
-  // Duplicate task mutation
-  const duplicateTaskMutation = useMutation({
-    mutationFn: async (task: Task) => {
-      const { data, error } = await api.api.tasks.post({
-        title: `${task.title} (Copy)`,
-        description: task.description,
-        priority: task.priority,
-        columnId: task.columnId,
-        labels: task.labels,
-        subtasks: task.subtasks?.map((st) => ({ title: st.title, completed: false }))
-      } as unknown as { title: string });
-      if (error) throw new Error('Failed to duplicate task');
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks', board.id] });
-      queryClient.invalidateQueries({ queryKey: ['boards'] });
-      onTaskUpdate?.();
-    }
-  });
-
-  // Move task mutation
-  const moveTaskMutation = useMutation({
-    mutationFn: async ({ taskId, columnId }: { taskId: string; columnId: string }) => {
-      const { data, error } = await api.api.tasks({ id: taskId }).patch({ columnId });
-      if (error) throw new Error('Failed to move task');
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['tasks', board.id] });
-      queryClient.invalidateQueries({ queryKey: ['boards'] });
-      queryClient.invalidateQueries({ queryKey: ['allTasks'] });
-      setIsMoveDialogOpen(false);
-      setTaskToMove(null);
-      onTaskUpdate?.();
-    }
-  });
-
-  // Create column mutation
-  const createColumnMutation = useMutation({
-    mutationFn: async (name: string) => {
-      const { data, error } = await api.api.columns.post({ boardId: board.id, name });
-      if (error) throw new Error('Failed to create column');
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['board', board.id] });
-      setIsAddColumnDialogOpen(false);
-      setNewColumnName('');
-    }
-  });
-
-  // Update column mutation
-  const updateColumnMutation = useMutation({
-    mutationFn: async ({ columnId, updates }: { columnId: string; updates: Partial<Column> }) => {
-      const { data, error } = await api.api.columns({ columnId }).patch(updates);
-      if (error) throw new Error('Failed to update column');
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['board', board.id] });
-    }
-  });
-
-  // Delete column mutation
-  const deleteColumnMutation = useMutation({
-    mutationFn: async (columnId: string) => {
-      const { data, error } = await api.api.columns({ columnId }).delete();
-      if (error) {
-        const errorMsg = typeof error.value === 'string' ? error.value : 'Failed to delete column';
-        throw new Error(errorMsg);
-      }
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['board', board.id] });
-    },
-    onError: (error) => {
-      void alert({
-        title: 'Error',
-        description: error.message,
-        variant: 'danger'
-      });
-    }
-  });
-
-  // Reorder columns mutation (currently unused but kept for future column reordering feature)
-  const _reorderColumnsMutation = useMutation({
-    mutationFn: async (columnOrder: string[]) => {
-      const { data, error } = await api.api.columns.reorder.post({
-        boardId: board.id,
-        columnOrder
-      });
-      if (error) throw new Error('Failed to reorder columns');
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['board', board.id] });
-    }
-  });
-
-  // Task reorder mutation
-  const reorderTasksMutation = useMutation({
-    mutationFn: async ({ columnId, taskIds }: { columnId: string; taskIds: string[] }) => {
-      const { data, error } = await api.api.tasks.reorder.post({ columnId, taskIds });
-      if (error) throw new Error('Failed to reorder tasks');
-      return data;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['board', board.id] });
-    }
-  });
-
-  const handleDragStart = (event: DragStartEvent) => {
-    setActiveId(event.active.id as string);
+  const collisionDetection: CollisionDetection = (args) => {
+    if (!columnIds.includes(String(args.active.id))) return rectIntersection(args);
+    return closestCenter({
+      ...args,
+      droppableContainers: args.droppableContainers.filter((container) =>
+        columnIds.includes(String(container.id))
+      )
+    });
   };
 
-  const handleDragOver = (event: DragOverEvent) => {
-    const { active, over } = event;
-    if (!over) return;
-
-    const activeTaskId = active.id as string;
-    const overId = over.id as string;
-
-    const activeData = active.data.current;
-    const overData = over.data.current;
-
-    // If dragging a column over another column, handle column reordering
-    if (activeData?.type === 'column' && overData?.type === 'column') {
-      const oldIndex = sortedColumns.findIndex((col) => col.id === activeTaskId);
-      const newIndex = sortedColumns.findIndex((col) => col.id === overId);
-
-      if (oldIndex !== newIndex) {
-        const newOrder = [...sortedColumns];
-        const [removed] = newOrder.splice(oldIndex, 1);
-        newOrder.splice(newIndex, 0, removed);
-
-        // Update the order on the server
-        _reorderColumnsMutation.mutate(newOrder.map((c) => c.id));
-      }
-      return;
-    }
-
-    // Find the task being dragged
-    const activeTask = tasks.find((t) => t.id === activeTaskId);
-    if (!activeTask) return;
-
-    // Determine the target column
-    let targetColumnId: string;
-    const overTask = tasks.find((t) => t.id === overId);
-    if (overTask) {
-      targetColumnId = overTask.columnId;
-    } else {
-      // Dropping on a column
-      targetColumnId = overId;
-    }
-
-    // If moving to a different column
-    if (activeTask.columnId !== targetColumnId) {
-      updateTaskMutation.mutate({
-        taskId: activeTask.id,
-        updates: { columnId: targetColumnId }
-      });
-    }
-  };
-
-  const handleDragEnd = (event: DragEndEvent) => {
-    const { active, over } = event;
+  const clearDrag = () => {
     setActiveId(null);
+    setOverId(null);
+  };
 
+  const handleDragEnd = ({ active, over }: DragEndEvent) => {
+    clearDrag();
     if (!over) return;
 
-    const activeTaskId = active.id as string;
-    const overId = over.id as string;
+    const draggedId = String(active.id);
+    const targetId = String(over.id);
 
-    const activeData = active.data.current;
-
-    // If we were dragging a column, the reordering already happened in handleDragOver
-    if (activeData?.type === 'column') {
+    if (columnIds.includes(draggedId)) {
+      const from = columnIds.indexOf(draggedId);
+      const to = columnIds.indexOf(targetId);
+      if (to >= 0 && from !== to) {
+        mutations.reorderColumns.mutate(arrayMove(columnIds, from, to));
+      }
       return;
     }
 
-    const activeTask = tasks.find((t) => t.id === activeTaskId);
-    const overTask = tasks.find((t) => t.id === overId);
-
-    if (!activeTask) return;
-
-    // If dropped on a task, reorder within the column
-    if (overTask && activeTask.columnId === overTask.columnId) {
-      const columnTasks = getTasksByColumn(activeTask.columnId);
-      const oldIndex = columnTasks.findIndex((t) => t.id === activeTaskId);
-      const newIndex = columnTasks.findIndex((t) => t.id === overId);
-
-      if (oldIndex !== newIndex) {
-        const newOrder = [...columnTasks];
-        const [removed] = newOrder.splice(oldIndex, 1);
-        newOrder.splice(newIndex, 0, removed);
-
-        reorderTasksMutation.mutate({
-          columnId: activeTask.columnId,
-          taskIds: newOrder.map((t) => t.id)
-        });
-      }
-    }
-  };
-
-  const handleRenameColumn = (columnId: string, name: string) => {
-    updateColumnMutation.mutate({ columnId, updates: { name } });
-  };
-
-  const handleUpdateWipLimit = (columnId: string, wipLimit: number | null) => {
-    updateColumnMutation.mutate({ columnId, updates: { wipLimit } });
-  };
-
-  const handleAddColumn = () => {
-    if (newColumnName.trim()) {
-      createColumnMutation.mutate(newColumnName.trim());
-    }
+    const draggedTop = active.rect?.current.translated?.top;
+    const isBelow = draggedTop !== undefined && draggedTop > over.rect.top + over.rect.height / 2;
+    const drop = placeTask(layout, draggedId, targetId, isBelow);
+    if (drop) mutations.dropTask.mutate(drop);
   };
 
   const handleTaskSubmit = (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
-    const formData = new FormData(e.currentTarget);
-
-    // Parse JSON fields
-    const labelsStr = formData.get('labels') as string;
-    const subtasksStr = formData.get('subtasks') as string;
-    const recurringPattern = formData.get('recurringPattern') as string;
-    const recurringEndDate = formData.get('recurringEndDate') as string;
-    const createReminder = formData.get('createReminder') === 'true';
-
-    const data: Partial<Task> = {
-      title: formData.get('title') as string,
-      description: formData.get('description') as string,
-      priority: formData.get('priority') as Task['priority'],
-      dueDate: (formData.get('dueDate') as string) || undefined,
-      columnId: formData.get('columnId') as string,
-      labels: labelsStr ? JSON.parse(labelsStr) : undefined,
-      subtasks: subtasksStr ? JSON.parse(subtasksStr) : undefined,
-      recurringPattern: recurringPattern || undefined,
-      recurringEndDate: recurringEndDate || undefined,
-      createReminder: createReminder || undefined,
-      link: (formData.get('link') as string) || undefined
-    };
+    const values = readTaskForm(e.currentTarget);
 
     if (editingTask) {
-      updateTaskMutation.mutate({
-        taskId: editingTask.id,
-        updates: data
-      });
-    } else if (newTaskColumnId) {
-      createTaskMutation.mutate({
-        ...data,
-        columnId: newTaskColumnId
-      });
+      mutations.updateTask.mutate({ taskId: editingTask.id, values });
+    } else {
+      mutations.createTask.mutate(values);
     }
   };
 
-  const getTasksByColumn = (columnId: string) => {
-    const column = board.columns.find((col) => col.id === columnId);
-    const columnTasks = tasks.filter((task) => task.columnId === columnId);
-
-    // Sort tasks based on taskOrder if available
-    if (column?.taskOrder && column.taskOrder.length > 0) {
-      const ordered = column.taskOrder
-        .map((taskId) => columnTasks.find((task) => task.id === taskId))
-        .filter(Boolean) as Task[];
-
-      // Add any tasks not in the order at the end
-      const unorderedTasks = columnTasks.filter((task) => !column.taskOrder?.includes(task.id));
-
-      return [...ordered, ...unorderedTasks];
-    }
-
-    return columnTasks;
+  const handleAddColumn = () => {
+    const name = newColumnName.trim();
+    if (!name) return;
+    mutations.createColumn.mutate(name, {
+      onSuccess: () => {
+        setIsAddColumnDialogOpen(false);
+        setNewColumnName('');
+      }
+    });
   };
 
-  const openAddTaskDialog = (columnId: string) => {
-    setNewTaskColumnId(columnId);
-    setEditingTask(null);
-    setIsTaskDialogOpen(true);
-  };
-
-  const openEditTaskDialog = (task: Task) => {
+  const openTaskDialog = (task: Task | null, columnId: string | null) => {
     setEditingTask(task);
-    setNewTaskColumnId(null);
+    setNewTaskColumnId(columnId);
     setIsTaskDialogOpen(true);
   };
-
-  // Sort columns by columnOrder or position
-  const sortedColumns = board.columnOrder
-    ? (board.columnOrder
-        .map((id) => board.columns.find((col) => col.id === id))
-        .filter(Boolean) as Column[])
-    : board.columns.toSorted((a, b) => (a.position || 0) - (b.position || 0));
-
-  const activeTask = activeId ? tasks.find((t) => t.id === activeId) : null;
 
   return (
     <>
@@ -439,15 +134,13 @@ export function KanbanBoard({ board, tasks, onTaskUpdate, onCopySummary }: Kanba
         <Box p={{ base: '3', md: '6' }}>
           <DndContext
             sensors={sensors}
-            collisionDetection={rectIntersection}
-            onDragStart={handleDragStart}
-            onDragOver={handleDragOver}
+            collisionDetection={collisionDetection}
+            onDragStart={({ active }) => setActiveId(String(active.id))}
+            onDragOver={({ over }) => setOverId(over ? String(over.id) : null)}
             onDragEnd={handleDragEnd}
+            onDragCancel={clearDrag}
           >
-            <SortableContext
-              items={sortedColumns.map((c) => c.id)}
-              strategy={horizontalListSortingStrategy}
-            >
+            <SortableContext items={columnIds} strategy={horizontalListSortingStrategy}>
               <HStack
                 gap={{ base: '3', md: '4' }}
                 alignItems="stretch"
@@ -455,31 +148,27 @@ export function KanbanBoard({ board, tasks, onTaskUpdate, onCopySummary }: Kanba
                 overflowX={{ base: 'auto', md: 'visible' }}
                 flexWrap={{ base: 'nowrap', md: 'nowrap' }}
               >
-                {sortedColumns.map((column) => (
+                {columns.map((column) => (
                   <KanbanColumn
                     key={column.id}
                     column={column}
-                    tasks={getTasksByColumn(column.id)}
-                    onAddTask={() => openAddTaskDialog(column.id)}
-                    onEditTask={openEditTaskDialog}
-                    onDeleteTask={(task) => deleteTaskMutation.mutate(task.id)}
-                    onDuplicateTask={(task) => duplicateTaskMutation.mutate(task)}
-                    onMoveTask={(task) => {
-                      setTaskToMove(task);
-                      setSelectedTargetBoardId(board.id);
-                      setSelectedTargetColumnId(task.columnId);
-                      setIsMoveDialogOpen(true);
-                    }}
-                    getPriorityColor={getPriorityColor}
-                    onRenameColumn={handleRenameColumn}
-                    onDeleteColumn={(id) => deleteColumnMutation.mutate(id)}
-                    onUpdateWipLimit={handleUpdateWipLimit}
-                    boardId={board.id}
+                    tasks={layout[column.id].flatMap((id) => tasksById.get(id) ?? [])}
+                    isDropTarget={overColumnId === column.id && activeTask?.columnId !== column.id}
+                    onAddTask={() => openTaskDialog(null, column.id)}
+                    onEditTask={(task) => openTaskDialog(task, null)}
+                    onDeleteTask={taskActions.handleDelete}
+                    onDuplicateTask={taskActions.handleDuplicate}
+                    onMoveTask={(task) =>
+                      taskActions.handleMove({ ...task, boardId: board.id } as Task)
+                    }
+                    onUpdateColumn={(updates) =>
+                      mutations.updateColumn.mutate({ columnId: column.id, updates })
+                    }
+                    onDeleteColumn={() => mutations.deleteColumn.mutate(column.id)}
                     onCopySummary={onCopySummary}
                   />
                 ))}
 
-                {/* Add Column Button */}
                 <Box
                   onClick={() => setIsAddColumnDialogOpen(true)}
                   cursor="pointer"
@@ -522,7 +211,7 @@ export function KanbanBoard({ board, tasks, onTaskUpdate, onCopySummary }: Kanba
                     {activeTask.title}
                   </Text>
                 </Box>
-              ) : activeId && sortedColumns.find((c) => c.id === activeId) ? (
+              ) : activeColumn ? (
                 <Box
                   borderColor="colorPalette.default"
                   borderRadius="lg"
@@ -534,7 +223,7 @@ export function KanbanBoard({ board, tasks, onTaskUpdate, onCopySummary }: Kanba
                   boxShadow="xl"
                 >
                   <Text fontSize="sm" fontWeight="semibold">
-                    {sortedColumns.find((c) => c.id === activeId)?.name}
+                    {activeColumn.name}
                   </Text>
                 </Box>
               ) : null}
@@ -545,130 +234,23 @@ export function KanbanBoard({ board, tasks, onTaskUpdate, onCopySummary }: Kanba
 
       <TaskDialog
         open={isTaskDialogOpen}
-        onOpenChange={(isOpen) => {
-          setIsTaskDialogOpen(isOpen);
-          if (!isOpen) {
-            setTimeout(() => {
-              setEditingTask(null);
-              setNewTaskColumnId(null);
-            }, 200);
-          }
-        }}
+        onOpenChange={setIsTaskDialogOpen}
         task={editingTask}
         onSubmit={handleTaskSubmit}
         mode={editingTask ? 'edit' : 'create'}
         defaultColumnId={newTaskColumnId || undefined}
-        columns={board.columns}
+        columns={columns}
       />
 
-      {/* Move Task Dialog */}
-      <Dialog.Root
-        open={isMoveDialogOpen}
-        onOpenChange={(details) => setIsMoveDialogOpen(details.open)}
-      >
-        <Dialog.Backdrop />
-        <Dialog.Positioner>
-          <Dialog.Content maxW="500px">
-            <VStack gap="4" alignItems="stretch" p="6">
-              <VStack gap="1" alignItems="stretch">
-                <Dialog.Title>Move Task</Dialog.Title>
-                <Dialog.Description>
-                  Move "{taskToMove?.title}" to a different board or column
-                </Dialog.Description>
-              </VStack>
+      <MoveTaskDialog
+        open={taskActions.isMoveDialogOpen}
+        onOpenChange={taskActions.setIsMoveDialogOpen}
+        task={taskActions.taskToMove}
+        onMove={(taskId, columnId) => taskActions.moveTaskMutation.mutate({ taskId, columnId })}
+        isMoving={taskActions.isMoving}
+        space={board.space}
+      />
 
-              <VStack gap="3" alignItems="stretch">
-                <Box>
-                  <Text mb="2" fontSize="sm" fontWeight="medium">
-                    Target Board
-                  </Text>
-                  <Select.Root
-                    collection={createListCollection({
-                      items: allBoards.map((b) => ({ label: b.name, value: b.id }))
-                    })}
-                    value={[selectedTargetBoardId]}
-                    onValueChange={(details) => {
-                      const newBoardId = details.value[0];
-                      setSelectedTargetBoardId(newBoardId);
-                      const targetBoard = allBoards.find((b) => b.id === newBoardId);
-                      if (targetBoard && targetBoard.columns.length > 0) {
-                        setSelectedTargetColumnId(targetBoard.columns[0].id);
-                      }
-                    }}
-                  >
-                    <Select.Trigger>
-                      <Select.ValueText placeholder="Select Board" />
-                    </Select.Trigger>
-                    <Select.Positioner>
-                      <Select.Content>
-                        {allBoards.map((b) => (
-                          <Select.Item key={b.id} item={{ label: b.name, value: b.id }}>
-                            <Select.ItemText>{b.name}</Select.ItemText>
-                          </Select.Item>
-                        ))}
-                      </Select.Content>
-                    </Select.Positioner>
-                  </Select.Root>
-                </Box>
-
-                {selectedTargetBoardId && (
-                  <Box>
-                    <Text mb="2" fontSize="sm" fontWeight="medium">
-                      Target Column
-                    </Text>
-                    <Select.Root
-                      collection={createListCollection({
-                        items:
-                          allBoards
-                            .find((b) => b.id === selectedTargetBoardId)
-                            ?.columns.map((c) => ({ label: c.name, value: c.id })) || []
-                      })}
-                      value={[selectedTargetColumnId]}
-                      onValueChange={(details) => setSelectedTargetColumnId(details.value[0])}
-                    >
-                      <Select.Trigger>
-                        <Select.ValueText placeholder="Select Column" />
-                      </Select.Trigger>
-                      <Select.Positioner>
-                        <Select.Content>
-                          {allBoards
-                            .find((b) => b.id === selectedTargetBoardId)
-                            ?.columns.map((col) => (
-                              <Select.Item key={col.id} item={{ label: col.name, value: col.id }}>
-                                <Select.ItemText>{col.name}</Select.ItemText>
-                              </Select.Item>
-                            ))}
-                        </Select.Content>
-                      </Select.Positioner>
-                    </Select.Root>
-                  </Box>
-                )}
-              </VStack>
-
-              <HStack gap="3" justifyContent="flex-end">
-                <Dialog.CloseTrigger asChild>
-                  <Button variant="outline">Cancel</Button>
-                </Dialog.CloseTrigger>
-                <Button
-                  onClick={() => {
-                    if (taskToMove && selectedTargetColumnId) {
-                      moveTaskMutation.mutate({
-                        taskId: taskToMove.id,
-                        columnId: selectedTargetColumnId
-                      });
-                    }
-                  }}
-                  disabled={!selectedTargetColumnId || moveTaskMutation.isPending}
-                >
-                  Move Task
-                </Button>
-              </HStack>
-            </VStack>
-          </Dialog.Content>
-        </Dialog.Positioner>
-      </Dialog.Root>
-
-      {/* Add Column Dialog */}
       <Dialog.Root
         open={isAddColumnDialogOpen}
         onOpenChange={(details) => setIsAddColumnDialogOpen(details.open)}
@@ -691,9 +273,7 @@ export function KanbanBoard({ board, tasks, onTaskUpdate, onCopySummary }: Kanba
                   onChange={(e) => setNewColumnName(e.target.value)}
                   placeholder="Enter column name"
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
-                      handleAddColumn();
-                    }
+                    if (e.key === 'Enter') handleAddColumn();
                   }}
                 />
               </Box>
@@ -704,7 +284,11 @@ export function KanbanBoard({ board, tasks, onTaskUpdate, onCopySummary }: Kanba
                     Cancel
                   </Button>
                 </Dialog.CloseTrigger>
-                <Button onClick={handleAddColumn} w="full">
+                <Button
+                  onClick={handleAddColumn}
+                  disabled={mutations.createColumn.isPending}
+                  w="full"
+                >
                   Create Column
                 </Button>
               </HStack>

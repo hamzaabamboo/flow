@@ -3,7 +3,6 @@ import { useQuery } from '@tanstack/react-query';
 import { navigate } from 'vike/client/router';
 import { usePageContext } from 'vike-react/usePageContext';
 import { ArrowLeft, MoreVertical, FileText, Sparkles, Edit } from 'lucide-react';
-import { useSpace } from '../../../contexts/SpaceContext';
 import { KanbanBoard } from '../../../components/Board/KanbanBoard';
 import { IconButton } from '../../../components/ui/icon-button';
 import { Text } from '../../../components/ui/text';
@@ -27,7 +26,6 @@ import { api } from '../../../api/client';
 export default function BoardPage() {
   const pageContext = usePageContext();
   const boardId = pageContext.routeParams.boardId;
-  const { currentSpace } = useSpace();
   const { toast } = useToaster();
 
   const [isAutoOrganizeDialogOpen, setIsAutoOrganizeDialogOpen] = useState(false);
@@ -41,35 +39,37 @@ export default function BoardPage() {
   const autoOrganizeMutation = useAutoOrganize();
   const applyAutoOrganizeMutation = useApplyAutoOrganize();
 
-  // Fetch board with columns
-  const { data: board, isLoading: boardLoading } = useQuery<BoardWithColumns>({
+  const {
+    data: board,
+    isLoading: boardLoading,
+    isError: boardFailed,
+    refetch: refetchBoard
+  } = useQuery<BoardWithColumns | null>({
     queryKey: ['board', boardId],
     queryFn: async () => {
       const { data, error } = await api.api.boards({ boardId }).get();
+      if (Number(error?.status) === 404) return null;
       if (error) throw new Error('Failed to fetch board');
       return data as unknown as BoardWithColumns;
     }
   });
 
-  // Fetch all tasks for this board
-  const { data: allTasks = [] } = useQuery<Task[]>({
+  const {
+    data: tasks,
+    isLoading: tasksLoading,
+    refetch: refetchTasks
+  } = useQuery<Task[]>({
     queryKey: ['tasks', boardId],
     queryFn: async () => {
-      if (!board) return [];
-
-      const tasksPromises = board.columns.map(async (column) => {
-        const { data, error } = await api.api.tasks.column({ id: column.id }).get();
-        if (error) return [];
-        return data as unknown as Task[];
+      const response = await fetch(`/api/tasks?boardId=${boardId}&sortBy=createdAt&sortOrder=asc`, {
+        credentials: 'include'
       });
-
-      const tasksByColumn = await Promise.all(tasksPromises);
-      return tasksByColumn.flat();
-    },
-    enabled: !!board
+      if (!response.ok) throw new Error('Failed to fetch tasks');
+      return response.json();
+    }
   });
 
-  if (boardLoading) {
+  if (boardLoading || tasksLoading) {
     return (
       <VStack gap="3" justifyContent="center" alignItems="center" minH="50vh" p="8">
         <Spinner size="lg" />
@@ -78,11 +78,28 @@ export default function BoardPage() {
     );
   }
 
-  if (!board) {
+  if ((boardFailed && !board) || (board && !tasks)) {
+    return (
+      <Box p="8">
+        <Text>Could not load this board</Text>
+        <Button
+          onClick={() => {
+            void refetchBoard();
+            void refetchTasks();
+          }}
+          mt="4"
+        >
+          Try again
+        </Button>
+      </Box>
+    );
+  }
+
+  if (!board || !tasks) {
     return (
       <Box p="8">
         <Text>Board not found</Text>
-        <Button onClick={() => void navigate('/')} mt="4">
+        <Button onClick={() => void navigate('/boards')} mt="4">
           Back to Boards
         </Button>
       </Box>
@@ -110,7 +127,7 @@ export default function BoardPage() {
   const handleAutoOrganize = async () => {
     try {
       const result = await autoOrganizeMutation.mutateAsync({
-        space: currentSpace,
+        space: board.space,
         boardId
       });
 
@@ -160,14 +177,14 @@ export default function BoardPage() {
         <HStack gap={{ base: '2', md: '4' }} flexWrap="wrap">
           <IconButton
             variant="ghost"
-            onClick={() => void navigate('/')}
+            onClick={() => void navigate('/boards')}
             aria-label="Back to boards"
             size={{ base: 'sm', md: 'md' }}
           >
             <ArrowLeft />
           </IconButton>
           <Heading size={{ base: 'xl', md: '2xl' }}>{board.name}</Heading>
-          <Badge colorPalette={currentSpace === 'work' ? 'blue' : 'purple'}>{board.space}</Badge>
+          <Badge colorPalette={board.space === 'work' ? 'blue' : 'purple'}>{board.space}</Badge>
         </HStack>
         <HStack gap="2">
           <Button
@@ -219,7 +236,7 @@ export default function BoardPage() {
       {/* Kanban Board Component */}
       <KanbanBoard
         board={board}
-        tasks={allTasks}
+        tasks={tasks}
         onCopySummary={(columnId: string) => void handleCopySummary(columnId)}
       />
 

@@ -10,7 +10,6 @@ import {
   FileText,
   Edit2
 } from 'lucide-react';
-import { useDroppable } from '@dnd-kit/core';
 import { SortableContext, verticalListSortingStrategy, useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
 import { useDialogs } from '../../utils/useDialogs';
@@ -18,6 +17,7 @@ import { IconButton } from '../ui/icon-button';
 import { Text } from '../ui/text';
 import { Badge } from '../ui/badge';
 import { PriorityBadge } from '../PriorityBadge';
+import { dueAt } from '../Tasks/taskList';
 import { LinkifiedText } from '../ui/linkified-text';
 import { Countdown } from '../ui/countdown';
 import { Input } from '../ui/input';
@@ -30,37 +30,31 @@ import { Box, VStack, HStack } from 'styled-system/jsx';
 import { css } from 'styled-system/css';
 import { isTaskCompleted } from '../../shared/utils/taskCompletion';
 
-export { type Task, type Column } from '../../shared/types';
-
 interface KanbanColumnProps {
   column: Column;
   tasks: Task[];
+  isDropTarget?: boolean;
   onAddTask: () => void;
   onEditTask: (task: Task) => void;
   onDeleteTask: (task: Task) => void;
   onDuplicateTask?: (task: Task) => void;
   onMoveTask?: (task: Task) => void;
-  getPriorityColor: (priority?: string) => string;
-  onRenameColumn?: (columnId: string, name: string) => void;
-  onDeleteColumn?: (columnId: string) => void;
-  onUpdateWipLimit?: (columnId: string, limit: number | null) => void;
-  boardId: string;
+  onUpdateColumn?: (updates: { name?: string; wipLimit?: number | null }) => void;
+  onDeleteColumn?: () => void;
   onCopySummary?: (columnId: string) => void;
 }
 
 export function KanbanColumn({
   column,
   tasks,
+  isDropTarget = false,
   onAddTask,
   onEditTask,
   onDeleteTask,
   onDuplicateTask,
   onMoveTask,
-  getPriorityColor,
-  onRenameColumn,
+  onUpdateColumn,
   onDeleteColumn,
-  onUpdateWipLimit,
-  boardId: _boardId,
   onCopySummary
 }: KanbanColumnProps) {
   const { confirm, alert } = useDialogs();
@@ -76,17 +70,7 @@ export function KanbanColumn({
     transform: columnTransform,
     transition: columnTransition,
     isDragging: isColumnDragging
-  } = useSortable({
-    id: column.id,
-    data: {
-      type: 'column',
-      column
-    }
-  });
-
-  const { setNodeRef: setDroppableRef, isOver: _isOver } = useDroppable({
-    id: column.id
-  });
+  } = useSortable({ id: column.id });
 
   const columnStyle = {
     transform: CSS.Transform.toString(columnTransform),
@@ -94,24 +78,23 @@ export function KanbanColumn({
     opacity: isColumnDragging ? 0.5 : 1
   };
 
-  // Combine refs
-  const setRefs = (element: HTMLDivElement | null) => {
-    setColumnRef(element);
-    setDroppableRef(element);
-  };
-
   const isOverWipLimit = column.wipLimit && tasks.length > column.wipLimit;
 
+  const openEditDialog = () => {
+    setColumnName(column.name);
+    setWipLimit(column.wipLimit?.toString() || '');
+    setIsEditDialogOpen(true);
+  };
+
   const handleSaveColumn = () => {
-    if (onRenameColumn && columnName !== column.name) {
-      onRenameColumn(column.id, columnName);
-    }
-    if (onUpdateWipLimit) {
-      const newLimit = wipLimit ? parseInt(wipLimit) : null;
-      if (newLimit !== column.wipLimit) {
-        onUpdateWipLimit(column.id, newLimit);
-      }
-    }
+    const name = columnName.trim();
+    const limit = Number.parseInt(wipLimit, 10) || null;
+    const updates = {
+      ...(name && name !== column.name && { name }),
+      ...(limit !== (column.wipLimit ?? null) && { wipLimit: limit })
+    };
+
+    if (Object.keys(updates).length > 0) onUpdateColumn?.(updates);
     setIsEditDialogOpen(false);
   };
 
@@ -133,7 +116,7 @@ export function KanbanColumn({
           variant: 'danger'
         });
         if (confirmed) {
-          onDeleteColumn(column.id);
+          onDeleteColumn();
         }
       }
     })();
@@ -145,6 +128,9 @@ export function KanbanColumn({
     '&[data-dragging=true]': {
       borderColor: 'colorPalette.default',
       boxShadow: 'lg'
+    },
+    '&[data-drop-target=true]': {
+      borderColor: 'colorPalette.default'
     }
   });
 
@@ -153,7 +139,8 @@ export function KanbanColumn({
       <Box
         className={columnDragStyles}
         data-dragging={isColumnDragging}
-        ref={setRefs}
+        data-drop-target={isDropTarget}
+        ref={setColumnRef}
         style={columnStyle}
         display="flex"
         flexDirection="column"
@@ -215,7 +202,7 @@ export function KanbanColumn({
                       </>
                     )}
                     <Menu.Item value="edit" asChild>
-                      <HStack onClick={() => setIsEditDialogOpen(true)} gap="2">
+                      <HStack onClick={openEditDialog} gap="2">
                         <Edit2 width="16" height="16" />
                         <Menu.ItemText>Edit Column</Menu.ItemText>
                       </HStack>
@@ -245,7 +232,6 @@ export function KanbanColumn({
                   onDelete={onDeleteTask}
                   onDuplicate={onDuplicateTask}
                   onMove={onMoveTask}
-                  getPriorityColor={getPriorityColor}
                 />
               ))}
             </VStack>
@@ -322,13 +308,14 @@ interface TaskCardProps {
   onDelete: (task: Task) => void;
   onDuplicate?: (task: Task) => void;
   onMove?: (task: Task) => void;
-  getPriorityColor?: (priority?: string) => string;
 }
 
 function TaskCard({ task, onEdit, onDelete, onDuplicate, onMove, column }: TaskCardProps) {
   const { attributes, listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id
   });
+
+  const dueDate = dueAt(task);
 
   const style = {
     transform: CSS.Transform.toString(transform),
@@ -354,7 +341,6 @@ function TaskCard({ task, onEdit, onDelete, onDuplicate, onMove, column }: TaskC
       p="3"
       bg="bg.default"
       shadow="xs"
-      touchAction="none"
       transition="all 0.2s"
       _hover={{ borderColor: 'border.emphasized', boxShadow: 'sm' }}
     >
@@ -410,8 +396,8 @@ function TaskCard({ task, onEdit, onDelete, onDuplicate, onMove, column }: TaskC
           )}
 
           <HStack gap="2" flexWrap="wrap">
-            {task.dueDate && !isTaskCompleted({ ...task, columnName: column?.name }) && (
-              <Countdown targetDate={task.dueDate} size="sm" />
+            {dueDate && !isTaskCompleted({ ...task, columnName: column?.name }) && (
+              <Countdown targetDate={dueDate} size="sm" />
             )}
           </HStack>
         </VStack>
