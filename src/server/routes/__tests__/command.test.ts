@@ -184,6 +184,91 @@ describe('Command Routes', () => {
     }
   );
 
+  it('should save to a real space when the client asks for auto', async () => {
+    const values = createInsertSpy();
+
+    const response = await post('/execute', {
+      action: 'create_inbox_item',
+      data: { title: 'Buy milk' },
+      space: 'auto'
+    });
+
+    expect(response.status).toBe(200);
+    expect(values).toHaveBeenCalledWith(expect.objectContaining({ space: 'work' }));
+  });
+
+  describe('choosing where a parsed task goes', () => {
+    const mockBoards = () =>
+      vi
+        .mocked(db.select)
+        .mockReturnValueOnce(
+          createMockQueryBuilder([
+            {
+              id: 'b-home',
+              name: 'Home',
+              description: null,
+              space: 'personal',
+              columnOrder: ['c-todo', 'c-done']
+            }
+          ])
+        )
+        .mockReturnValueOnce(
+          createMockQueryBuilder([
+            { id: 'c-done', name: 'Done', boardId: 'b-home' },
+            { id: 'c-todo', name: 'To Do', boardId: 'b-home' }
+          ])
+        );
+
+    const parse = async (intent: Record<string, unknown>, space = 'auto') => {
+      mockBoards();
+      mockIntent({ action: 'create_task', title: 'Buy milk', ...intent });
+      const response = await post('/', { command: 'buy milk', space });
+      return response.json();
+    };
+
+    it('should return the space of the chosen board', async () => {
+      const { data } = await parse({ boardId: 'b-home', columnId: 'c-todo', directToBoard: true });
+
+      expect(data).toMatchObject({ space: 'personal', columnId: 'c-todo', directToBoard: true });
+      expect(promptText()).toContain('"space": "personal"');
+    });
+
+    it('should fall back to the open column when the parser invents a column', async () => {
+      const { data } = await parse({ boardId: 'b-home', columnId: 'made-up' });
+
+      expect(data).toMatchObject({ boardId: 'b-home', columnId: 'c-todo' });
+    });
+
+    it('should use the inbox when the parser invents a board', async () => {
+      const { data, description } = await parse({ boardId: 'nope', columnId: 'made-up' });
+
+      expect(data.directToBoard).toBe(false);
+      expect(data).not.toHaveProperty('columnId');
+      expect(description).toContain('your inbox');
+    });
+
+    it('should stay in the space the client asked for', async () => {
+      const { data } = await parse({ space: 'personal' }, 'work');
+
+      expect(data.space).toBe('work');
+    });
+  });
+
+  it('should keep the text when the parser does not answer', async () => {
+    vi.mocked(commandProcessor.generate).mockRejectedValue(new Error('timeout'));
+
+    const response = await post('/', { command: 'buy milk', space: 'work' });
+
+    expect(await response.json()).toMatchObject({
+      action: 'create_inbox_item',
+      data: { title: 'buy milk' }
+    });
+    expect(commandProcessor.generate).toHaveBeenCalledWith(
+      expect.anything(),
+      expect.objectContaining({ abortSignal: expect.any(AbortSignal) })
+    );
+  });
+
   describe('adding a task straight to a board', () => {
     const data = {
       title: 'Deploy',

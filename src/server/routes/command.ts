@@ -1,13 +1,19 @@
 import { Elysia, t } from 'elysia';
 import type { z } from 'zod';
-import { eq, and, inArray, ilike, desc } from 'drizzle-orm';
+import { eq, and, ilike, desc } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import { inboxItems, reminders, boards, columns, tasks } from '../../../drizzle/schema';
 import type { CommandIntentSchema } from '../../mastra/agents/commandProcessor';
 import { commandProcessor } from '../../mastra/agents/commandProcessor';
 import { APP_TIMEZONE } from '../../shared/constants';
-import { getJstDateComponents } from '../../shared/utils/timezone';
 import type { Database } from '../db';
+import {
+  buildCommandPrompt,
+  isSpace,
+  loadCommandBoards,
+  resolveCommandTarget,
+  type Space
+} from '../services/command-context';
 import {
   announceCapturedTask,
   captureTaskValues,
@@ -18,6 +24,8 @@ import {
 import { errorResponse } from '../utils/errors';
 import { resolveCompletionColumnId } from '../utils/taskCompletion';
 import { wsManager } from '../websocket';
+
+const PARSE_TIMEOUT_MS = 15_000;
 
 const formatInJst = (date: Date) =>
   date.toLocaleString('en-US', {
@@ -57,7 +65,7 @@ async function addToBoard(
 async function addToInbox(
   db: Database,
   userId: string,
-  space: 'work' | 'personal',
+  space: Space,
   data: Record<string, unknown>
 ) {
   const { title, description } = splitCaptureText(String(data.title ?? ''));
@@ -82,93 +90,20 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
   .post(
     '/',
     async ({ body, db, user }) => {
-      const { command, space, conversationHistory = [] } = body;
+      const { command, conversationHistory = [] } = body;
+      const space = isSpace(body.space) ? body.space : undefined;
 
       try {
-        const { year, month, day, hours, minutes, dayOfWeek } = getJstDateComponents(new Date());
-        const dayNames = [
-          'Sunday',
-          'Monday',
-          'Tuesday',
-          'Wednesday',
-          'Thursday',
-          'Friday',
-          'Saturday'
-        ];
-        const currentTimeJst = `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:00+09:00`;
-
-        const timeContext = `\n\n## Current Date and Time\n- Current time (JST): ${currentTimeJst}\n- Current date: ${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}\n- Day of week: ${dayNames[dayOfWeek]}\n\nUse this for calculating all relative dates like "today", "tomorrow", "end of today", "next Monday", etc.`;
-
-        // Fetch user's boards and columns for context
-        // If space is not specified or is "auto", fetch boards from BOTH spaces
-        const shouldFetchBothSpaces = !space || space === 'auto';
-        const userBoards = await db
-          .select({
-            id: boards.id,
-            name: boards.name,
-            description: boards.description,
-            space: boards.space
-          })
-          .from(boards)
-          .where(
-            shouldFetchBothSpaces
-              ? eq(boards.userId, user.id)
-              : and(eq(boards.userId, user.id), eq(boards.space, space as 'work' | 'personal'))
-          );
-
-        let boardContext = '';
-        if (userBoards.length > 0) {
-          const boardIds = userBoards.map((b) => b.id);
-          const allColumns = await db
-            .select({
-              id: columns.id,
-              name: columns.name,
-              boardId: columns.boardId
-            })
-            .from(columns)
-            .where(inArray(columns.boardId, boardIds));
-
-          // Build context string
-          const boardsWithColumns = userBoards.map((board) => {
-            const boardColumns = allColumns.filter((col) => col.boardId === board.id);
-            return {
-              id: board.id,
-              name: board.name,
-              description: board.description,
-              columns: boardColumns.map((col) => ({ id: col.id, name: col.name }))
-            };
-          });
-
-          boardContext = `\n\n## User's Boards and Columns\n${JSON.stringify(boardsWithColumns, null, 2)}\n\n${shouldFetchBothSpaces ? '**IMPORTANT**: You have access to boards from BOTH work and personal spaces. Analyze the task content to determine which space it belongs to:\n- Work tasks: deployment, bugs, features, meetings, projects, work-related items → use "work" boards\n- Personal tasks: shopping, errands, chores, personal projects, hobbies → use "personal" boards\nSet the "space" field to "work" or "personal" based on your analysis.\n\n' : ''}If the user specifies a board or column name, map it to the corresponding ID. Use board descriptions to understand what each board is for and intelligently route tasks. For example, if a user says "add deploy task" and the Engineering board has description "Software development and deployments", route it there. When creating tasks, you can suggest adding them directly to a specific column by setting "directToBoard": true, "boardId": "<board-id>", "columnId": "<column-id>", and "space": "<work-or-personal>". Otherwise, tasks will go to the inbox for manual processing.`;
-        }
-
-        // Build conversation context from history
-        let conversationContext = '';
-        if (conversationHistory.length > 0) {
-          conversationContext = '\n\n## Previous Commands (for follow-up context)\n';
-          conversationHistory.forEach(
-            (
-              turn: {
-                command: string;
-                response: { action: string; data: Record<string, unknown> };
-              },
-              index: number
-            ) => {
-              conversationContext += `${index + 1}. User: "${turn.command}"\n   Action: ${turn.response.action}\n   Data: ${JSON.stringify(turn.response.data)}\n\n`;
-            }
-          );
-          conversationContext +=
-            'Use this conversation history to understand follow-up commands. For example, if the user says "change it to tomorrow" or "make it high priority", refer to the most recent command.';
-        }
-
+        const userBoards = await loadCommandBoards(db, user.id, space);
         const result = await commandProcessor.generate(
           [
             {
               role: 'user',
-              content: command + timeContext + boardContext + conversationContext
+              content: buildCommandPrompt(command, userBoards, conversationHistory, space)
             }
           ],
           {
+            abortSignal: AbortSignal.timeout(PARSE_TIMEOUT_MS),
             providerOptions: {
               google: {
                 structuredOutputs: true
@@ -233,53 +168,34 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
 
         // Build response based on action
         switch (intent.action) {
-          case 'create_task':
-            // Check if AI wants to add directly to board
-            if (intent.directToBoard && intent.boardId && intent.columnId) {
-              // Find board and column names for better UX
-              const [targetBoard] = await db
-                .select({ name: boards.name })
-                .from(boards)
-                .where(eq(boards.id, intent.boardId));
-              const [targetColumn] = await db
-                .select({ name: columns.name })
-                .from(columns)
-                .where(eq(columns.id, intent.columnId));
-
-              return {
-                action: 'create_task',
-                data: {
-                  title: intent.title || command,
-                  description: intent.description,
-                  priority: intent.priority,
-                  deadline: parseCaptureDate(intent.deadline)?.toISOString(),
-                  labels: intent.labels,
-                  link: intent.link,
-                  boardId: intent.boardId,
-                  columnId: intent.columnId,
-                  directToBoard: true
-                },
-                description: `Task "${intent.title || command}" will be added to ${targetBoard?.name || 'board'} → ${targetColumn?.name || 'column'}`
-              };
-            }
+          case 'create_task': {
+            const target = resolveCommandTarget(userBoards, intent);
+            const title = intent.title || command;
 
             return {
               action: 'create_task',
               data: {
-                title: intent.title || command,
+                title,
                 description: intent.description,
                 priority: intent.priority,
                 deadline: parseCaptureDate(intent.deadline)?.toISOString(),
                 labels: intent.labels,
-                link: intent.link
+                link: intent.link,
+                space: target?.board.space ?? space ?? intent.space,
+                boardId: target?.board.id,
+                columnId: target?.column.id,
+                directToBoard: Boolean(target)
               },
-              description: `Task "${intent.title || command}" will be added to your inbox`
+              description: target
+                ? `Task "${title}" will be added to ${target.board.name} → ${target.column.name}`
+                : `Task "${title}" will be added to your inbox`
             };
+          }
 
           case 'create_inbox_item':
             return {
               action: 'create_inbox_item',
-              data: { title: intent.content || command },
+              data: { title: intent.content || command, space: space ?? intent.space },
               description: `Note will be added to inbox: "${intent.content || command}"`
             };
 
@@ -347,8 +263,7 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
     async ({ body, db, user, set }) => {
       const { action, data, space: requestSpace } = body;
 
-      // Use the space from AI detection if available, otherwise fall back to request space
-      const space = (data.space as 'work' | 'personal' | undefined) || requestSpace;
+      const space = [data.space, requestSpace].find(isSpace) ?? 'work';
 
       try {
         switch (action) {
@@ -364,13 +279,13 @@ export const commandRoutes = new Elysia({ prefix: '/command' })
 
             return {
               success: true,
-              data: await addToInbox(db, user.id, space as 'work' | 'personal', data)
+              data: await addToInbox(db, user.id, space, data)
             };
 
           case 'create_inbox_item':
             return {
               success: true,
-              data: await addToInbox(db, user.id, space as 'work' | 'personal', data)
+              data: await addToInbox(db, user.id, space, data)
             };
 
           case 'create_reminder':
