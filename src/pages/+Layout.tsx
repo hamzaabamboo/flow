@@ -239,7 +239,7 @@ function AppShell({ children }: { children: React.ReactNode }) {
   const openCommandBar = () => setCommandBarOpen(true);
 
   return (
-    <Box colorPalette={currentSpace === 'work' ? 'blue' : 'purple'}>
+    <Box data-space={currentSpace}>
       {/* Desktop Sidebar */}
       <Box display={{ base: 'none', lg: 'block' }}>
         <Sidebar onOpenCommandBar={openCommandBar} />
