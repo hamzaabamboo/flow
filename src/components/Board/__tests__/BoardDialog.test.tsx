@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -6,6 +6,7 @@ import { BoardDialog } from '../BoardDialog';
 import type { Board } from '../../../shared/types';
 import { ToasterContext } from '../../../contexts/ToasterContext';
 import { SpaceContext } from '../../../contexts/SpaceContext';
+import { DialogProvider } from '../../../utils/useDialogs';
 import { navigate } from 'vike/client/router';
 import { mockApi, getMockRoute, getMockFn } from '../../../test/mocks/api';
 
@@ -45,7 +46,9 @@ const renderWithProviders = (ui: React.ReactElement) => {
   return render(
     <QueryClientProvider client={queryClient}>
       <SpaceContext.Provider value={mockSpaceContext}>
-        <ToasterContext.Provider value={mockToasterContext}>{ui}</ToasterContext.Provider>
+        <ToasterContext.Provider value={mockToasterContext}>
+          <DialogProvider>{ui}</DialogProvider>
+        </ToasterContext.Provider>
       </SpaceContext.Provider>
     </QueryClientProvider>
   );
@@ -64,14 +67,17 @@ describe('BoardDialog', () => {
     const boardsRoute = getMockRoute(mockApi.api.boards);
 
     const itemMock = {
-      patch: mockPatch.mockResolvedValue({ data: { id: 'b1' }, error: null }),
+      patch: mockPatch.mockResolvedValue({ data: { data: { id: 'b1' } }, error: null }),
       delete: mockDelete.mockResolvedValue({ data: {}, error: null }),
       get: vi.fn(),
       post: vi.fn()
     };
 
     getMockFn(boardsRoute).mockReturnValue(itemMock);
-    boardsRoute.post.mockResolvedValue({ data: { id: 'b1' }, error: null });
+    boardsRoute.post.mockResolvedValue({
+      data: { success: true, data: { id: 'b1' } },
+      error: null
+    });
   });
 
   it('should render create mode correctly', () => {
@@ -128,6 +134,7 @@ describe('BoardDialog', () => {
     const mockBoard: Board = {
       id: 'b1',
       name: 'Existing Board',
+      description: 'Old text',
       space: 'work',
       columnOrder: [],
       createdAt: new Date().toISOString(),
@@ -138,14 +145,11 @@ describe('BoardDialog', () => {
     const nameInput = screen.getByDisplayValue('Existing Board');
     await user.clear(nameInput);
     await user.type(nameInput, 'Updated Name');
+    await user.clear(screen.getByDisplayValue('Old text'));
 
     await user.click(screen.getByRole('button', { name: /Save Changes/i }));
 
-    expect(mockPatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        name: 'Updated Name'
-      })
-    );
+    expect(mockPatch).toHaveBeenCalledWith({ name: 'Updated Name', description: '' });
     expect(mockToasterContext.toast).toHaveBeenCalledWith(
       'Board updated successfully',
       expect.any(Object)
@@ -162,14 +166,16 @@ describe('BoardDialog', () => {
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString()
     };
-    window.confirm = vi.fn(() => true);
 
     renderWithProviders(<BoardDialog open={true} onOpenChange={onOpenChange} board={mockBoard} />);
 
     await user.click(screen.getByRole('button', { name: /Delete Board/i }));
+    expect(await screen.findByText(/"Existing Board" and every task on it/)).toBeInTheDocument();
+    expect(mockDelete).not.toHaveBeenCalled();
+    await user.click(screen.getByRole('button', { name: 'Delete' }));
 
+    await waitFor(() => expect(mockDelete).toHaveBeenCalled());
     expect(mockApi.api.boards).toHaveBeenCalledWith({ boardId: 'b1' });
-    expect(mockDelete).toHaveBeenCalled();
     expect(navigate).toHaveBeenCalledWith('/boards');
     expect(mockToasterContext.toast).toHaveBeenCalledWith(
       'Board deleted successfully',

@@ -8,30 +8,40 @@ import * as Card from '../../components/ui/styled/card';
 import { Text } from '../../components/ui/text';
 import { BoardDialog } from '../../components/Board/BoardDialog';
 import { VStack, HStack, Box } from 'styled-system/jsx';
-import type { BoardInfo } from '~/shared/types/board';
+import type { Board } from '~/shared/types/board';
 import { Heading } from '~/components/ui/heading';
 import { Spinner } from '~/components/ui/spinner';
 
-export default function HomePage() {
+type ListedBoard = Board & { taskCount: number };
+
+const formatActivity = (date?: string) =>
+  date &&
+  new Date(date).toLocaleString(undefined, {
+    month: 'short',
+    day: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit'
+  });
+
+export default function BoardsPage() {
   const { currentSpace } = useSpace();
   const { isAuthenticated, login } = useAuth();
   const [isDialogOpen, setIsDialogOpen] = useState(false);
 
-  // Fetch boards
-  const { data: boards, isLoading } = useQuery<BoardInfo[]>({
+  // The server sorts boards by latest activity
+  const {
+    data: boards,
+    isLoading,
+    isError,
+    refetch
+  } = useQuery<ListedBoard[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
       const response = await fetch(`/api/boards?space=${currentSpace}`, {
         credentials: 'include'
       });
       if (!response.ok) throw new Error('Failed to fetch boards');
-      const data = await response.json();
-      // Sort by most recently updated first
-      return data.toSorted((a: BoardInfo, b: BoardInfo) => {
-        const aDate = a.updatedAt ? new Date(a.updatedAt).getTime() : 0;
-        const bDate = b.updatedAt ? new Date(b.updatedAt).getTime() : 0;
-        return bDate - aDate;
-      });
+      return response.json();
     },
     enabled: isAuthenticated
   });
@@ -59,6 +69,15 @@ export default function HomePage() {
     );
   }
 
+  if (isError && !boards) {
+    return (
+      <VStack gap="3" justifyContent="center" alignItems="center" minH="60vh" p="8">
+        <Text>Could not load your boards</Text>
+        <Button onClick={() => void refetch()}>Try again</Button>
+      </VStack>
+    );
+  }
+
   return (
     <>
       <BoardDialog
@@ -73,7 +92,7 @@ export default function HomePage() {
             <VStack gap="1" alignItems="start">
               <Heading size="2xl">Boards</Heading>
               <Text color="fg.muted">
-                Manage your {currentSpace === 'work' ? 'work' : 'personal'} boards
+                Your {currentSpace === 'work' ? 'work' : 'personal'} boards, latest activity first
               </Text>
             </VStack>
 
@@ -118,11 +137,14 @@ export default function HomePage() {
                 >
                   <Card.Header>
                     <Card.Title>{board.name}</Card.Title>
-                    <Card.Description>{currentSpace} board</Card.Description>
+                    {board.description && <Card.Description>{board.description}</Card.Description>}
                   </Card.Header>
                   <Card.Body>
                     <Text color="fg.muted" fontSize="sm">
-                      Click to open board and manage tasks
+                      {board.taskCount} open {board.taskCount === 1 ? 'task' : 'tasks'}
+                    </Text>
+                    <Text color="fg.muted" fontSize="sm">
+                      Last activity {formatActivity(board.updatedAt)}
                     </Text>
                   </Card.Body>
                   <Card.Footer>

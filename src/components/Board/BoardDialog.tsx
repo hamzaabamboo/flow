@@ -11,7 +11,9 @@ import { Text } from '../ui/text';
 import * as Dialog from '../ui/styled/dialog';
 import { Box, VStack, HStack } from 'styled-system/jsx';
 import { api } from '../../api/client';
+import { refreshTaskViews } from '../../shared/queryKeys';
 import type { Board } from '../../shared/types/board';
+import { useDialogs } from '../../utils/useDialogs';
 import { navigate } from 'vike/client/router';
 
 interface BoardDialogProps {
@@ -25,6 +27,7 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
   const { currentSpace } = useSpace();
   const queryClient = useQueryClient();
   const { toast } = useToaster();
+  const { confirm } = useDialogs();
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -56,13 +59,11 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
       return data;
     },
     onSuccess: (response) => {
-      const resp = response as unknown as { id: string };
-      queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
+      const { data: created } = response as unknown as { data: { id: string } };
+      void refreshTaskViews(queryClient);
       toast?.('Board created successfully', { type: 'success' });
       onOpenChange(false);
-      if (onSuccess && resp.id) {
-        onSuccess(resp.id);
-      }
+      onSuccess?.(created.id);
     },
     onError: () => {
       toast?.('Failed to create board', { type: 'error' });
@@ -74,17 +75,14 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
       if (!board) throw new Error('No board to update');
       const { data, error } = await api.api.boards({ boardId: board.id }).patch({
         name: name.trim(),
-        description: description.trim() || undefined
+        description: description.trim()
       });
       if (error) throw new Error('Failed to update board');
       return data;
     },
     onSuccess: (response) => {
       const resp = response as unknown as { data: { id: string } };
-      queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
-      if (resp.data) {
-        queryClient.invalidateQueries({ queryKey: ['board', resp.data.id] });
-      }
+      void refreshTaskViews(queryClient);
       toast?.('Board updated successfully', { type: 'success' });
       onOpenChange(false);
       if (onSuccess && resp.data) {
@@ -103,7 +101,7 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
       if (error) throw new Error('Failed to delete board');
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
+      void refreshTaskViews(queryClient);
       toast?.('Board deleted successfully', { type: 'success' });
       onOpenChange(false);
       navigate('/boards');
@@ -124,12 +122,14 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
     }
   };
 
-  const handleDelete = () => {
-    if (
-      window.confirm('Are you sure you want to delete this board? This action cannot be undone.')
-    ) {
-      deleteBoard.mutate();
-    }
+  const handleDelete = async () => {
+    const confirmed = await confirm({
+      title: 'Delete Board',
+      description: `Delete "${board?.name}" and every task on it? This action cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger'
+    });
+    if (confirmed) deleteBoard.mutate();
   };
 
   const isPending = createBoard.isPending || updateBoard.isPending || deleteBoard.isPending;
@@ -195,7 +195,7 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
               {isEditMode ? (
                 <Button
                   variant="outline"
-                  onClick={handleDelete}
+                  onClick={() => void handleDelete()}
                   loading={deleteBoard.isPending}
                   disabled={isPending}
                 >
