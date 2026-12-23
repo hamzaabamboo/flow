@@ -1,8 +1,9 @@
 import { Elysia, t } from 'elysia';
-import { eq } from 'drizzle-orm';
+import { and, eq } from 'drizzle-orm';
 import { randomBytes } from 'crypto';
-import { withAuth } from '../auth/withAuth';
+import { withAuth, type Credential } from '../auth/withAuth';
 import { apiTokens } from '../../../drizzle/schema';
+import { errorResponse } from '../utils/errors';
 
 // Function to generate a random API token
 function generateApiToken(): string {
@@ -15,6 +16,19 @@ async function hashToken(token: string): Promise<string> {
   hasher.update(token);
   return hasher.digest('hex');
 }
+
+const rejectApiToken = ({
+  credential,
+  set
+}: {
+  credential: Credential;
+  set: { status?: number | string };
+}) => {
+  if (credential !== 'api-token') return undefined;
+
+  set.status = 403;
+  return errorResponse('API tokens cannot manage API tokens');
+};
 
 export const apiTokensRoutes = new Elysia({ prefix: '/api-tokens' })
   .use(withAuth())
@@ -36,7 +50,14 @@ export const apiTokensRoutes = new Elysia({ prefix: '/api-tokens' })
   // Create new API token
   .post(
     '/',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
+      const expiresAt = body.expiresAt ? new Date(body.expiresAt) : null;
+
+      if (expiresAt && !(expiresAt.getTime() > Date.now())) {
+        set.status = 400;
+        return errorResponse('expiresAt must be a future date');
+      }
+
       const rawToken = generateApiToken();
       const hashedToken = await hashToken(rawToken);
 
@@ -46,7 +67,7 @@ export const apiTokensRoutes = new Elysia({ prefix: '/api-tokens' })
           userId: user.id,
           name: body.name,
           token: hashedToken,
-          expiresAt: body.expiresAt ? new Date(body.expiresAt) : null
+          expiresAt
         })
         .returning({
           id: apiTokens.id,
@@ -61,8 +82,9 @@ export const apiTokensRoutes = new Elysia({ prefix: '/api-tokens' })
       };
     },
     {
+      beforeHandle: rejectApiToken,
       body: t.Object({
-        name: t.String(),
+        name: t.String({ minLength: 1, maxLength: 255 }),
         expiresAt: t.Optional(t.String())
       })
     }
@@ -70,17 +92,21 @@ export const apiTokensRoutes = new Elysia({ prefix: '/api-tokens' })
   // Delete/revoke API token
   .delete(
     '/:id',
-    async ({ params, db, user }) => {
-      const [deleted] = await db.delete(apiTokens).where(eq(apiTokens.id, params.id)).returning();
+    async ({ params, db, user, set }) => {
+      const [deleted] = await db
+        .delete(apiTokens)
+        .where(and(eq(apiTokens.id, params.id), eq(apiTokens.userId, user.id)))
+        .returning({ id: apiTokens.id });
 
-      // Verify the token belongs to the user
-      if (deleted && deleted.userId !== user.id) {
-        throw new Error('Unauthorized');
+      if (!deleted) {
+        set.status = 404;
+        return errorResponse('API token not found');
       }
 
       return { success: true, id: deleted.id };
     },
     {
-      params: t.Object({ id: t.String() })
+      beforeHandle: rejectApiToken,
+      params: t.Object({ id: t.String({ format: 'uuid' }) })
     }
   );
