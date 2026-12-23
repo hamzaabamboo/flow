@@ -54,6 +54,7 @@ export function TimerProvider({ children }: { children?: ReactNode }) {
     isError: saveFailed,
     isPending: isSaving
   } = useMutation({
+    networkMode: 'online',
     mutationFn: async (next: ActivePomodoroState) => {
       const { error } = await api.api.pomodoro.active.post({
         type: next.type,
@@ -69,7 +70,9 @@ export function TimerProvider({ children }: { children?: ReactNode }) {
     onSuccess: () => queryClient.invalidateQueries({ queryKey: ['pomodoro', 'active'] })
   });
 
+  // Waits for the connection, so a session that ends offline is not lost
   const { mutate: saveSession } = useMutation({
+    networkMode: 'online',
     mutationFn: async (finished: ActivePomodoroState) => {
       const endTime =
         new Date(finished.startTime ?? Date.now()).getTime() + finished.timeLeft * 1000;

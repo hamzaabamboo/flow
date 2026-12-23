@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeEach, afterEach, type Mock } from 'vitest';
 import { act, fireEvent, render, screen } from '@testing-library/react';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { onlineManager, QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { mockApi, getMockRoute } from '../../../test/mocks/api';
 import { TimerPanel, TimerProvider, useTimer } from '..';
 import { playChime } from '../chime';
@@ -43,7 +43,12 @@ function Row() {
 }
 
 const renderTimer = async (ui = <TimerPanel />) => {
-  const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const queryClient = new QueryClient({
+    defaultOptions: {
+      queries: { retry: false, networkMode: 'always' },
+      mutations: { networkMode: 'always' }
+    }
+  });
   render(
     <QueryClientProvider client={queryClient}>
       <TimerProvider>{ui}</TimerProvider>
@@ -212,6 +217,24 @@ describe('Focus timer', () => {
     });
 
     expect(screen.getByText('15:00')).toBeInTheDocument();
+  });
+
+  it('should save a session that ended offline once the connection is back', async () => {
+    active.get.mockResolvedValue({ data: runningState(24.9), error: null });
+    active.post.mockResolvedValue({ data: {}, error: null });
+    pomodoro.post.mockResolvedValue({ data: {}, error: null });
+    await renderTimer();
+    const onLine = vi.spyOn(navigator, 'onLine', 'get').mockReturnValue(false);
+    onlineManager.setOnline(false);
+
+    await advance(20_000);
+    expect(pomodoro.post).not.toHaveBeenCalled();
+
+    onLine.mockRestore();
+    onlineManager.setOnline(true);
+    await advance(100);
+    expect(pomodoro.post).toHaveBeenCalledTimes(1);
+    expect(pomodoro.post.mock.calls[0][0]).toMatchObject({ duration: 25 });
   });
 
   it('should say when a change was not saved', async () => {
