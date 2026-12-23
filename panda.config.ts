@@ -18,7 +18,7 @@ export default defineConfig({
     createPreset({
       accentColor: blue,
       grayColor: neutral,
-      radius: 'lg'
+      radius: 'md'
     })
   ],
 
@@ -28,6 +28,22 @@ export default defineConfig({
   theme: {
     extend: {
       tokens: {
+        fonts: {
+          body: {
+            value: [
+              '-apple-system',
+              'BlinkMacSystemFont',
+              '"Hiragino Sans"',
+              '"Noto Sans JP"',
+              '"Yu Gothic UI"',
+              '"Segoe UI"',
+              'system-ui',
+              'sans-serif',
+              '"Apple Color Emoji"',
+              '"Segoe UI Emoji"'
+            ]
+          }
+        },
         colors: {
           work: {
             50: { value: '#eff6ff' },
@@ -108,6 +124,40 @@ export default defineConfig({
           },
           cyan: {
             ...cyan.semanticTokens
+          }
+        }
+      },
+      slotRecipes: {
+        card: {
+          base: {
+            root: {
+              borderColor: 'border.subtle',
+              borderWidth: '1px',
+              boxShadow: 'none'
+            },
+            header: { p: '4' },
+            body: { pb: '4', px: '4' },
+            footer: { pb: '4', px: '4' },
+            title: { textStyle: 'md' }
+          }
+        },
+        dialog: {
+          base: {
+            backdrop: {
+              backdropFilter: 'none',
+              background: { _light: 'black.a7', _dark: 'black.a9' }
+            },
+            positioner: {
+              alignItems: { base: 'flex-end', md: 'center' }
+            },
+            content: {
+              borderBottomRadius: { base: '0', md: 'l3' },
+              maxH: { base: '92dvh', md: 'calc(100dvh - 48px)' },
+              minW: { base: '0', md: 'sm' },
+              overflowY: 'auto',
+              pb: { base: 'env(safe-area-inset-bottom)', md: '0' },
+              width: { base: '100%', md: 'auto' }
+            }
           }
         }
       },
@@ -197,8 +247,13 @@ export default defineConfig({
 
   globalCss: {
     html: {
-      scrollSnapType: 'y proximity',
       height: '100%'
+    },
+    'html.light': {
+      colorScheme: 'light'
+    },
+    'html.dark': {
+      colorScheme: 'dark'
     },
     body: {
       margin: 0,
@@ -210,10 +265,20 @@ export default defineConfig({
       height: '100%'
     },
     '*': {
-      boxSizing: 'border-box',
-      transitionProperty: 'background-color, border-color, color, fill, stroke',
-      transitionDuration: '200ms',
-      transitionTimingFunction: 'cubic-bezier(0.4, 0, 0.2, 1)'
+      boxSizing: 'border-box'
+    },
+    'a, button, [role=button], [role=tab], [role=menuitem], [role=checkbox], input, select, textarea':
+      {
+        transitionProperty: 'background-color, border-color, color, fill, stroke, box-shadow',
+        transitionDuration: '120ms',
+        transitionTimingFunction: 'ease-out'
+      },
+    '@media (prefers-reduced-motion: reduce)': {
+      '*, *::before, *::after': {
+        animationDuration: '0.01ms !important',
+        animationIterationCount: '1 !important',
+        transitionDuration: '0.01ms !important'
+      }
     },
     '*:focus-visible': {
       outline: '2px solid {colors.accent.default}',
