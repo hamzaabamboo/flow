@@ -405,7 +405,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
           .set({
             title: body.title,
             description: body.description,
-            columnId,
+            columnId: columnId === currentTask.columnId ? undefined : columnId,
             priority: body.priority,
             labels: body.labels,
             dueDate: body.dueDate === undefined ? undefined : toDate(body.dueDate),

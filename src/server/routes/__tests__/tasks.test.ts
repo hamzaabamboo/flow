@@ -510,7 +510,8 @@ describe('Task Routes', () => {
 
       await patchTask('t1', { title: 'Renamed', completed: false });
 
-      expect(vi.mocked(mockUpdateBuilder.set).mock.calls[0][0]).toMatchObject({ columnId: 'c1' });
+      const saved = vi.mocked(mockUpdateBuilder.set).mock.calls[0][0];
+      expect(saved).toMatchObject({ title: 'Renamed', columnId: undefined });
     });
 
     it('should handle subtasks update', async () => {
