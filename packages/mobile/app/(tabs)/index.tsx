@@ -8,7 +8,8 @@ import {
   IconButton,
   Divider,
   Card,
-  Checkbox
+  Checkbox,
+  Button
 } from 'react-native-paper';
 import { useRouter } from 'expo-router';
 import { format, addDays, subDays } from 'date-fns';
@@ -124,6 +125,8 @@ export default function AgendaScreen() {
 
   // Swipe gesture
   const pan = Gesture.Pan()
+    .activeOffsetX([-30, 30])
+    .failOffsetY([-15, 15])
     .onUpdate((event) => {
       // Only allow horizontal swipes
       if (Math.abs(event.translationY) > Math.abs(event.translationX)) {
@@ -163,14 +166,7 @@ export default function AgendaScreen() {
     opacity: opacity.value
   }));
 
-  console.log('[AgendaScreen] Render:', {
-    view,
-    currentSpace,
-    tasksCount: tasks?.length || 0,
-    isLoading,
-    hasError: !!error,
-    error: error?.message
-  });
+  const hasContent = !!tasks?.length || !!habits?.length;
 
   return (
     <Surface style={[styles.container, { backgroundColor: theme.colors.background }]}>
@@ -268,17 +264,27 @@ export default function AgendaScreen() {
       {/* Content */}
       <GestureDetector gesture={pan}>
         <Animated.View style={[{ flex: 1 }, animatedStyle]}>
-          {!tasks || (tasks.length === 0 && (!habits || habits.length === 0)) ? (
+          {!hasContent ? (
             <View style={styles.emptyState}>
               <Text variant="bodyLarge" style={{ color: theme.colors.onSurfaceVariant }}>
-                {isLoading ? 'Loading...' : 'No tasks or habits for today'}
+                {isLoading
+                  ? 'Loading...'
+                  : error
+                    ? 'Could not load your agenda'
+                    : `No tasks or habits for this ${view}`}
               </Text>
-              <Text
-                variant="bodyMedium"
-                style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}
-              >
-                Tap + to add a new task
-              </Text>
+              {error ? (
+                <Button mode="outlined" onPress={handleRefresh} style={styles.retry}>
+                  Try again
+                </Button>
+              ) : (
+                <Text
+                  variant="bodyMedium"
+                  style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}
+                >
+                  Tap + to add a new task
+                </Text>
+              )}
             </View>
           ) : (
             <ScrollView
@@ -312,6 +318,12 @@ export default function AgendaScreen() {
                 </>
               )}
 
+              {error && (
+                <Text style={[styles.loadError, { color: theme.colors.error }]}>
+                  Could not load your tasks. Pull down to try again.
+                </Text>
+              )}
+
               {/* Tasks Section */}
               {tasks && tasks.length > 0 && (
                 <>
@@ -327,7 +339,7 @@ export default function AgendaScreen() {
                     </Text>
                   </View>
                   {tasks.map((task) => (
-                    <TaskCard key={task.id} task={task} />
+                    <TaskCard key={`${task.id}-${task.instanceDate ?? ''}`} task={task} />
                   ))}
                 </>
               )}
@@ -417,6 +429,13 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24
+  },
+  retry: {
+    marginTop: 12
+  },
+  loadError: {
+    paddingHorizontal: 20,
+    paddingVertical: 8
   },
   fab: {
     position: 'absolute',

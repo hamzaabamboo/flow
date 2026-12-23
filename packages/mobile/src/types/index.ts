@@ -50,8 +50,9 @@ export interface CalendarEvent {
   instanceDate?: string;
   priority?: string;
   completed: boolean;
-  type: 'task' | 'habit';
+  type: 'task' | 'habit' | 'external';
   space: 'work' | 'personal';
+  recurringPattern?: string | null;
   link?: string;
   columnName?: string;
   boardId?: string;

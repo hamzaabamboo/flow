@@ -1,5 +1,5 @@
 import { useEffect } from 'react';
-import { View, StyleSheet } from 'react-native';
+import { Alert, View, StyleSheet } from 'react-native';
 import { Card, Checkbox, Text, Chip, IconButton, useTheme } from 'react-native-paper';
 import { Swipeable } from 'react-native-gesture-handler';
 import Animated, {
@@ -8,7 +8,7 @@ import Animated, {
   withSpring,
   withSequence
 } from 'react-native-reanimated';
-import { format, formatDistanceToNow } from 'date-fns';
+import { format, isToday } from 'date-fns';
 import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useToggleTask } from '@/hooks/useToggleTask';
@@ -25,6 +25,10 @@ export const TaskCard = ({ task }: TaskCardProps) => {
   const router = useRouter();
   const toggleTask = useToggleTask();
   const deleteTask = useDeleteTask();
+
+  const isExternal = task.type === 'external';
+  const isSeries = !!task.recurringPattern && !task.instanceDate;
+  const dueDate = task.dueDate && !isSeries ? new Date(task.dueDate) : null;
 
   // Animation values
   const scale = useSharedValue(1);
@@ -47,14 +51,34 @@ export const TaskCard = ({ task }: TaskCardProps) => {
 
     toggleTask.mutate({
       taskId: task.id,
-      instanceDate: task.instanceDate || task.dueDate
+      completed: !task.completed,
+      instanceDate: task.instanceDate
     });
   };
 
   const handleDelete = () => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    deleteTask.mutate(task.id);
+    Alert.alert(
+      'Delete task?',
+      task.recurringPattern
+        ? `"${task.title}" repeats. This deletes every repeat.`
+        : `"${task.title}" will be deleted.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        { text: 'Delete', style: 'destructive', onPress: () => deleteTask.mutate(task.id) }
+      ]
+    );
   };
+
+  const openDetails = () =>
+    router.push({
+      pathname: '/modal/task/[id]',
+      params: {
+        id: task.id,
+        ...(task.instanceDate && { instanceDate: task.instanceDate }),
+        completed: String(task.completed)
+      }
+    });
 
   const animatedStyle = useAnimatedStyle(() => {
     return {
@@ -90,7 +114,10 @@ export const TaskCard = ({ task }: TaskCardProps) => {
 
   return (
     <Animated.View style={animatedStyle}>
-      <Swipeable renderRightActions={renderRightActions} overshootRight={false}>
+      <Swipeable
+        renderRightActions={isExternal ? undefined : renderRightActions}
+        overshootRight={false}
+      >
         <Card
           mode="elevated"
           elevation={1}
@@ -105,11 +132,14 @@ export const TaskCard = ({ task }: TaskCardProps) => {
         >
           <Card.Content style={styles.cardContent}>
             <View style={styles.row}>
-              <Checkbox
-                status={task.completed ? 'checked' : 'unchecked'}
-                onPress={handleToggle}
-                color={priorityColor}
-              />
+              {!isExternal && (
+                <Checkbox
+                  status={task.completed ? 'checked' : 'unchecked'}
+                  onPress={handleToggle}
+                  disabled={toggleTask.isPending}
+                  color={priorityColor}
+                />
+              )}
               <View style={styles.content}>
                 <Text
                   variant="titleMedium"
@@ -129,7 +159,7 @@ export const TaskCard = ({ task }: TaskCardProps) => {
                   </Text>
                 )}
                 <View style={styles.chips}>
-                  {task.completed && task.dueDate && (
+                  {task.completed && (
                     <Chip
                       icon="check-circle"
                       textStyle={{ fontSize: 12, color: theme.colors.tertiary }}
@@ -137,18 +167,20 @@ export const TaskCard = ({ task }: TaskCardProps) => {
                         backgroundColor: theme.colors.tertiaryContainer
                       }}
                     >
-                      Completed {formatDistanceToNow(new Date(task.dueDate), { addSuffix: true })}
+                      Completed
                     </Chip>
                   )}
-                  {!task.completed && task.dueDate && (
+                  {!task.completed && (dueDate || isSeries) && (
                     <Chip
-                      icon="clock-outline"
+                      icon={isSeries ? 'repeat' : 'clock-outline'}
                       textStyle={{ fontSize: 12, color: theme.colors.onSurfaceVariant }}
                       style={{
                         backgroundColor: theme.colors.surfaceVariant
                       }}
                     >
-                      {format(new Date(task.dueDate), 'HH:mm')}
+                      {dueDate
+                        ? format(dueDate, isToday(dueDate) ? 'HH:mm' : 'MMM d, HH:mm')
+                        : 'Repeats'}
                     </Chip>
                   )}
                   {task.priority && (
@@ -175,12 +207,14 @@ export const TaskCard = ({ task }: TaskCardProps) => {
                   )}
                 </View>
               </View>
-              <IconButton
-                icon="dots-vertical"
-                size={20}
-                iconColor={theme.colors.onSurfaceVariant}
-                onPress={() => router.push(`/modal/task/${task.id}`)}
-              />
+              {!isExternal && (
+                <IconButton
+                  icon="dots-vertical"
+                  size={20}
+                  iconColor={theme.colors.onSurfaceVariant}
+                  onPress={openDetails}
+                />
+              )}
             </View>
           </Card.Content>
         </Card>

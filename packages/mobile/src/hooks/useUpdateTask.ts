@@ -5,7 +5,9 @@ import type { Task } from '@/types';
 
 interface UpdateTaskInput {
   taskId: string;
-  updates: Partial<Omit<Task, 'id' | 'createdAt' | 'updatedAt'>>;
+  updates: Partial<Pick<Task, 'title' | 'description' | 'priority' | 'completed'>> & {
+    instanceDate?: string;
+  };
 }
 
 export const useUpdateTask = () => {
