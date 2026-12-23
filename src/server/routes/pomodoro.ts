@@ -46,27 +46,7 @@ export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
       .from(pomodoroActiveState)
       .where(eq(pomodoroActiveState.userId, user.id));
 
-    if (!state) return null;
-
-    // If timer was running, calculate elapsed time for drift correction
-    if (state.isRunning && state.startTime) {
-      const elapsed = Math.floor((Date.now() - state.startTime.getTime()) / 1000);
-      const newTimeLeft = Math.max(0, state.timeLeft - elapsed);
-
-      // Update database with corrected time
-      await db
-        .update(pomodoroActiveState)
-        .set({
-          timeLeft: newTimeLeft,
-          startTime: new Date(),
-          updatedAt: new Date()
-        })
-        .where(eq(pomodoroActiveState.userId, user.id));
-
-      return { ...state, timeLeft: newTimeLeft };
-    }
-
-    return state;
+    return state ?? null;
   })
   // Update active timer state
   .post(

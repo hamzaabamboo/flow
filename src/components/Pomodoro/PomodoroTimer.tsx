@@ -9,6 +9,8 @@ import { IconButton } from '../ui/icon-button';
 import { Box, HStack } from 'styled-system/jsx';
 import { css } from 'styled-system/css';
 import { api } from '../../api/client';
+import { showBrowserNotification } from '../Layout/browserNotification';
+import { playChime } from './chime';
 
 const TIMERS = {
   work: 25 * 60, // 25 minutes
@@ -22,86 +24,6 @@ const formatTime = (seconds: number) => {
   return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
 };
 
-// Singleton AudioContext to prevent memory leaks
-let audioContext: AudioContext | null = null;
-
-function getAudioContext(): AudioContext | null {
-  if (typeof window === 'undefined') return null;
-
-  try {
-    if (!audioContext) {
-      const AudioContextClass =
-        window.AudioContext ||
-        (window as Window & { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
-      if (!AudioContextClass) {
-        console.warn('AudioContext not supported');
-        return null;
-      }
-      audioContext = new AudioContextClass();
-    }
-
-    // Resume context if it was suspended (required on mobile)
-    if (audioContext.state === 'suspended') {
-      audioContext.resume().catch((err) => console.error('Failed to resume audio context:', err));
-    }
-
-    return audioContext;
-  } catch (error) {
-    console.error('Failed to create AudioContext:', error);
-    return null;
-  }
-}
-
-function playSound() {
-  // Use Web Audio API for better sound
-  try {
-    const ctx = getAudioContext();
-    if (!ctx) return;
-
-    const oscillator = ctx.createOscillator();
-    const gainNode = ctx.createGain();
-
-    oscillator.connect(gainNode);
-    gainNode.connect(ctx.destination);
-
-    // Create a pleasant notification sound
-    oscillator.frequency.value = 800;
-    oscillator.type = 'sine';
-
-    // Envelope: fade in and out
-    gainNode.gain.setValueAtTime(0, ctx.currentTime);
-    gainNode.gain.linearRampToValueAtTime(0.3, ctx.currentTime + 0.1);
-    gainNode.gain.exponentialRampToValueAtTime(0.01, ctx.currentTime + 0.5);
-
-    oscillator.start(ctx.currentTime);
-    oscillator.stop(ctx.currentTime + 0.5);
-
-    // Play second beep
-    setTimeout(() => {
-      const ctx2 = getAudioContext();
-      if (!ctx2) return;
-
-      const oscillator2 = ctx2.createOscillator();
-      const gainNode2 = ctx2.createGain();
-
-      oscillator2.connect(gainNode2);
-      gainNode2.connect(ctx2.destination);
-
-      oscillator2.frequency.value = 1000;
-      oscillator2.type = 'sine';
-
-      gainNode2.gain.setValueAtTime(0, ctx2.currentTime);
-      gainNode2.gain.linearRampToValueAtTime(0.3, ctx2.currentTime + 0.1);
-      gainNode2.gain.exponentialRampToValueAtTime(0.01, ctx2.currentTime + 0.5);
-
-      oscillator2.start(ctx2.currentTime);
-      oscillator2.stop(ctx2.currentTime + 0.5);
-    }, 200);
-  } catch (error) {
-    console.error('Failed to play sound:', error);
-  }
-}
-
 export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitle?: string }) {
   const queryClient = useQueryClient();
   const [localTimeLeft, setLocalTimeLeft] = useState<number | null>(null);
@@ -113,15 +35,15 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
     return false;
   });
   const intervalRef = useRef<NodeJS.Timeout | null>(null);
-  const hasCompletedRef = useRef(false); // Track if completion was already handled
+  const handledSessionRef = useRef<string | null>(null);
 
   // Fetch active timer state from server
-  const { data: serverState } = useQuery<ActivePomodoroState | null>({
+  const { data: serverState, refetch: refetchState } = useQuery<ActivePomodoroState | null>({
     queryKey: ['pomodoro', 'active'],
     queryFn: async () => {
       const { data, error } = await api.api.pomodoro.active.get();
-      if (error) return null;
-      return data as ActivePomodoroState | null;
+      if (error) throw new Error('Failed to fetch timer state');
+      return (data || null) as ActivePomodoroState | null;
     },
     // Disable polling - rely on local timer and WebSocket for updates
     refetchInterval: false,
@@ -136,17 +58,6 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
     }
   }, [isHidden]);
 
-  // Initialize localTimeLeft from serverState when it first loads
-  useEffect(() => {
-    if (serverState?.isRunning && localTimeLeft === null) {
-      setLocalTimeLeft(serverState.timeLeft);
-    }
-    // Reset completion flag when timer is running or has time left
-    if (serverState && (serverState.isRunning || serverState.timeLeft > 0)) {
-      hasCompletedRef.current = false;
-    }
-  }, [serverState, localTimeLeft]);
-
   // Update server state
   const updateStateMutation = useMutation({
     mutationFn: async (state: ActivePomodoroState) => {
@@ -160,6 +71,9 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['pomodoro', 'active'] });
+    },
+    onError: () => {
+      handledSessionRef.current = null;
     }
   });
 
@@ -176,13 +90,10 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
     }
   });
 
-  const handleComplete = useCallback(() => {
-    if (!serverState || hasCompletedRef.current) return;
+  const advance = () => {
+    if (!serverState) return;
 
-    // Mark as completed to prevent re-triggering
-    hasCompletedRef.current = true;
-
-    playSound();
+    playChime();
 
     const isWorkSession = serverState.type === 'work';
     if (isWorkSession) {
@@ -192,80 +103,48 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
         duration: serverState.duration,
         type: 'work'
       });
-
-      // Show notification safely
-      if ('Notification' in window && Notification.permission === 'granted') {
-        try {
-          // Use navigator.serviceWorker if available, otherwise fall back to Notification API
-          if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-            void navigator.serviceWorker.ready
-              .then((registration) => {
-                return registration.showNotification('Pomodoro Complete!', {
-                  body: `Great work! Time for a ${serverState.completedSessions % 4 === 3 ? 'long' : 'short'} break.`,
-                  icon: '/favicon.ico'
-                });
-              })
-              .catch(() => {
-                // Service worker not ready or notification failed
-              });
-          }
-        } catch (error) {
-          // Silently fail if notifications don't work
-          console.warn('Notification failed:', error);
-        }
-      }
-
-      // Switch to break
-      const breakType = serverState.completedSessions % 4 === 3 ? 'long-break' : 'short-break';
-      const breakDuration = TIMERS[breakType];
-      updateStateMutation.mutate({
-        type: breakType,
-        duration: breakDuration,
-        timeLeft: breakDuration,
-        isRunning: false,
-        completedSessions: serverState.completedSessions + 1,
-        ...(serverState.taskId != null && { taskId: serverState.taskId }),
-        ...(serverState.taskTitle != null && { taskTitle: serverState.taskTitle })
-      });
-    } else {
-      // Switch back to work
-      updateStateMutation.mutate({
-        type: 'work',
-        duration: TIMERS.work,
-        timeLeft: TIMERS.work,
-        isRunning: false,
-        completedSessions: serverState.completedSessions,
-        ...(serverState.taskId != null && { taskId: serverState.taskId }),
-        ...(serverState.taskTitle != null && { taskTitle: serverState.taskTitle })
-      });
-
-      if ('Notification' in window && Notification.permission === 'granted') {
-        try {
-          if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
-            void navigator.serviceWorker.ready
-              .then((registration) => {
-                return registration.showNotification('Break Complete!', {
-                  body: 'Ready to focus again?',
-                  icon: '/favicon.ico'
-                });
-              })
-              .catch(() => {
-                // Service worker not ready
-              });
-          }
-        } catch (error) {
-          console.warn('Notification failed:', error);
-        }
-      }
     }
 
-    setLocalTimeLeft(null);
+    const nextType = !isWorkSession
+      ? 'work'
+      : serverState.completedSessions % 4 === 3
+        ? 'long-break'
+        : 'short-break';
+
+    updateStateMutation.mutate({
+      type: nextType,
+      duration: TIMERS[nextType],
+      timeLeft: TIMERS[nextType],
+      isRunning: false,
+      completedSessions: serverState.completedSessions + (isWorkSession ? 1 : 0),
+      ...(serverState.taskId != null && { taskId: serverState.taskId }),
+      ...(serverState.taskTitle != null && { taskTitle: serverState.taskTitle })
+    });
+
+    void (isWorkSession
+      ? showBrowserNotification(
+          'Pomodoro Complete!',
+          `Great work! Time for a ${nextType === 'long-break' ? 'long' : 'short'} break.`,
+          'pomodoro'
+        )
+      : showBrowserNotification('Break Complete!', 'Ready to focus again?', 'pomodoro'));
+  };
+
+  const handleComplete = useCallback(async () => {
+    if (!serverState) return;
+
+    const sessionKey = `${serverState.type}|${serverState.startTime}`;
+    if (handledSessionRef.current === sessionKey) return;
+    handledSessionRef.current = sessionKey;
+
+    if (navigator.onLine) {
+      const { data: latest, isError } = await refetchState();
+      if (!isError && String(latest?.startTime) !== String(serverState.startTime)) return;
+    }
+
+    advance();
     // oxlint-disable-next-line react-hooks/exhaustive-deps
   }, [serverState]);
-
-  // Local timer tick - calculate from startTime for sync across tabs
-  const updateStateMutationRef = useRef(updateStateMutation);
-  updateStateMutationRef.current = updateStateMutation;
 
   useEffect(() => {
     if (!serverState?.isRunning) {
@@ -287,21 +166,8 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
         setLocalTimeLeft(newTimeLeft);
 
         if (newTimeLeft === 0) {
-          handleComplete();
+          void handleComplete();
           return;
-        }
-
-        // Sync with server every 30 seconds to reduce load
-        if (newTimeLeft % 30 === 0 && newTimeLeft !== serverState.timeLeft) {
-          updateStateMutationRef.current.mutate({
-            type: serverState.type,
-            duration: serverState.duration,
-            timeLeft: newTimeLeft,
-            isRunning: serverState.isRunning,
-            completedSessions: serverState.completedSessions,
-            ...(serverState.taskId != null && { taskId: serverState.taskId }),
-            ...(serverState.taskTitle != null && { taskTitle: serverState.taskTitle })
-          });
         }
 
         // Schedule next tick
@@ -322,7 +188,6 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
   const toggleTimer = () => {
     if (!serverState) {
       // Initialize with defaults
-      hasCompletedRef.current = false; // Reset completion flag
       updateStateMutation.mutate({
         type: 'work' as const,
         duration: TIMERS.work,
@@ -334,11 +199,7 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
       });
       setLocalTimeLeft(TIMERS.work);
     } else {
-      // When resuming, reset completion flag if there's time left
       const currentTime = localTimeLeft ?? serverState.timeLeft;
-      if (currentTime > 0) {
-        hasCompletedRef.current = false;
-      }
       updateStateMutation.mutate({
         type: serverState.type,
         duration: serverState.duration,
@@ -354,7 +215,6 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
   const resetTimer = () => {
     if (!serverState) return;
 
-    hasCompletedRef.current = false; // Reset completion flag
     setLocalTimeLeft(null);
     updateStateMutation.mutate({
       type: serverState.type,
@@ -365,10 +225,6 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
       ...(serverState.taskId != null && { taskId: serverState.taskId }),
       ...(serverState.taskTitle != null && { taskTitle: serverState.taskTitle })
     });
-  };
-
-  const skipSession = () => {
-    handleComplete();
   };
 
   // Use local time if available, otherwise server time
@@ -544,7 +400,7 @@ export function PomodoroTimer({ taskId, taskTitle }: { taskId?: string; taskTitl
           Reset
         </Button>
 
-        <Button onClick={skipSession} variant="outline" size="sm" disabled={!serverState}>
+        <Button onClick={advance} variant="outline" size="sm" disabled={!serverState}>
           Skip
         </Button>
       </HStack>

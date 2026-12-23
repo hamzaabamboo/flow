@@ -125,25 +125,25 @@ describe('Pomodoro Routes', () => {
       expect(data).toBeNull();
     });
 
-    it('should return state with drift correction if running', async () => {
-      const startTime = new Date(Date.now() - 10000); // 10 seconds ago
+    it('should return the stored time and start time as one matching pair', async () => {
+      const startTime = new Date(Date.now() - 10 * 60 * 1000);
       const mockState = {
         userId: mockUser.id,
         isRunning: true,
-        timeLeft: 1500, // 25 mins
-        startTime: startTime
+        timeLeft: 1500,
+        startTime
       };
 
       asMock(db.select).mockReturnValue(createMockQueryBuilder([mockState]));
-      vi.mocked(db.update).mockReturnValue(createMockQueryBuilder([]));
 
       const response = await (app as { handle: (request: Request) => Promise<Response> }).handle(
         new Request('http://localhost/pomodoro/active')
       );
 
       const data = await response.json();
-      expect(data.timeLeft).toBeLessThan(1500);
-      expect(db.update).toHaveBeenCalled();
+      expect(data.timeLeft).toBe(1500);
+      expect(data.startTime).toBe(startTime.toISOString());
+      expect(db.update).not.toHaveBeenCalled();
     });
   });
 
