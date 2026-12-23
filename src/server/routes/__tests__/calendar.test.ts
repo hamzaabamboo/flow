@@ -173,6 +173,24 @@ describe('calendar routes', () => {
       ]);
     });
 
+    it('still lists the next regular date after one date was moved', async () => {
+      tables.set(tasks, [
+        task('review', '2026-12-10T09:00:00+09:00', { recurringPattern: 'weekly' })
+      ]);
+      tables.set(taskRecurrenceExceptions, [
+        {
+          taskId: 'review',
+          instanceDate: '2026-12-24',
+          kind: 'move',
+          movedTo: new Date('2026-12-26T09:00:00+09:00')
+        }
+      ]);
+      expect(summarize(await eventsFor('2026-12-24', '&includeUpcoming=true'))).toEqual([
+        'review 2026-12-24 open',
+        'review 2026-12-31 open'
+      ]);
+    });
+
     it('shows a moved instance as done once its original date is completed', async () => {
       tables.set(tasks, [
         task('radio', '2026-12-01T18:00:00+09:00', { recurringPattern: 'weekly' })

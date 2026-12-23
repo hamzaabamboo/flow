@@ -170,12 +170,15 @@ const dedupeEvents = (events: CalendarEvent[]) => {
   return [...unique.values()];
 };
 
-const firstOpenInstances = (events: CalendarEvent[]) => {
-  const first = new Map<string, CalendarEvent>();
-  for (const event of events) {
-    if (!event.completed && !first.has(event.id)) first.set(event.id, event);
-  }
-  return [...first.values()];
+const nextOpenInstances = (events: CalendarEvent[]) => {
+  const listedSeries = new Set<string>();
+  return events.filter((event) => {
+    if (event.completed) return false;
+    if (event.exceptionKind === 'move') return true;
+    if (listedSeries.has(event.id)) return false;
+    listedSeries.add(event.id);
+    return true;
+  });
 };
 
 export async function loadTaskEvents(db: Database, range: AgendaRange): Promise<CalendarEvent[]> {
@@ -245,7 +248,7 @@ export async function loadTaskEvents(db: Database, range: AgendaRange): Promise<
       windowEnd: upcomingEnd,
       mode: 'upcoming'
     });
-    found.push(...firstOpenInstances(upcoming));
+    found.push(...nextOpenInstances(upcoming));
   }
 
   if (range.includeNoDueDate) {
