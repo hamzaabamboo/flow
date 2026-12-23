@@ -91,7 +91,7 @@ describe('AgendaWeekView', () => {
       show(true);
       expect(screen.getAllByRole('button', { name: /^Open \w+day, December/ })).toHaveLength(7);
       expect(screen.getByText('15:00')).toBeInTheDocument();
-      expect(screen.getByText('Ticket secured')).toBeInTheDocument();
+      expect(screen.getByTitle('Ticket secured')).toBeInTheDocument();
       expect(screen.getByText('High')).toBeInTheDocument();
       expect(screen.getAllByRole('checkbox', { name: 'Stretch' })).toHaveLength(2);
       expect(

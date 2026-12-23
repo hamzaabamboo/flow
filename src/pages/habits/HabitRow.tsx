@@ -133,7 +133,7 @@ export function HabitRow({ habit, onToggleActive, onEdit, onDelete }: HabitRowPr
           )}
         </HStack>
 
-        <HStack gap="4">
+        <HStack gap="4" w={{ base: 'full', lg: 'auto' }}>
           {stats.map(({ label, value }) => (
             <Box key={label} minW="14">
               <Text color="fg.muted" fontSize="xs">

@@ -8,7 +8,7 @@ export const Checkbox = forwardRef<HTMLLabelElement, CheckboxProps>((props, ref)
 
   return (
     <StyledCheckbox.Root ref={ref} {...rootProps} color="white">
-      <StyledCheckbox.Control>
+      <StyledCheckbox.Control flexShrink="0">
         <StyledCheckbox.Indicator>
           <CheckIcon />
         </StyledCheckbox.Indicator>

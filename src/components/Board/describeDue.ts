@@ -7,10 +7,10 @@ export type DueTone = 'late' | 'today' | 'plain';
 
 const describeDistance = (event: CalendarEvent, days: number, isLate: boolean) => {
   if (isTaskCompleted(event)) return null;
-  if (days < 0) return isLate ? `${-days}d overdue` : null;
+  if (days < 0) return isLate ? `${-days}d\u00a0overdue` : null;
   if (isLate) return 'Overdue';
   if (days === 0) return 'Today';
-  return days === 1 ? 'Tomorrow' : `in ${days}d`;
+  return days === 1 ? 'Tomorrow' : `in\u00a0${days}d`;
 };
 
 export function describeDue(event: CalendarEvent, now: Date): { text: string; tone: DueTone } {

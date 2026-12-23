@@ -75,9 +75,9 @@ export function TaskMeta({ event, extraBadges, isBrief = false }: TaskMetaProps)
       )}
       {isProvisional(event.title) && <Chip kind="provisional">Provisional</Chip>}
       {isTicketSecured(event) && !isDeclined(event) && (
-        <Chip kind="secured">
+        <Chip kind="secured" title="Ticket secured">
           <Ticket width="12" height="12" />
-          Ticket secured
+          {isBrief ? 'Secured' : 'Ticket secured'}
         </Chip>
       )}
       {isDeclined(event) && <Chip>Not going</Chip>}

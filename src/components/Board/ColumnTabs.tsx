@@ -33,6 +33,7 @@ export function ColumnTabs({ columns, layout, selectedId, onSelect }: ColumnTabs
             borderColor="transparent"
             borderBottomWidth="2px"
             h="11"
+            minH="11"
             px="2.5"
             pb="0"
             fontSize="sm"

@@ -55,7 +55,7 @@ const bar = css({
   borderRadius: 'full',
   w: 'var(--share)',
   h: 'full',
-  bg: 'colorPalette.default'
+  bg: 'colorPalette.9'
 });
 
 const PRIORITIES = ['urgent', 'high', 'medium', 'low', 'none'];

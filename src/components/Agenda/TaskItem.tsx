@@ -78,6 +78,7 @@ const rowStyles = css({
   pr: { base: '0', md: '2' },
   bg: 'bg.default',
   cursor: 'pointer',
+  _first: { borderTopRadius: 'l3' },
   _last: { borderBottomRadius: 'l3', borderBottomWidth: '0' },
   _hover: { bg: 'bg.subtle' },
   _focusVisible: { outlineOffset: '-2px' },
