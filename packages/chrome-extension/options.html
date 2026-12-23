@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width" />
+    <title>Send to HamFlow: settings</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="page">
+    <main>
+      <h1>Send to HamFlow</h1>
+      <ol>
+        <li>Open <a href="https://flow.ham-san.net/settings" target="_blank" rel="noreferrer">HamFlow settings</a>.</li>
+        <li>Under API Tokens, create a token named "Chrome".</li>
+        <li>Copy it here. It stays in this browser only.</li>
+      </ol>
+      <form id="form">
+        <label>API token<input id="token" type="password" autocomplete="off" required /></label>
+        <label>Server<input id="server" type="url" required /></label>
+        <p id="message" role="status" aria-live="polite"></p>
+        <button type="submit" id="save" class="primary">Test and save</button>
+      </form>
+    </main>
+    <script type="module" src="options.js"></script>
+  </body>
+</html>
