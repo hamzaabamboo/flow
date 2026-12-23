@@ -68,8 +68,7 @@ vi.mock('@dnd-kit/core', async () => {
     // Mock sensors to avoid initialization issues
     useSensor: vi.fn(),
     useSensors: vi.fn(),
-    PointerSensor: vi.fn(),
-    TouchSensor: vi.fn()
+    PointerSensor: vi.fn()
   };
 });
 
@@ -128,8 +127,9 @@ describe('KanbanBoard', () => {
 
   it('should render board columns and tasks', () => {
     renderWithProviders(<KanbanBoard board={mockBoard} tasks={mockTasks} />);
-    expect(screen.getByText('To Do (1)')).toBeInTheDocument();
-    expect(screen.getByText('Task 1')).toBeInTheDocument();
+    const column = within(screen.getByRole('region', { name: 'To Do' }));
+    expect(column.getByText('1')).toBeInTheDocument();
+    expect(column.getByText('Task 1')).toBeInTheDocument();
   });
 
   it('should handle column editing (rename)', async () => {
@@ -291,12 +291,61 @@ describe('KanbanBoard', () => {
       });
       expect(reorderTasks()).not.toHaveBeenCalled();
     });
+
+    it('should move a card to another column from its menu', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const card = within(screen.getByRole('group', { name: 'a' }));
+      await user.click(card.getByLabelText('Task actions'));
+      await user.click(await screen.findByRole('menuitem', { name: 'Move to Done' }));
+
+      expect(reorderTasks()).toHaveBeenCalledExactlyOnceWith({
+        columnId: 'done',
+        taskIds: ['x', 'a']
+      });
+    });
+
+    it('should move a column one place from its menu', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const column = within(screen.getByRole('region', { name: 'To Do' }));
+      await user.click(column.getByLabelText('Column options'));
+      expect(screen.queryByRole('menuitem', { name: 'Move Column Left' })).not.toBeInTheDocument();
+      await user.click(await screen.findByRole('menuitem', { name: 'Move Column Right' }));
+
+      expect(reorderColumns()).toHaveBeenCalledExactlyOnceWith({
+        boardId: 'board-1',
+        columnOrder: ['done', 'todo']
+      });
+    });
+
+    it('should show one column per tab on the phone, starting with the open work', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const isShown = (name: string) =>
+        screen.getByRole('region', { name }).getAttribute('data-selected');
+
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['To Do2', 'Done1']);
+      expect([isShown('To Do'), isShown('Done')]).toEqual(['true', 'false']);
+
+      await user.click(screen.getByRole('tab', { name: /Done/ }));
+      expect([isShown('To Do'), isShown('Done')]).toEqual(['false', 'true']);
+      window.history.replaceState({}, '', '/');
+    });
+
+    it('should open a card with Enter and step through cards with the arrows', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      screen.getByRole('group', { name: 'a' }).focus();
+      await user.keyboard('{ArrowDown}');
+      expect(screen.getByRole('group', { name: 'b' })).toHaveFocus();
+
+      await user.keyboard('{Enter}');
+      expect(await screen.findByDisplayValue('b')).toBeInTheDocument();
+    });
   });
 
   it('should show a column that is missing from the saved order', () => {
     const columns = [...mockBoard.columns, { ...mockBoard.columns[0], id: 'lost', name: 'Lost' }];
     renderWithProviders(<KanbanBoard board={{ ...mockBoard, columns }} tasks={[]} />);
-    expect(screen.getByText('Lost (0)')).toBeInTheDocument();
+    const lost = within(screen.getByRole('region', { name: 'Lost' }));
+    expect(lost.getByText('No tasks')).toBeInTheDocument();
   });
 
   it('should send every edited field, including cleared ones', async () => {

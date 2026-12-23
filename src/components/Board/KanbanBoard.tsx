@@ -2,31 +2,34 @@ import React, { useState } from 'react';
 import { Plus } from 'lucide-react';
 import {
   DndContext,
-  type CollisionDetection,
   type DragEndEvent,
   DragOverlay,
   PointerSensor,
-  TouchSensor,
   useSensor,
-  useSensors,
-  closestCenter,
-  rectIntersection
+  useSensors
 } from '@dnd-kit/core';
 import { SortableContext, arrayMove, horizontalListSortingStrategy } from '@dnd-kit/sortable';
 import { useTaskActions } from '../../hooks/useTaskActions';
-import { Button } from '../ui/button';
-import { Input } from '../ui/input';
-import { Text } from '../ui/text';
-import * as Dialog from '../ui/styled/dialog';
+import { useQueryState } from '../../hooks/useQueryState';
 import type { BoardWithColumns, Task } from '../../shared/types';
+import { pickCaptureColumn } from '../../shared/utils/captureColumn';
+import { readableTitle } from '../../shared/utils/ownerAnswer';
 import { isColumnDone } from '../../shared/utils/taskCompletion';
 import { MoveTaskDialog } from '../MoveTaskDialog';
+import { Button } from '../ui/button';
+import { IconButton } from '../ui/icon-button';
+import { ColumnDialog } from './ColumnDialog';
+import { ColumnTabs } from './ColumnTabs';
 import { TaskDialog } from './TaskDialog';
 import { KanbanColumn } from './KanbanColumn';
+import { createBoardCollision } from './boardCollision';
 import { buildLayout, findColumnId, orderColumns, placeTask } from './boardLayout';
 import { readTaskForm } from './taskForm';
 import { useBoardMutations } from './useBoardMutations';
-import { Box, HStack, VStack } from 'styled-system/jsx';
+import { useNow } from './useNow';
+import { Box, Flex, HStack } from 'styled-system/jsx';
+
+const AUTO_SCROLL = { threshold: { x: 0.08, y: 0.15 } };
 
 interface KanbanBoardProps {
   board: BoardWithColumns;
@@ -41,15 +44,12 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
   const [newTaskColumnId, setNewTaskColumnId] = useState<string | null>(null);
   const [isTaskDialogOpen, setIsTaskDialogOpen] = useState(false);
   const [isAddColumnDialogOpen, setIsAddColumnDialogOpen] = useState(false);
-  const [newColumnName, setNewColumnName] = useState('');
+  const now = useNow();
 
   const mutations = useBoardMutations(board.id, () => setIsTaskDialogOpen(false));
   const taskActions = useTaskActions({ onSuccess: mutations.refresh });
 
-  const sensors = useSensors(
-    useSensor(PointerSensor, { activationConstraint: { distance: 3 } }),
-    useSensor(TouchSensor, { activationConstraint: { delay: 50, tolerance: 5 } })
-  );
+  const sensors = useSensors(useSensor(PointerSensor, { activationConstraint: { distance: 3 } }));
 
   const columns = orderColumns(board.columns, board.columnOrder);
   const columnIds = columns.map((column) => column.id);
@@ -60,20 +60,25 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
   const activeColumn = columns.find((column) => column.id === activeId);
   const overColumnId = activeTask && overId ? findColumnId(layout, overId) : undefined;
 
-  const collisionDetection: CollisionDetection = (args) => {
-    if (!columnIds.includes(String(args.active.id))) return rectIntersection(args);
-    return closestCenter({
-      ...args,
-      droppableContainers: args.droppableContainers.filter((container) =>
-        columnIds.includes(String(container.id))
-      )
-    });
-  };
+  const defaultColumnId = pickCaptureColumn(columns)?.id ?? '';
+  const [chosenColumnId, setChosenColumnId] = useQueryState<string>('column', defaultColumnId);
+  const selectedColumnId = columnIds.includes(chosenColumnId) ? chosenColumnId : defaultColumnId;
 
   const clearDrag = () => {
     setActiveId(null);
     setOverId(null);
   };
+
+  const moveTask = (taskId: string, targetId: string, isBelow = false) => {
+    const drop = placeTask(layout, taskId, targetId, isBelow);
+    const isSortedByCompletion =
+      drop?.columnId === tasksById.get(taskId)?.columnId &&
+      columns.some((column) => column.id === drop?.columnId && isColumnDone(column.name));
+    if (drop && !isSortedByCompletion) mutations.dropTask.mutate(drop);
+  };
+
+  const moveColumn = (from: number, to: number) =>
+    mutations.reorderColumns.mutate(arrayMove(columnIds, from, to));
 
   const handleDragEnd = ({ active, over }: DragEndEvent) => {
     clearDrag();
@@ -85,19 +90,15 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
     if (columnIds.includes(draggedId)) {
       const from = columnIds.indexOf(draggedId);
       const to = columnIds.indexOf(targetId);
-      if (to >= 0 && from !== to) {
-        mutations.reorderColumns.mutate(arrayMove(columnIds, from, to));
-      }
+      if (to >= 0 && from !== to) moveColumn(from, to);
       return;
     }
 
-    const draggedTop = active.rect?.current.translated?.top;
-    const isBelow = draggedTop !== undefined && draggedTop > over.rect.top + over.rect.height / 2;
-    const drop = placeTask(layout, draggedId, targetId, isBelow);
-    const isSortedByCompletion =
-      drop?.columnId === tasksById.get(draggedId)?.columnId &&
-      columns.some((column) => column.id === drop?.columnId && isColumnDone(column.name));
-    if (drop && !isSortedByCompletion) mutations.dropTask.mutate(drop);
+    const dragged = active.rect?.current.translated;
+    const isBelow = Boolean(
+      dragged && dragged.top + dragged.height / 2 > over.rect.top + over.rect.height / 2
+    );
+    moveTask(draggedId, targetId, isBelow);
   };
 
   const handleTaskSubmit = (e: React.FormEvent<HTMLFormElement>) => {
@@ -111,17 +112,6 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
     }
   };
 
-  const handleAddColumn = () => {
-    const name = newColumnName.trim();
-    if (!name) return;
-    mutations.createColumn.mutate(name, {
-      onSuccess: () => {
-        setIsAddColumnDialogOpen(false);
-        setNewColumnName('');
-      }
-    });
-  };
-
   const openTaskDialog = (task: Task | null, columnId: string | null) => {
     setEditingTask(task);
     setNewTaskColumnId(columnId);
@@ -130,111 +120,110 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
 
   return (
     <>
-      <Box
-        flex="1"
-        maxH={{ base: 'none', md: 'calc(100vh - 120px)' }}
-        overflow={{ base: 'visible', md: 'auto' }}
+      <HStack gap="0" borderColor="border.subtle" borderBottomWidth="1px" hideFrom="md">
+        <ColumnTabs
+          columns={columns}
+          layout={layout}
+          selectedId={selectedColumnId}
+          onSelect={setChosenColumnId}
+        />
+        <IconButton
+          variant="ghost"
+          aria-label="Add Column"
+          onClick={() => setIsAddColumnDialogOpen(true)}
+          minW="11"
+          h="11"
+          color="fg.muted"
+        >
+          <Plus width="16" height="16" />
+        </IconButton>
+      </HStack>
+
+      <DndContext
+        sensors={sensors}
+        autoScroll={AUTO_SCROLL}
+        collisionDetection={createBoardCollision(layout)}
+        onDragStart={({ active }) => setActiveId(String(active.id))}
+        onDragOver={({ over }) => setOverId(over ? String(over.id) : null)}
+        onDragEnd={handleDragEnd}
+        onDragCancel={clearDrag}
       >
-        <Box p={{ base: '3', md: '6' }}>
-          <DndContext
-            sensors={sensors}
-            collisionDetection={collisionDetection}
-            onDragStart={({ active }) => setActiveId(String(active.id))}
-            onDragOver={({ over }) => setOverId(over ? String(over.id) : null)}
-            onDragEnd={handleDragEnd}
-            onDragCancel={clearDrag}
+        <SortableContext items={columnIds} strategy={horizontalListSortingStrategy}>
+          <Flex
+            position="relative"
+            flex={{ base: 'none', md: '1' }}
+            gap="3.5"
+            alignItems="flex-start"
+            minH="0"
+            overflow={{ base: 'visible', md: 'auto' }}
           >
-            <SortableContext items={columnIds} strategy={horizontalListSortingStrategy}>
-              <HStack
-                gap={{ base: '3', md: '4' }}
-                alignItems="stretch"
-                minH="full"
-                overflowX={{ base: 'auto', md: 'visible' }}
-                flexWrap={{ base: 'nowrap', md: 'nowrap' }}
-              >
-                {columns.map((column) => (
-                  <KanbanColumn
-                    key={column.id}
-                    column={column}
-                    tasks={layout[column.id].flatMap((id) => tasksById.get(id) ?? [])}
-                    isDropTarget={overColumnId === column.id && activeTask?.columnId !== column.id}
-                    onAddTask={() => openTaskDialog(null, column.id)}
-                    onEditTask={(task) => openTaskDialog(task, null)}
-                    onDeleteTask={taskActions.handleDelete}
-                    onDuplicateTask={taskActions.handleDuplicate}
-                    onMoveTask={(task) =>
-                      taskActions.handleMove({ ...task, boardId: board.id } as Task)
-                    }
-                    onUpdateColumn={(updates) =>
-                      mutations.updateColumn.mutate({ columnId: column.id, updates })
-                    }
-                    onDeleteColumn={() => mutations.deleteColumn.mutate(column.id)}
-                    onCopySummary={onCopySummary}
-                  />
-                ))}
+            {columns.map((column, index) => (
+              <KanbanColumn
+                key={column.id}
+                column={column}
+                tasks={layout[column.id].flatMap((id) => tasksById.get(id) ?? [])}
+                now={now}
+                moveTargets={columns.filter(({ id }) => id !== column.id)}
+                isSelected={column.id === selectedColumnId}
+                isDropTarget={overColumnId === column.id && activeTask?.columnId !== column.id}
+                onAddTask={() => openTaskDialog(null, column.id)}
+                onEditTask={(task) => openTaskDialog(task, null)}
+                onDeleteTask={taskActions.handleDelete}
+                onDuplicateTask={taskActions.handleDuplicate}
+                onMoveTask={(task) =>
+                  taskActions.handleMove({ ...task, boardId: board.id } as Task)
+                }
+                onMoveTaskToColumn={(task, columnId) => moveTask(task.id, columnId)}
+                onUpdateColumn={(updates) =>
+                  mutations.updateColumn.mutate({ columnId: column.id, updates })
+                }
+                onDeleteColumn={() => mutations.deleteColumn.mutate(column.id)}
+                onMoveLeft={index > 0 ? () => moveColumn(index, index - 1) : undefined}
+                onMoveRight={
+                  index < columns.length - 1 ? () => moveColumn(index, index + 1) : undefined
+                }
+                onCopySummary={onCopySummary}
+              />
+            ))}
 
-                <Box
-                  onClick={() => setIsAddColumnDialogOpen(true)}
-                  cursor="pointer"
-                  display="flex"
-                  justifyContent="center"
-                  alignItems="center"
-                  borderColor="border.default"
-                  borderRadius="lg"
-                  borderWidth="2px"
-                  minW="300px"
-                  p="4"
-                  bg="bg.muted"
-                  transition="all 0.2s"
-                  borderStyle="dashed"
-                  _hover={{ borderColor: 'colorPalette.default' }}
-                >
-                  <VStack gap="2">
-                    <Plus width="24" height="24" />
-                    <Text fontSize="sm" fontWeight="medium">
-                      Add Column
-                    </Text>
-                  </VStack>
-                </Box>
-              </HStack>
-            </SortableContext>
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={() => setIsAddColumnDialogOpen(true)}
+              flexShrink="0"
+              borderColor="border.default"
+              borderStyle="dashed"
+              borderWidth="1px"
+              h="12"
+              color="fg.muted"
+              fontWeight="medium"
+              hideBelow="md"
+            >
+              <Plus width="16" height="16" />
+              Add Column
+            </Button>
+          </Flex>
+        </SortableContext>
 
-            <DragOverlay>
-              {activeTask ? (
-                <Box
-                  borderColor="colorPalette.default"
-                  borderRadius="md"
-                  borderWidth="2px"
-                  w="280px"
-                  p="3"
-                  bg="bg.default"
-                  opacity={0.9}
-                  boxShadow="lg"
-                >
-                  <Text fontSize="sm" fontWeight="medium">
-                    {activeTask.title}
-                  </Text>
-                </Box>
-              ) : activeColumn ? (
-                <Box
-                  borderColor="colorPalette.default"
-                  borderRadius="lg"
-                  borderWidth="2px"
-                  w="320px"
-                  p="4"
-                  bg="bg.muted"
-                  opacity={0.9}
-                  boxShadow="xl"
-                >
-                  <Text fontSize="sm" fontWeight="semibold">
-                    {activeColumn.name}
-                  </Text>
-                </Box>
-              ) : null}
-            </DragOverlay>
-          </DndContext>
-        </Box>
-      </Box>
+        <DragOverlay>
+          {(activeTask || activeColumn) && (
+            <Box
+              data-is-card={Boolean(activeTask)}
+              borderColor="colorPalette.default"
+              borderRadius="l3"
+              borderWidth="1px"
+              p="3"
+              fontSize="sm"
+              fontWeight="medium"
+              bg="bg.default"
+              boxShadow="lg"
+              css={{ '&[data-is-card=true]': { h: 'full' } }}
+            >
+              {activeTask ? readableTitle(activeTask.title) : activeColumn?.name}
+            </Box>
+          )}
+        </DragOverlay>
+      </DndContext>
 
       <TaskDialog
         open={isTaskDialogOpen}
@@ -255,51 +244,17 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
         space={board.space}
       />
 
-      <Dialog.Root
+      <ColumnDialog
         open={isAddColumnDialogOpen}
-        onOpenChange={(details) => setIsAddColumnDialogOpen(details.open)}
-      >
-        <Dialog.Backdrop />
-        <Dialog.Positioner>
-          <Dialog.Content borderColor="border.default" maxW="400px" bg="bg.default">
-            <VStack gap="4" p="6">
-              <VStack gap="1">
-                <Dialog.Title>Add New Column</Dialog.Title>
-                <Dialog.Description>Create a new column for your board</Dialog.Description>
-              </VStack>
-
-              <Box w="full">
-                <Text mb="1" fontSize="sm" fontWeight="medium">
-                  Column Name
-                </Text>
-                <Input
-                  value={newColumnName}
-                  onChange={(e) => setNewColumnName(e.target.value)}
-                  placeholder="Enter column name"
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter') handleAddColumn();
-                  }}
-                />
-              </Box>
-
-              <HStack gap="2" w="full" pt="2">
-                <Dialog.CloseTrigger asChild>
-                  <Button variant="outline" w="full">
-                    Cancel
-                  </Button>
-                </Dialog.CloseTrigger>
-                <Button
-                  onClick={handleAddColumn}
-                  disabled={mutations.createColumn.isPending}
-                  w="full"
-                >
-                  Create Column
-                </Button>
-              </HStack>
-            </VStack>
-          </Dialog.Content>
-        </Dialog.Positioner>
-      </Dialog.Root>
+        onOpenChange={setIsAddColumnDialogOpen}
+        onSubmit={({ name }) => {
+          if (!name) return;
+          mutations.createColumn.mutate(name, {
+            onSuccess: () => setIsAddColumnDialogOpen(false)
+          });
+        }}
+        isSaving={mutations.createColumn.isPending}
+      />
     </>
   );
 }

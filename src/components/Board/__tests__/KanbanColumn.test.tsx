@@ -38,7 +38,8 @@ describe('KanbanColumn', () => {
     onEditTask: vi.fn(),
     onDeleteTask: vi.fn(),
     onUpdateColumn: vi.fn(),
-    onDeleteColumn: vi.fn()
+    onDeleteColumn: vi.fn(),
+    now: new Date('2026-12-24T12:00:00+09:00')
   };
 
   beforeEach(() => {
@@ -54,9 +55,33 @@ describe('KanbanColumn', () => {
       />
     );
 
-    expect(screen.getByText(/To Do/i)).toBeInTheDocument();
-    expect(screen.getByText(/\(1\/5\)/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'To Do' })).toBeInTheDocument();
+    expect(screen.getByText('1/5')).toBeInTheDocument();
     expect(screen.getByText('Task 1')).toBeInTheDocument();
+  });
+
+  it('should lead a card with its date and say event states in words', () => {
+    const event = {
+      id: 'e1',
+      title: '[Provisional] Winter Live',
+      columnId: 'col-1',
+      dueDate: '2026-12-26T18:30:00+09:00',
+      labels: ['event', 'status:secured', 'tokyo']
+    };
+    render(
+      <KanbanColumn
+        column={mockColumn as unknown as Column}
+        tasks={[event] as unknown as Task[]}
+        {...mockHandlers}
+      />
+    );
+
+    const card = screen.getByRole('group', { name: 'Winter Live' });
+    expect(card).toHaveTextContent(/^Sat, Dec 26 · 18:30 · in 2dWinter Live/);
+    expect(within(card).getByText('Provisional')).toBeInTheDocument();
+    expect(within(card).getByText('Ticket secured')).toBeInTheDocument();
+    expect(within(card).getByText('tokyo')).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/status:|event/);
   });
 
   it('should show WIP limit warning when exceeded', () => {
@@ -100,7 +125,7 @@ describe('KanbanColumn', () => {
       />
     );
 
-    fireEvent.click(screen.getByLabelText('Add task'));
+    fireEvent.click(screen.getByLabelText('Add task to To Do'));
     expect(mockHandlers.onAddTask).toHaveBeenCalled();
   });
 
@@ -168,7 +193,7 @@ describe('KanbanColumn', () => {
     );
 
     const blocksScrolling = css({ touchAction: 'none' });
-    const card = screen.getByText('Task 1').closest('[data-priority]')!;
+    const card = screen.getByText('Task 1').closest('[data-task-card]')!;
     expect(card).not.toHaveClass(blocksScrolling);
     expect(card.getElementsByClassName(blocksScrolling)).toHaveLength(1);
   });
