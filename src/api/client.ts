@@ -15,8 +15,9 @@ const customFetch = async (url: RequestInfo | URL, init?: RequestInit): Promise<
   // If we get a 401, the session is invalid - redirect to login
   if (response.status === 401 && typeof window !== 'undefined') {
     // Only redirect if we're not already on the login page
-    if (!window.location.pathname.includes('/login')) {
-      window.location.href = '/login';
+    const { pathname, search } = window.location;
+    if (!pathname.startsWith('/login')) {
+      window.location.href = `/login?returnUrl=${encodeURIComponent(pathname + search)}`;
     }
   }
 

@@ -14,6 +14,7 @@ describe('api/client', () => {
       value: {
         origin: 'http://localhost:3000',
         pathname: '/',
+        search: '',
         href: ''
       },
       writable: true
@@ -30,7 +31,7 @@ describe('api/client', () => {
     expect(API_URL).toBe('http://localhost:3000');
   });
 
-  it('should redirect to /login on 401 response if not already there', async () => {
+  it('should redirect to /login on 401 and remember the current page', async () => {
     const mockFetch = vi.fn().mockResolvedValue({
       status: 401
     });
@@ -42,7 +43,8 @@ describe('api/client', () => {
       set: hrefSpy,
       configurable: true
     });
-    window.location.pathname = '/home';
+    window.location.pathname = '/agenda';
+    window.location.search = '?date=2026-12-25';
 
     // This is tricky because the actual client isn't easily mockable here.
     // We're testing the fetcher wrapper, so we'll have to call it indirectly.
@@ -57,7 +59,7 @@ describe('api/client', () => {
       // We expect this to fail, we just want to check the redirection
     }
 
-    expect(hrefSpy).toHaveBeenCalledWith('/login');
+    expect(hrefSpy).toHaveBeenCalledWith('/login?returnUrl=%2Fagenda%3Fdate%3D2026-12-25');
   });
 
   it('should not redirect to /login on 401 if already on /login', async () => {
