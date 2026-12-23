@@ -9,10 +9,11 @@ import {
   integer,
   pgEnum,
   date,
+  index,
   uniqueIndex,
   type AnyPgColumn
 } from 'drizzle-orm/pg-core';
-import { relations } from 'drizzle-orm';
+import { relations, sql } from 'drizzle-orm';
 
 export const spaceEnum = pgEnum('space_enum', ['work', 'personal']);
 
@@ -50,102 +51,130 @@ export const apiTokens = pgTable('api_tokens', {
 });
 
 // Boards table
-export const boards = pgTable('boards', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id')
-    .references(() => users.id)
-    .notNull(),
-  name: varchar('name', { length: 255 }).notNull(),
-  description: text('description'),
-  space: spaceEnum('space').notNull(), // 'work' or 'personal'
-  columnOrder: jsonb('column_order').notNull().default([]),
-  settings: jsonb('settings')
-    .$type<{
-      reminderMinutesBefore?: number;
-      enableAutoReminders?: boolean;
-      dailySummaryEnabled?: boolean;
-    }>()
-    .default({}),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull()
-});
+export const boards = pgTable(
+  'boards',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .references(() => users.id)
+      .notNull(),
+    name: varchar('name', { length: 255 }).notNull(),
+    description: text('description'),
+    space: spaceEnum('space').notNull(), // 'work' or 'personal'
+    columnOrder: jsonb('column_order').notNull().default([]),
+    settings: jsonb('settings')
+      .$type<{
+        reminderMinutesBefore?: number;
+        enableAutoReminders?: boolean;
+        dailySummaryEnabled?: boolean;
+      }>()
+      .default({}),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull()
+  },
+  (table) => [index('boards_user_id_idx').on(table.userId)]
+);
 
 // Columns table
-export const columns = pgTable('columns', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  boardId: uuid('board_id')
-    .references(() => boards.id, { onDelete: 'cascade' })
-    .notNull(),
-  name: varchar('name', { length: 255 }).notNull(),
-  position: integer('position').notNull().default(0),
-  wipLimit: integer('wip_limit'), // Work In Progress limit
-  taskOrder: jsonb('task_order').notNull().default([]),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull()
-});
+export const columns = pgTable(
+  'columns',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    boardId: uuid('board_id')
+      .references(() => boards.id, { onDelete: 'cascade' })
+      .notNull(),
+    name: varchar('name', { length: 255 }).notNull(),
+    position: integer('position').notNull().default(0),
+    wipLimit: integer('wip_limit'), // Work In Progress limit
+    taskOrder: jsonb('task_order').notNull().default([]),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull()
+  },
+  (table) => [index('columns_board_id_idx').on(table.boardId)]
+);
 
 // Tasks table
-export const tasks = pgTable('tasks', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  columnId: uuid('column_id')
-    .references(() => columns.id, { onDelete: 'cascade' })
-    .notNull(),
-  userId: uuid('user_id')
-    .references(() => users.id)
-    .notNull(),
-  title: varchar('title', { length: 500 }).notNull(),
-  description: text('description'),
-  dueDate: timestamp('due_date'),
-  priority: varchar('priority', { length: 20 }), // 'low', 'medium', 'high', 'urgent'
-  noteId: varchar('note_id', { length: 255 }), // Link to Notes Server
-  labels: jsonb('labels').$type<string[]>().default([]), // Array of label strings
-  recurringPattern: varchar('recurring_pattern', { length: 100 }), // 'daily', 'weekly', 'monthly', 'custom:cron'
-  recurringEndDate: timestamp('recurring_end_date'), // When to stop recurring (optional)
-  parentTaskId: uuid('parent_task_id').references((): AnyPgColumn => tasks.id, {
-    onDelete: 'set null'
-  }),
-  reminderMinutesBefore: integer('reminder_minutes_before'), // Task-level override (NULL = use board default)
-  completedAt: timestamp('completed_at'), // When the task entered a Done column (NULL = open)
-  metadata: jsonb('metadata')
-    .$type<{
-      link?: string;
-      attachments?: string[];
-      estimatedTime?: number;
-      actualTime?: number;
-      tags?: string[];
-      customFields?: Record<string, unknown>;
-    }>()
-    .default({}), // Flexible metadata for future extensions
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull()
-});
+export const tasks = pgTable(
+  'tasks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    columnId: uuid('column_id')
+      .references(() => columns.id, { onDelete: 'cascade' })
+      .notNull(),
+    userId: uuid('user_id')
+      .references(() => users.id)
+      .notNull(),
+    title: varchar('title', { length: 500 }).notNull(),
+    description: text('description'),
+    dueDate: timestamp('due_date'),
+    priority: varchar('priority', { length: 20 }), // 'low', 'medium', 'high', 'urgent'
+    noteId: varchar('note_id', { length: 255 }), // Link to Notes Server
+    labels: jsonb('labels').$type<string[]>().default([]), // Array of label strings
+    recurringPattern: varchar('recurring_pattern', { length: 100 }), // 'daily', 'weekly', 'monthly', 'custom:cron'
+    recurringEndDate: timestamp('recurring_end_date'), // When to stop recurring (optional)
+    parentTaskId: uuid('parent_task_id').references((): AnyPgColumn => tasks.id, {
+      onDelete: 'set null'
+    }),
+    reminderMinutesBefore: integer('reminder_minutes_before'), // Task-level override (NULL = use board default)
+    completedAt: timestamp('completed_at'), // When the task entered a Done column (NULL = open)
+    metadata: jsonb('metadata')
+      .$type<{
+        link?: string;
+        attachments?: string[];
+        estimatedTime?: number;
+        actualTime?: number;
+        tags?: string[];
+        customFields?: Record<string, unknown>;
+      }>()
+      .default({}), // Flexible metadata for future extensions
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull()
+  },
+  (table) => [
+    index('tasks_user_id_idx').on(table.userId),
+    index('tasks_column_id_idx').on(table.columnId)
+  ]
+);
 
 // Subtasks table
-export const subtasks = pgTable('subtasks', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  taskId: uuid('task_id')
-    .references(() => tasks.id, { onDelete: 'cascade' })
-    .notNull(),
-  title: varchar('title', { length: 500 }).notNull(),
-  completed: boolean('completed').default(false),
-  order: integer('order').notNull().default(0),
-  createdAt: timestamp('created_at').defaultNow().notNull(),
-  updatedAt: timestamp('updated_at').defaultNow().notNull()
-});
+export const subtasks = pgTable(
+  'subtasks',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    taskId: uuid('task_id')
+      .references(() => tasks.id, { onDelete: 'cascade' })
+      .notNull(),
+    title: varchar('title', { length: 500 }).notNull(),
+    completed: boolean('completed').default(false),
+    order: integer('order').notNull().default(0),
+    createdAt: timestamp('created_at').defaultNow().notNull(),
+    updatedAt: timestamp('updated_at').defaultNow().notNull()
+  },
+  (table) => [index('subtasks_task_id_idx').on(table.taskId)]
+);
 
 // Reminders table
-export const reminders = pgTable('reminders', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id')
-    .references(() => users.id)
-    .notNull(),
-  taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
-  reminderTime: timestamp('reminder_time').notNull(),
-  message: text('message').notNull(),
-  sent: boolean('sent').default(false),
-  platform: varchar('platform', { length: 50 }), // 'discord', 'slack', 'telegram'
-  createdAt: timestamp('created_at').defaultNow().notNull()
-});
+export const reminders = pgTable(
+  'reminders',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .references(() => users.id)
+      .notNull(),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'cascade' }),
+    reminderTime: timestamp('reminder_time').notNull(),
+    message: text('message').notNull(),
+    sent: boolean('sent').default(false),
+    platform: varchar('platform', { length: 50 }), // 'discord', 'slack', 'telegram'
+    createdAt: timestamp('created_at').defaultNow().notNull()
+  },
+  (table) => [
+    index('reminders_task_id_idx').on(table.taskId),
+    index('reminders_unsent_time_idx')
+      .on(table.reminderTime)
+      .where(sql`${table.sent} = false`)
+  ]
+);
 
 // Inbox items table
 export const inboxItems = pgTable('inbox_items', {
