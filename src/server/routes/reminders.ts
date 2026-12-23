@@ -2,6 +2,7 @@ import { Elysia, t } from 'elysia';
 import { eq, and, asc, gte } from 'drizzle-orm';
 import { reminders } from '../../../drizzle/schema';
 import { withAuth } from '../auth/withAuth';
+import { verifyTaskOwnership } from '../utils/ownership';
 
 export const remindersRoutes = new Elysia({ prefix: '/reminders' })
   .use(withAuth())
@@ -62,7 +63,12 @@ export const remindersRoutes = new Elysia({ prefix: '/reminders' })
   // Create a new reminder
   .post(
     '/',
-    async ({ body, user, db }) => {
+    async ({ body, user, db, set }) => {
+      if (body.taskId && !(await verifyTaskOwnership(db, body.taskId, user.id))) {
+        set.status = 404;
+        return { message: 'Task not found' };
+      }
+
       const [reminder] = await db
         .insert(reminders)
         .values({
@@ -108,7 +114,7 @@ export const remindersRoutes = new Elysia({ prefix: '/reminders' })
       const [updated] = await db
         .update(reminders)
         .set({
-          reminderTime: body.reminderTime ? new Date(body.reminderTime) : undefined,
+          ...(body.reminderTime && { reminderTime: new Date(body.reminderTime), sent: false }),
           message: body.message,
           platform: body.platform
         })

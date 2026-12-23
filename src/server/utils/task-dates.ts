@@ -4,6 +4,7 @@ import {
   getJstDayEnd,
   toJstDateKey
 } from '../../shared/utils/timezone';
+import { badRequest } from './errors';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -16,7 +17,8 @@ export function normalizeCompletionDate(instanceDate?: string): string {
   if (instanceDate && DATE_ONLY.test(instanceDate)) return instanceDate;
 
   const parsed = instanceDate ? new Date(instanceDate) : new Date();
-  return toJstDateKey(Number.isNaN(parsed.getTime()) ? new Date() : parsed);
+  if (Number.isNaN(parsed.getTime())) throw badRequest('Invalid instance date');
+  return toJstDateKey(parsed);
 }
 
 export function resolveInstanceDate(value: string, anchor: Date | null): Date {

@@ -4,7 +4,7 @@ import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../../../../drizzle/schema';
 import { tasksRoutes } from '../tasks';
 import { db } from '../../db';
-import { verifyColumnOwnership } from '../../utils/ownership';
+import { verifyColumnOwnership, verifyTaskOwnership } from '../../utils/ownership';
 import { wsManager } from '../../websocket';
 
 // Helper to serialize dates to string (simulating JSON response)
@@ -101,7 +101,8 @@ vi.mock('../../services/reminder-sync', () => ({
 }));
 
 vi.mock('../../utils/ownership', () => ({
-  verifyColumnOwnership: vi.fn().mockResolvedValue(true)
+  verifyColumnOwnership: vi.fn().mockResolvedValue(true),
+  verifyTaskOwnership: vi.fn().mockResolvedValue(true)
 }));
 
 describe('Task Routes', () => {
@@ -140,6 +141,22 @@ describe('Task Routes', () => {
       .decorate('db', db as unknown as PostgresJsDatabase<typeof schema>)
       .derive(() => ({ user: mockUser }))
       .use(tasksRoutes);
+  });
+
+  it('should refuse a parent task of another user', async () => {
+    vi.mocked(verifyTaskOwnership).mockResolvedValueOnce(false);
+
+    const response = await app.handle(
+      new Request('http://localhost/tasks', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Child', columnId: 'col-1', parentTaskId: 'theirs' })
+      })
+    );
+
+    expect(response.status).toBe(404);
+    expect(verifyTaskOwnership).toHaveBeenCalledWith(expect.anything(), 'theirs', 'user-1');
+    expect(db.insert).not.toHaveBeenCalled();
   });
 
   describe('GET /tasks', () => {

@@ -4,6 +4,8 @@ import { withAuth } from '../auth/withAuth';
 import { pomodoroSessions, pomodoroActiveState } from '../../../drizzle/schema';
 import { getJstDayStart, toJstDateKey } from '../../shared/utils/timezone';
 import { wsManager } from '../websocket';
+import { errorResponse } from '../utils/errors';
+import { verifyTaskOwnership } from '../utils/ownership';
 
 export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
   .use(withAuth())
@@ -27,7 +29,12 @@ export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
   // Save completed session
   .post(
     '/',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
+      if (body.taskId && !(await verifyTaskOwnership(db, body.taskId, user.id))) {
+        set.status = 404;
+        return errorResponse('Task not found');
+      }
+
       const startTime = new Date(body.startTime);
       const findSession = () =>
         db
@@ -75,7 +82,12 @@ export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
   // Update active timer state
   .post(
     '/active',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
+      if (body.taskId && !(await verifyTaskOwnership(db, body.taskId, user.id))) {
+        set.status = 404;
+        return errorResponse('Task not found');
+      }
+
       const dbData = {
         userId: user.id,
         type: body.type,

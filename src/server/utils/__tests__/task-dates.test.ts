@@ -20,7 +20,7 @@ describe('task dates', () => {
       vi.useFakeTimers({ now: new Date('2026-12-24T07:00:00Z') });
 
       expect(normalizeCompletionDate()).toBe('2026-12-24');
-      expect(normalizeCompletionDate('not a date')).toBe('2026-12-24');
+      expect(() => normalizeCompletionDate('not a date')).toThrow('Invalid instance date');
       expect(normalizeCompletionDate('2026-12-24T16:00:00Z')).toBe('2026-12-25');
       expect(normalizeCompletionDate('2026-01-02')).toBe('2026-01-02');
     }

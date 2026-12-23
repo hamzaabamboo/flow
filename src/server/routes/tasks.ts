@@ -25,7 +25,7 @@ import {
 } from '../services/task-recurrence';
 import { announceTaskChange } from '../utils/board-activity';
 import { badRequest } from '../utils/errors';
-import { verifyColumnOwnership } from '../utils/ownership';
+import { verifyColumnOwnership, verifyTaskOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
 import { getTaskCompletionState } from '../utils/taskCompletion';
 import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
@@ -300,6 +300,11 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return { error: 'Column not found' };
       }
 
+      if (body.parentTaskId && !(await verifyTaskOwnership(db, body.parentTaskId, user.id))) {
+        set.status = 404;
+        return { error: 'Parent task not found' };
+      }
+
       const newTask = await db.transaction(async (tx) => {
         const [created] = await tx
           .insert(tasks)
@@ -546,7 +551,8 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   .post(
     '/bulk-complete',
     async ({ body, db, user }) => {
-      const { taskIds, completed = true, instanceDate } = body;
+      const { taskIds, completed = true } = body;
+      const instanceDate = body.instanceDate && normalizeCompletionDate(body.instanceDate);
 
       if (taskIds.length === 0) {
         return { success: false, message: 'No task IDs provided', updated: [] };

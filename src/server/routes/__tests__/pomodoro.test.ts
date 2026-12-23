@@ -55,10 +55,13 @@ vi.mock('../../websocket', () => ({
   }
 }));
 
+vi.mock('../../utils/ownership', () => ({ verifyTaskOwnership: vi.fn() }));
+
 // Import after mocks
 import { pomodoroRoutes } from '../pomodoro';
 import { db } from '../../db';
 import { wsManager } from '../../websocket';
+import { verifyTaskOwnership } from '../../utils/ownership';
 
 describe('Pomodoro Routes', () => {
   let app: unknown;
@@ -66,6 +69,7 @@ describe('Pomodoro Routes', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    vi.mocked(verifyTaskOwnership).mockResolvedValue(true);
 
     vi.mocked(db.insert).mockReturnValue(createMockQueryBuilder([]));
     vi.mocked(db.update).mockReturnValue(createMockQueryBuilder([]));
@@ -147,6 +151,27 @@ describe('Pomodoro Routes', () => {
       expect(response.status).toBe(200);
       expect((await response.json()).id).toBe('s1');
     });
+  });
+
+  it.each([
+    ['/pomodoro', { duration: 25, startTime: '2026-12-24T00:00:00Z' }],
+    [
+      '/pomodoro/active',
+      { type: 'work', duration: 1500, timeLeft: 1500, isRunning: true, completedSessions: 0 }
+    ]
+  ])('should refuse a task of another user at %s', async (path, body) => {
+    vi.mocked(verifyTaskOwnership).mockResolvedValue(false);
+
+    const response = await (app as { handle: (request: Request) => Promise<Response> }).handle(
+      new Request(`http://localhost${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...body, taskId: 'theirs' })
+      })
+    );
+
+    expect(response.status).toBe(404);
+    expect(db.insert).not.toHaveBeenCalled();
   });
 
   describe('GET /pomodoro/active', () => {
