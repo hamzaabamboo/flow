@@ -92,14 +92,28 @@ vi.mock('../../websocket', () => ({
 }));
 
 // Mock ReminderSyncService
+const { syncReminders } = vi.hoisted(() => ({ syncReminders: vi.fn() }));
 vi.mock('../../services/reminder-sync', () => ({
   ReminderSyncService: class {
-    syncReminders = vi.fn().mockResolvedValue(undefined);
+    syncReminders = syncReminders;
   }
+}));
+
+vi.mock('../../utils/ownership', () => ({
+  verifyColumnOwnership: vi.fn().mockResolvedValue(true)
 }));
 
 describe('Task Routes', () => {
   let app: { handle: (request: Request) => Promise<Response> };
+
+  const patchTask = (id: string, body: unknown) =>
+    app.handle(
+      new Request(`http://localhost/tasks/${id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      })
+    );
   const mockUser = { id: 'user-1', email: 'test@test.com' };
 
   beforeEach(() => {
@@ -410,6 +424,58 @@ describe('Task Routes', () => {
       );
     });
 
+    it('should clear the due date, link, recurrence and reminder', async () => {
+      const mockTask = {
+        id: 't1',
+        columnId: 'c1',
+        metadata: { link: 'https://a.example', tags: [] }
+      };
+      const mockUpdateBuilder = createMockUpdateBuilder([mockTask]);
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([mockTask]));
+      vi.mocked(db.update).mockReturnValue(mockUpdateBuilder);
+
+      const response = await patchTask('t1', {
+        dueDate: null,
+        link: null,
+        recurringPattern: null,
+        recurringEndDate: null,
+        reminderMinutesBefore: null
+      });
+
+      expect(response.status).toBe(200);
+      expect(vi.mocked(mockUpdateBuilder.set).mock.calls[0][0]).toMatchObject({
+        dueDate: null,
+        metadata: { link: undefined, tags: [] },
+        recurringPattern: null,
+        recurringEndDate: null,
+        reminderMinutesBefore: null
+      });
+    });
+
+    it("should not touch another user's task", async () => {
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([]));
+
+      const response = await patchTask('t1', { title: 'Mine now' });
+
+      expect(response.status).toBe(404);
+      expect(db.update).not.toHaveBeenCalled();
+    });
+
+    it('should keep an open task in its column when it is saved as not completed', async () => {
+      const mockTask = { id: 't1', columnId: 'c1', recurringPattern: null };
+      const mockUpdateBuilder = createMockUpdateBuilder([mockTask]);
+      vi.mocked(db.select)
+        .mockReturnValueOnce(createMockQueryBuilder([mockTask]))
+        .mockReturnValueOnce(
+          createMockQueryBuilder([{ id: 'c1', boardId: 'b1', name: 'Backlog' }])
+        );
+      vi.mocked(db.update).mockReturnValue(mockUpdateBuilder);
+
+      await patchTask('t1', { title: 'Renamed', completed: false });
+
+      expect(vi.mocked(mockUpdateBuilder.set).mock.calls[0][0]).toMatchObject({ columnId: 'c1' });
+    });
+
     it('should handle subtasks update', async () => {
       const mockTask = { id: 't1', columnId: 'c1', title: 'T' };
 
@@ -569,6 +635,31 @@ describe('Task Routes', () => {
       const data = await response.json();
       expect(response.status).toBe(200);
       expect(data.success).toBe(true);
+      expect(data.updated).toHaveLength(1);
+      expect(syncReminders).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: 'task-updated' })
+      );
+    });
+
+    it('should not count a task whose board has no Done column', async () => {
+      const mockTask = { id: 'task-1', columnId: 'col-1', userId: mockUser.id };
+      const mockColumn = { id: 'col-1', boardId: 'board-1', name: 'Ideas' };
+
+      vi.mocked(db.select)
+        .mockReturnValueOnce(createMockQueryBuilder([mockTask]))
+        .mockReturnValueOnce(createMockQueryBuilder([mockColumn]))
+        .mockReturnValueOnce(createMockQueryBuilder([mockColumn]));
+
+      const response = await app.handle(
+        new Request('http://localhost/tasks/bulk-complete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ taskIds: ['task-1'] })
+        })
+      );
+
+      expect((await response.json()).updated).toEqual([]);
+      expect(db.update).not.toHaveBeenCalled();
     });
   });
 

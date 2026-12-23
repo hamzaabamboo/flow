@@ -6,17 +6,27 @@ import {
   columns,
   tasks,
   subtasks,
-  taskCompletions,
   pomodoroSessions,
   pomodoroActiveState
 } from '../../../drizzle/schema';
 import type { Database } from '../db';
 import { wsManager } from '../websocket';
+import { logger } from '../logger';
 import { reconcileRecurringTasks } from '../services/recurrence-reconcile';
-import { ReminderSyncService } from '../services/reminder-sync';
-import { changeInstance, splitSeries, withNextOccurrence } from '../services/task-recurrence';
+import {
+  completeTask,
+  findCompletionColumnId,
+  syncTaskReminders
+} from '../services/task-completion';
+import {
+  changeInstance,
+  setInstanceCompletion,
+  splitSeries,
+  withNextOccurrence
+} from '../services/task-recurrence';
+import { verifyColumnOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
-import { getTaskCompletionState, resolveCompletionColumnId } from '../utils/taskCompletion';
+import { getTaskCompletionState } from '../utils/taskCompletion';
 
 function withCompletionState<T extends { columnName?: string | null; completed?: boolean | null }>(
   task: T
@@ -58,6 +68,11 @@ const subtasksSchema = t.Array(
     order: t.Optional(t.Number())
   })
 );
+
+const nullableString = t.Optional(t.Union([t.String(), t.Null()]));
+const nullableNumber = t.Optional(t.Union([t.Number(), t.Null()]));
+
+const toDate = (value?: string | null) => (value ? new Date(value) : null);
 
 const toSubtaskRows = (taskId: string, items: typeof subtasksSchema.static) =>
   items.map((item, index) => ({
@@ -297,9 +312,9 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
             title: body.title,
             description: body.description,
             priority: body.priority,
-            dueDate: body.dueDate ? new Date(body.dueDate) : null,
+            dueDate: toDate(body.dueDate),
             labels: body.labels || [],
-            recurringPattern: body.recurringPattern,
+            recurringPattern: body.recurringPattern || null,
             recurringEndDate: normalizeRecurringEndDate(body.recurringEndDate),
             parentTaskId: body.parentTaskId,
             reminderMinutesBefore: body.reminderMinutesBefore,
@@ -314,18 +329,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return created;
       });
 
-      // Auto-create reminder using sync service
-      const reminderSync = new ReminderSyncService(db);
-      await reminderSync.syncReminders({
-        userId: user.id,
-        taskId: newTask.id,
-        taskTitle: newTask.title,
-        columnId: newTask.columnId,
-        dueDate: newTask.dueDate,
-        reminderOverride: body.reminderMinutesBefore
-      });
-
-      // Broadcast task creation
+      await syncTaskReminders(db, newTask);
       wsManager.broadcastTaskUpdate(newTask.id, newTask.columnId, 'created');
 
       return {
@@ -338,130 +342,87 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         columnId: t.Optional(t.String()),
         title: t.String(),
         description: t.Optional(t.String()),
-        dueDate: t.Optional(t.String()),
+        dueDate: nullableString,
         priority: t.Optional(t.String()),
         completed: t.Optional(t.Boolean()),
         labels: t.Optional(t.Array(t.String())),
         subtasks: t.Optional(subtasksSchema),
-        recurringPattern: t.Optional(t.Union([t.String(), t.Null()])),
-        recurringEndDate: t.Optional(t.Union([t.String(), t.Null()])),
+        recurringPattern: nullableString,
+        recurringEndDate: nullableString,
         parentTaskId: t.Optional(t.String()),
-        reminderMinutesBefore: t.Optional(t.Number()),
-        link: t.Optional(t.String())
+        reminderMinutesBefore: nullableNumber,
+        link: nullableString
       })
     }
   )
   .patch(
     '/:id',
-    async ({ params, body, db, user }) => {
-      // First, get the current task to check if it's recurring
-      const [currentTask] = await db.select().from(tasks).where(eq(tasks.id, params.id));
+    async ({ params, body, db, user, set }) => {
+      const [currentTask] = await db
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.id, params.id), eq(tasks.userId, user.id)));
 
-      if (!currentTask) throw new Error('Task not found');
+      if (!currentTask) {
+        set.status = 404;
+        return { error: 'Task not found' };
+      }
 
-      const updateData: Record<string, unknown> = {
-        updatedAt: new Date()
-      };
-
-      // Handle specific field updates
-      if (body.title !== undefined) updateData.title = body.title;
-      if (body.description !== undefined) updateData.description = body.description;
-      if (body.columnId !== undefined) updateData.columnId = body.columnId;
-      if (body.priority !== undefined) updateData.priority = body.priority;
-
-      // Handle completion toggle with recurring-safe semantics
-      if (body.completed !== undefined) {
-        if (currentTask.recurringPattern) {
-          const completionDate = normalizeCompletionDate(body.instanceDate);
-
-          if (body.completed === true) {
-            const existing = await db
-              .select()
-              .from(taskCompletions)
-              .where(
-                and(
-                  eq(taskCompletions.taskId, params.id),
-                  eq(taskCompletions.completedDate, completionDate)
-                )
-              );
-
-            if (existing.length === 0) {
-              await db.insert(taskCompletions).values({
-                taskId: params.id,
-                completedDate: completionDate,
-                userId: user.id
-              });
-            }
-          } else {
-            await db
-              .delete(taskCompletions)
-              .where(
-                and(
-                  eq(taskCompletions.taskId, params.id),
-                  eq(taskCompletions.completedDate, completionDate)
-                )
-              );
-          }
-        } else {
-          const [currentColumn] = await db
-            .select()
-            .from(columns)
-            .where(eq(columns.id, currentTask.columnId));
-
-          if (currentColumn) {
-            const boardColumns = await db
-              .select({ id: columns.id, name: columns.name })
-              .from(columns)
-              .where(eq(columns.boardId, currentColumn.boardId));
-
-            updateData.columnId = resolveCompletionColumnId(
-              boardColumns,
-              body.completed,
-              currentTask.columnId
-            );
-          }
+      let columnId = body.columnId ?? currentTask.columnId;
+      if (columnId !== currentTask.columnId) {
+        if (!(await verifyColumnOwnership(db, columnId, user.id))) {
+          set.status = 404;
+          return { error: 'Column not found' };
         }
-      }
-      if (body.labels !== undefined) updateData.labels = body.labels;
-      if (body.recurringPattern !== undefined) updateData.recurringPattern = body.recurringPattern;
-      if (body.recurringEndDate !== undefined)
-        updateData.recurringEndDate = normalizeRecurringEndDate(body.recurringEndDate);
-      if (body.dueDate !== undefined) {
-        updateData.dueDate = body.dueDate ? new Date(body.dueDate) : null;
-      }
-      if (body.link !== undefined) {
-        updateData.metadata = { ...currentTask.metadata, link: body.link };
+      } else if (body.completed !== undefined) {
+        if (currentTask.recurringPattern) {
+          await setInstanceCompletion(
+            db,
+            currentTask,
+            normalizeCompletionDate(body.instanceDate),
+            body.completed
+          );
+        } else {
+          columnId = await findCompletionColumnId(db, columnId, body.completed);
+        }
       }
 
       const updated = await db.transaction(async (tx) => {
         const [saved] = await tx
           .update(tasks)
-          .set(updateData)
-          .where(eq(tasks.id, params.id))
+          .set({
+            title: body.title,
+            description: body.description,
+            columnId,
+            priority: body.priority,
+            labels: body.labels,
+            dueDate: body.dueDate === undefined ? undefined : toDate(body.dueDate),
+            recurringPattern: body.recurringPattern === '' ? null : body.recurringPattern,
+            recurringEndDate:
+              body.recurringEndDate === undefined
+                ? undefined
+                : normalizeRecurringEndDate(body.recurringEndDate),
+            reminderMinutesBefore: body.reminderMinutesBefore,
+            metadata:
+              body.link === undefined
+                ? undefined
+                : { ...currentTask.metadata, link: body.link || undefined },
+            updatedAt: new Date()
+          })
+          .where(eq(tasks.id, currentTask.id))
           .returning();
 
         if (body.subtasks) {
-          await tx.delete(subtasks).where(eq(subtasks.taskId, params.id));
+          await tx.delete(subtasks).where(eq(subtasks.taskId, currentTask.id));
           if (body.subtasks.length > 0) {
-            await tx.insert(subtasks).values(toSubtaskRows(params.id, body.subtasks));
+            await tx.insert(subtasks).values(toSubtaskRows(currentTask.id, body.subtasks));
           }
         }
 
         return saved;
       });
 
-      // Sync reminders when task changes
-      const reminderSync = new ReminderSyncService(db);
-      await reminderSync.syncReminders({
-        userId: user.id,
-        taskId: updated.id,
-        taskTitle: updated.title,
-        columnId: updated.columnId,
-        dueDate: updated.dueDate,
-        reminderOverride: body.reminderMinutesBefore ?? updated.reminderMinutesBefore
-      });
-
-      // Broadcast task update
+      await syncTaskReminders(db, updated);
       wsManager.broadcastTaskUpdate(updated.id, updated.columnId, 'updated');
 
       return {
@@ -475,16 +436,16 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         columnId: t.Optional(t.String()),
         title: t.Optional(t.String()),
         description: t.Optional(t.String()),
-        dueDate: t.Optional(t.String()),
+        dueDate: nullableString,
         priority: t.Optional(t.String()),
         completed: t.Optional(t.Boolean()),
         labels: t.Optional(t.Array(t.String())),
         subtasks: t.Optional(subtasksSchema),
-        recurringPattern: t.Optional(t.Union([t.String(), t.Null()])),
-        recurringEndDate: t.Optional(t.Union([t.String(), t.Null()])),
-        reminderMinutesBefore: t.Optional(t.Number()),
+        recurringPattern: nullableString,
+        recurringEndDate: nullableString,
+        reminderMinutesBefore: nullableNumber,
         instanceDate: t.Optional(t.String()),
-        link: t.Optional(t.String())
+        link: nullableString
       })
     }
   )
@@ -501,98 +462,35 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return { error: 'Task not found' };
       }
 
-      if (currentTask.recurringPattern) {
-        const completionDate = normalizeCompletionDate(body.instanceDate);
+      const { completed } = body;
+      const { task, instanceDate } = await completeTask(
+        db,
+        currentTask,
+        completed,
+        body.instanceDate
+      );
 
-        if (body.completed) {
-          const existing = await db
-            .select()
-            .from(taskCompletions)
-            .where(
-              and(
-                eq(taskCompletions.taskId, currentTask.id),
-                eq(taskCompletions.completedDate, completionDate)
-              )
-            );
+      wsManager.broadcastTaskUpdate(task.id, task.columnId, 'updated');
 
-          if (existing.length === 0) {
-            await db.insert(taskCompletions).values({
-              taskId: currentTask.id,
-              completedDate: completionDate,
-              userId: user.id
-            });
-          }
-        } else {
-          await db
-            .delete(taskCompletions)
-            .where(
-              and(
-                eq(taskCompletions.taskId, currentTask.id),
-                eq(taskCompletions.completedDate, completionDate)
-              )
-            );
-        }
-
-        wsManager.broadcastTaskUpdate(currentTask.id, currentTask.columnId, 'updated');
+      if (instanceDate) {
         return {
           success: true,
           recurring: true,
-          taskId: currentTask.id,
-          columnId: currentTask.columnId,
-          completed: body.completed,
-          instanceDate: completionDate
+          taskId: task.id,
+          columnId: task.columnId,
+          completed,
+          instanceDate
         };
       }
-
-      const [currentColumn] = await db
-        .select()
-        .from(columns)
-        .where(eq(columns.id, currentTask.columnId));
-
-      if (!currentColumn) {
-        set.status = 400;
-        return { error: 'Task column not found' };
-      }
-
-      const boardColumns = await db
-        .select({ id: columns.id, name: columns.name })
-        .from(columns)
-        .where(eq(columns.boardId, currentColumn.boardId));
-
-      const targetColumnId = resolveCompletionColumnId(
-        boardColumns,
-        body.completed,
-        currentTask.columnId
-      );
-
-      const [updated] = await db
-        .update(tasks)
-        .set({
-          columnId: targetColumnId,
-          updatedAt: new Date()
-        })
-        .where(eq(tasks.id, currentTask.id))
-        .returning();
-
-      const reminderSync = new ReminderSyncService(db);
-      await reminderSync.syncReminders({
-        userId: user.id,
-        taskId: updated.id,
-        taskTitle: updated.title,
-        columnId: updated.columnId,
-        dueDate: updated.dueDate
-      });
-
-      wsManager.broadcastTaskUpdate(updated.id, updated.columnId, 'updated');
 
       return {
         success: true,
         recurring: false,
         task: {
-          ...updated,
-          link: updated.metadata?.link,
-          completed: body.completed,
-          completionState: body.completed ? 'completed' : 'active'
+          ...task,
+          link: task.metadata?.link,
+          completed,
+          completionState: completed ? 'completed' : 'active'
         }
       };
     },
@@ -650,115 +548,31 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
     async ({ body, db, user }) => {
       const { taskIds, completed = true, instanceDate } = body;
 
-      if (!taskIds || taskIds.length === 0) {
+      if (taskIds.length === 0) {
         return { success: false, message: 'No task IDs provided', updated: [] };
       }
 
-      // Process tasks in parallel using Promise.all
-      const results = await Promise.all(
-        taskIds.map(async (taskId) => {
-          try {
-            // Get the current task
-            const [currentTask] = await db
-              .select()
-              .from(tasks)
-              .where(and(eq(tasks.id, taskId), eq(tasks.userId, user.id)));
+      const ownTasks = await db
+        .select()
+        .from(tasks)
+        .where(and(inArray(tasks.id, taskIds), eq(tasks.userId, user.id)));
 
-            if (!currentTask) {
-              console.warn(`Task ${taskId} not found or not owned by user`);
-              return null;
-            }
-
-            if (currentTask.recurringPattern) {
-              const completionDate = normalizeCompletionDate(instanceDate);
-              if (completed) {
-                const existing = await db
-                  .select()
-                  .from(taskCompletions)
-                  .where(
-                    and(
-                      eq(taskCompletions.taskId, taskId),
-                      eq(taskCompletions.completedDate, completionDate)
-                    )
-                  );
-
-                if (existing.length === 0) {
-                  await db.insert(taskCompletions).values({
-                    taskId,
-                    completedDate: completionDate,
-                    userId: user.id
-                  });
-                }
-              } else {
-                await db
-                  .delete(taskCompletions)
-                  .where(
-                    and(
-                      eq(taskCompletions.taskId, taskId),
-                      eq(taskCompletions.completedDate, completionDate)
-                    )
-                  );
-              }
-
-              wsManager.broadcastTaskUpdate(taskId, currentTask.columnId, 'updated');
-              return {
-                ...currentTask,
-                instanceDate: completionDate,
-                completed
-              };
-            }
-
-            const [currentColumn] = await db
-              .select()
-              .from(columns)
-              .where(eq(columns.id, currentTask.columnId));
-
-            if (!currentColumn) {
-              console.warn(`Column ${currentTask.columnId} not found for task ${taskId}`);
-              return null;
-            }
-
-            const boardColumns = await db
-              .select({ id: columns.id, name: columns.name })
-              .from(columns)
-              .where(eq(columns.boardId, currentColumn.boardId));
-
-            const targetColumnId = resolveCompletionColumnId(
-              boardColumns,
-              completed,
-              currentTask.columnId
-            );
-
-            const [updated] = await db
-              .update(tasks)
-              .set({
-                columnId: targetColumnId,
-                updatedAt: new Date()
-              })
-              .where(eq(tasks.id, taskId))
-              .returning();
-
-            // Broadcast task update
-            wsManager.broadcastTaskUpdate(updated.id, updated.columnId, 'updated');
-
-            return updated;
-          } catch (error) {
-            console.error(`Error updating task ${taskId}:`, error);
-            return null;
-          }
-        })
+      const results = await Promise.allSettled(
+        ownTasks.map((task) => completeTask(db, task, completed, instanceDate))
       );
 
-      const updatedTasks = results.filter((task) => task !== null);
+      const updated = results.flatMap((result, index) => {
+        if (result.status === 'fulfilled') return [result.value.task];
+        logger.warn({ taskId: ownTasks[index].id, error: result.reason }, 'Task not completed');
+        return [];
+      });
+
+      if (updated.length > 0) wsManager.broadcastTaskUpdate('', updated[0].columnId, 'updated');
 
       return {
         success: true,
-        message: `Successfully updated ${updatedTasks.length} of ${taskIds.length} tasks`,
-        updated: updatedTasks.map((task) => ({
-          id: task.id,
-          title: task.title,
-          columnId: task.columnId
-        }))
+        message: `Successfully updated ${updated.length} of ${taskIds.length} tasks`,
+        updated: updated.map(({ id, title, columnId }) => ({ id, title, columnId }))
       };
     },
     {
