@@ -469,10 +469,7 @@ export const calendarRoutes = new Elysia({ prefix: '/calendar' })
   // Public routes first (no auth required)
   .get('/ical/:userId/:token', async ({ params, db, set }) => {
     // Custom token-based auth inside handler
-    const expectedToken = createHash('sha256')
-      .update(`${userId}-${process.env.CALENDAR_SECRET}`)
-      .digest('hex');
-    if (token !== expectedToken) {
+    if (!isCalendarFeedToken(params.userId, params.token)) {
       set.status = 401;
       return 'Unauthorized';
     }

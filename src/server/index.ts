@@ -8,12 +8,6 @@ import { HamBotIntegration } from './integrations/hambot';
 
 const isProduction = process.env.NODE_ENV === 'production';
 
-if (isProduction && !process.env.CALENDAR_SECRET) {
-  logger.error(
-    'CALENDAR_SECRET is not set: anyone who knows a user ID can work out that calendar feed address'
-  );
-}
-
 if (isProduction) {
   try {
     logger.info('🔄 Running database migrations...');

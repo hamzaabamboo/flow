@@ -1,22 +1,18 @@
-import { createHash } from 'crypto';
 import { Elysia, t } from 'elysia';
 import { db as database } from '../db';
 import { withAuth } from '../auth/withAuth';
 import { loadExternalEvents, loadTaskEvents, sortByDueDate } from '../services/agenda-events';
 import { buildCalendarFeed } from '../services/calendar-feed';
 import { rescheduleItems } from '../services/reschedule';
-
-const feedToken = (userId: string) =>
-  createHash('sha256')
-    .update(`${userId}-${process.env.CALENDAR_SECRET || 'hamflow-calendar'}`)
-    .digest('hex');
+import { createCalendarFeedToken, isCalendarFeedToken } from '../utils/calendar-feed-token';
+import { errorResponse } from '../utils/errors';
 
 export const publicCalendarRoutes = new Elysia({ prefix: '/api/calendar' })
   .decorate('db', database)
   .get(
     '/ical/:userId/:token',
     async ({ params, db, set }) => {
-      if (params.token !== feedToken(params.userId)) {
+      if (!isCalendarFeedToken(params.userId, params.token)) {
         set.status = 401;
         return 'Unauthorized';
       }
@@ -38,11 +34,17 @@ export const publicCalendarRoutes = new Elysia({ prefix: '/api/calendar' })
 export const calendarRoutes = new Elysia({ prefix: '/calendar' })
   .decorate('db', database)
   .use(withAuth())
-  .get('/feed-url', ({ user, request }) => {
+  .get('/feed-url', ({ user, request, set }) => {
+    const token = createCalendarFeedToken(user.id);
+    if (!token) {
+      set.status = 503;
+      return errorResponse('The calendar feed is not configured on this server');
+    }
+
     const baseUrl = process.env.BASE_URL || new URL(request.url).origin;
 
     return {
-      url: `${baseUrl}/api/calendar/ical/${user.id}/${feedToken(user.id)}`,
+      url: `${baseUrl}/api/calendar/ical/${user.id}/${token}`,
       instructions:
         'Add this URL to your calendar app (Google Calendar, Apple Calendar, Outlook, etc.) as a subscription'
     };

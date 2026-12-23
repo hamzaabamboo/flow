@@ -52,9 +52,10 @@ vi.mock('../../services/reschedule', () => ({ rescheduleItems }));
 process.env.CALENDAR_SECRET = 'test-secret';
 
 import { calendarRoutes, publicCalendarRoutes } from '../calendar';
+import { createCalendarFeedToken } from '../../utils/calendar-feed-token';
 import { convertIcalToEvents, fetchAndParseIcal } from '../../utils/ical-parser';
 
-const token = createHash('sha256').update('user-1-test-secret').digest('hex');
+const token = createCalendarFeedToken('user-1');
 const app = new Elysia().use(publicCalendarRoutes).use(calendarRoutes);
 const request = (path: string, init?: RequestInit) =>
   app.handle(new Request(`http://localhost${path}`, init));
@@ -244,6 +245,46 @@ describe('calendar routes', () => {
     it('returns the subscription URL', async () => {
       const data = await (await request('/calendar/feed-url')).json();
       expect(data.url).toContain(`/api/calendar/ical/user-1/${token}`);
+    });
+
+    describe('address', () => {
+      const legacyToken = (secret: string) =>
+        createHash('sha256').update(`user-1-${secret}`).digest('hex');
+      const feedStatus = async (feedToken: string) =>
+        (await request(`/api/calendar/ical/user-1/${feedToken}`)).status;
+
+      afterEach(() => {
+        vi.unstubAllEnvs();
+      });
+
+      it('refuses the addresses of the old formula', async () => {
+        expect(await feedStatus(legacyToken('test-secret'))).toBe(401);
+        vi.stubEnv('CALENDAR_SECRET', '');
+        vi.stubEnv('JWT_SECRET', 'session-secret');
+        expect(await feedStatus(legacyToken('hamflow-calendar'))).toBe(401);
+        expect(await feedStatus(legacyToken('session-secret'))).toBe(401);
+      });
+
+      it('uses the session secret when the calendar has none', async () => {
+        vi.stubEnv('CALENDAR_SECRET', '');
+        vi.stubEnv('JWT_SECRET', 'session-secret');
+        vi.stubEnv('BASE_URL', 'https://hamflow.test');
+        const { url } = await (await request('/calendar/feed-url')).json();
+        expect(url).not.toContain(token);
+        expect((await request(new URL(url).pathname)).status).toBe(200);
+      });
+
+      it('refuses the address of another user', async () => {
+        expect((await request(`/api/calendar/ical/user-2/${token}`)).status).toBe(401);
+      });
+
+      it('offers and accepts no address without any secret', async () => {
+        vi.stubEnv('CALENDAR_SECRET', '');
+        vi.stubEnv('JWT_SECRET', '');
+        expect((await request('/calendar/feed-url')).status).toBe(503);
+        expect(await feedStatus(token!)).toBe(401);
+        expect(await feedStatus('null')).toBe(401);
+      });
     });
 
     it('writes timed tasks in JST with a timezone definition', async () => {
