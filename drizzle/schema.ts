@@ -187,32 +187,40 @@ export const habits = pgTable('habits', {
 });
 
 // Habit logs table
-export const habitLogs = pgTable('habit_logs', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  habitId: uuid('habit_id')
-    .references(() => habits.id, { onDelete: 'cascade' })
-    .notNull(),
-  date: timestamp('date'),
-  completedAt: timestamp('completed_at').notNull(),
-  completed: boolean('completed').default(false),
-  note: text('note'),
-  createdAt: timestamp('created_at').defaultNow().notNull()
-});
+export const habitLogs = pgTable(
+  'habit_logs',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    habitId: uuid('habit_id')
+      .references(() => habits.id, { onDelete: 'cascade' })
+      .notNull(),
+    date: timestamp('date'),
+    completedAt: timestamp('completed_at').notNull(),
+    completed: boolean('completed').default(false),
+    note: text('note'),
+    createdAt: timestamp('created_at').defaultNow().notNull()
+  },
+  (table) => [uniqueIndex('habit_logs_habit_date_idx').on(table.habitId, table.date)]
+);
 
 // Pomodoro sessions table
-export const pomodoroSessions = pgTable('pomodoro_sessions', {
-  id: uuid('id').primaryKey().defaultRandom(),
-  userId: uuid('user_id')
-    .references(() => users.id)
-    .notNull(),
-  taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
-  duration: integer('duration').notNull(), // in minutes
-  type: varchar('type', { length: 50 }), // 'focus', 'break', 'long_break'
-  startTime: timestamp('start_time').notNull(),
-  endTime: timestamp('end_time'),
-  completedAt: timestamp('completed_at'),
-  createdAt: timestamp('created_at').defaultNow().notNull()
-});
+export const pomodoroSessions = pgTable(
+  'pomodoro_sessions',
+  {
+    id: uuid('id').primaryKey().defaultRandom(),
+    userId: uuid('user_id')
+      .references(() => users.id)
+      .notNull(),
+    taskId: uuid('task_id').references(() => tasks.id, { onDelete: 'set null' }),
+    duration: integer('duration').notNull(), // in minutes
+    type: varchar('type', { length: 50 }), // 'focus', 'break', 'long_break'
+    startTime: timestamp('start_time').notNull(),
+    endTime: timestamp('end_time'),
+    completedAt: timestamp('completed_at'),
+    createdAt: timestamp('created_at').defaultNow().notNull()
+  },
+  (table) => [uniqueIndex('pomodoro_sessions_user_start_idx').on(table.userId, table.startTime)]
+);
 
 // Active Pomodoro timer state (one per user)
 export const pomodoroActiveState = pgTable('pomodoro_active_state', {
