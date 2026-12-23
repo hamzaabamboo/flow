@@ -7,6 +7,7 @@ import {
   toJstDayNumber
 } from '../../shared/utils/timezone';
 import { logger } from '../logger';
+import { fetchPublic } from './public-fetch';
 
 type ICalDate = Date & { dateOnly?: boolean };
 
@@ -56,7 +57,7 @@ const recentFailures = new Map<string, { error: unknown; retryAt: number }>();
 const toHttpUrl = (url: string) => url.replace(/^webcals?:/i, 'https:');
 
 async function downloadIcal(url: string): Promise<ICalData> {
-  const response = await fetch(toHttpUrl(url), {
+  const response = await fetchPublic(toHttpUrl(url), {
     headers: { 'User-Agent': 'HamFlow/1.0' },
     signal: AbortSignal.timeout(FETCH_TIMEOUT)
   });

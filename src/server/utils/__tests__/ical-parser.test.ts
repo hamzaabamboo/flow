@@ -3,6 +3,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { convertIcalToEvents, fetchAndParseIcal, validateIcalUrl } from '../ical-parser';
 import { toJstDateKey } from '../../../shared/utils/timezone';
 
+vi.mock('../public-fetch', () => ({
+  fetchPublic: (url: string, init?: RequestInit) => fetch(url, init)
+}));
+
 const vevent = (...lines: string[]) => ['BEGIN:VEVENT', ...lines, 'END:VEVENT'].join('\r\n');
 const calendar = (...events: string[]) =>
   ['BEGIN:VCALENDAR', 'VERSION:2.0', ...events, 'END:VCALENDAR'].join('\r\n');
