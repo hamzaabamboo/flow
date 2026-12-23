@@ -1,4 +1,13 @@
-import { boards, keep, orderedColumns, resend, send, settings, startColumn, unsent } from './api.js';
+import {
+  boards,
+  keep,
+  orderedColumns,
+  resend,
+  send,
+  settings,
+  startColumn,
+  unsent
+} from './api.js';
 
 const $ = (id) => document.getElementById(id);
 let page = { title: '', url: '', selection: '' };
@@ -13,7 +22,9 @@ function say(text, error = false) {
 }
 
 function fill(select, items, chosen) {
-  select.replaceChildren(...items.map(({ id, name }) => new Option(name, id, false, id === chosen)));
+  select.replaceChildren(
+    ...items.map(({ id, name }) => new Option(name, id, false, id === chosen))
+  );
 }
 
 function showColumns() {
@@ -36,7 +47,10 @@ async function showBoards() {
     loaded = found;
     fill($('board'), loaded, target.boardId);
     showColumns();
-    say(loaded.length ? '' : 'No board in this space yet. Create one in HamFlow first.', !loaded.length);
+    say(
+      loaded.length ? '' : 'No board in this space yet. Create one in HamFlow first.',
+      !loaded.length
+    );
   } catch (error) {
     say(error.message, true);
   }
@@ -46,7 +60,10 @@ function item() {
   const title = $('title').value.trim();
   const space = $('space').value;
   if (kind() === 'inbox') {
-    return { path: '/inbox', body: { content: [title, page.url].filter(Boolean).join(' '), space } };
+    return {
+      path: '/inbox',
+      body: { content: [title, page.url].filter(Boolean).join(' '), space }
+    };
   }
   const due = $('due').value;
   return {
@@ -68,11 +85,18 @@ async function submit(event) {
   const outgoing = item();
   $('submit').disabled = true;
   say('Sending');
-  target = { kind: kind(), space: $('space').value, boardId: $('board').value || target.boardId, columnId: $('column').value || target.columnId };
+  target = {
+    kind: kind(),
+    space: $('space').value,
+    boardId: $('board').value || target.boardId,
+    columnId: $('column').value || target.columnId
+  };
   await chrome.storage.local.set({ target });
   try {
     await send(outgoing);
-    say(kind() === 'inbox' ? 'Saved to your inbox' : `Added to ${$('board').selectedOptions[0].text}`);
+    say(
+      kind() === 'inbox' ? 'Saved to your inbox' : `Added to ${$('board').selectedOptions[0].text}`
+    );
     setTimeout(() => window.close(), 900);
   } catch (error) {
     await keep(outgoing);
@@ -90,9 +114,16 @@ async function showQueue() {
 async function readPage() {
   const [tab] = await chrome.tabs.query({ active: true, currentWindow: true });
   if (!tab) return;
-  page = { title: tab.title ?? '', url: /^https?:/.test(tab.url ?? '') ? tab.url : '', selection: '' };
+  page = {
+    title: tab.title ?? '',
+    url: /^https?:/.test(tab.url ?? '') ? tab.url : '',
+    selection: ''
+  };
   try {
-    const [result] = await chrome.scripting.executeScript({ target: { tabId: tab.id }, func: () => getSelection().toString().trim() });
+    const [result] = await chrome.scripting.executeScript({
+      target: { tabId: tab.id },
+      func: () => getSelection().toString().trim()
+    });
     page.selection = result?.result ?? '';
   } catch {
     page.selection = '';
@@ -116,10 +147,12 @@ async function start() {
   $('form').addEventListener('submit', submit);
   $('board').addEventListener('change', showColumns);
   $('space').addEventListener('change', showBoards);
-  document.querySelectorAll('input[name="kind"]').forEach((input) => input.addEventListener('change', () => {
-    say('');
-    showBoards();
-  }));
+  document.querySelectorAll('input[name="kind"]').forEach((input) =>
+    input.addEventListener('change', () => {
+      say('');
+      showBoards();
+    })
+  );
   $('retry').addEventListener('click', async () => {
     const { sent, left } = await resend();
     say(left ? `Sent ${sent}. ${left} still waiting.` : `Sent ${sent}.`, Boolean(left));

@@ -13,7 +13,10 @@ export async function call(path, body, override) {
   try {
     response = await fetch(`${server}/api${path}`, {
       method: body ? 'POST' : 'GET',
-      headers: { Authorization: `Bearer ${token}`, ...(body && { 'Content-Type': 'application/json' }) },
+      headers: {
+        Authorization: `Bearer ${token}`,
+        ...(body && { 'Content-Type': 'application/json' })
+      },
       body: body && JSON.stringify(body),
       credentials: 'omit',
       signal: AbortSignal.timeout(TIMEOUT_MS)
@@ -21,7 +24,8 @@ export async function call(path, body, override) {
   } catch {
     throw new Error(`Could not reach ${new URL(server).host}. Check your connection.`);
   }
-  if (response.status === 401) throw new Error('HamFlow refused the token. Create a new one in Settings.');
+  if (response.status === 401)
+    throw new Error('HamFlow refused the token. Create a new one in Settings.');
   if (!response.ok) throw new Error(`HamFlow answered ${response.status}. Nothing was saved.`);
   return response.json();
 }

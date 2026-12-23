@@ -23,9 +23,12 @@ $('form').addEventListener('submit', async (event) => {
   const token = $('token').value.trim();
   $('save').disabled = true;
   try {
-    if (!(await allowed(server))) throw new Error('Only flow.ham-san.net and this computer can be used as the server.');
+    if (!(await allowed(server)))
+      throw new Error('Only flow.ham-san.net and this computer can be used as the server.');
     say('Testing the connection');
-    const found = (await Promise.all(['personal', 'work'].map((space) => boards(space, { server, token })))).flat();
+    const found = (
+      await Promise.all(['personal', 'work'].map((space) => boards(space, { server, token })))
+    ).flat();
     await chrome.storage.local.set({ server, token });
     say(`Connected. ${found.length} boards found.`);
   } catch (error) {
