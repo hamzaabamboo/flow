@@ -12,7 +12,8 @@ import {
   Divider,
   Portal,
   Dialog,
-  Paragraph
+  Paragraph,
+  HelperText
 } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { format } from 'date-fns';
@@ -22,6 +23,8 @@ import { useUpdateTask } from '@/hooks/useUpdateTask';
 import { useDeleteTask } from '@/hooks/useDeleteTask';
 
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
+
+type Priority = (typeof PRIORITIES)[number];
 
 export default function TaskDetailModal() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -39,18 +42,14 @@ export default function TaskDetailModal() {
   // Local state for editing
   const [editedTitle, setEditedTitle] = useState('');
   const [editedDescription, setEditedDescription] = useState('');
-  const [editedPriority, setEditedPriority] = useState<'low' | 'medium' | 'high' | 'urgent'>(
-    'medium'
-  );
-  const [editedCompleted, setEditedCompleted] = useState(false);
+  const [editedPriority, setEditedPriority] = useState<Priority | undefined>();
 
   // Initialize edit state when entering edit mode
   const handleEditStart = () => {
     if (task) {
       setEditedTitle(task.title);
       setEditedDescription(task.description || '');
-      setEditedPriority(task.priority || 'medium');
-      setEditedCompleted(task.completed);
+      setEditedPriority(task.priority ?? undefined);
       setIsEditing(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
@@ -59,16 +58,17 @@ export default function TaskDetailModal() {
   const handleSave = async () => {
     if (!task) return;
 
+    const title = editedTitle.trim();
+    const updates = {
+      ...(title !== task.title && { title }),
+      ...(editedDescription !== (task.description || '') && { description: editedDescription }),
+      ...(editedPriority && editedPriority !== task.priority && { priority: editedPriority })
+    };
+
     try {
-      await updateTask.mutateAsync({
-        taskId: task.id,
-        updates: {
-          title: editedTitle,
-          description: editedDescription || undefined,
-          priority: editedPriority,
-          completed: editedCompleted
-        }
-      });
+      if (Object.keys(updates).length > 0) {
+        await updateTask.mutateAsync({ taskId: task.id, updates });
+      }
       setIsEditing(false);
     } catch (error) {
       console.error('Failed to save task:', error);
@@ -280,6 +280,12 @@ export default function TaskDetailModal() {
                 </View>
                 <Divider style={styles.divider} />
               </>
+            )}
+
+            {(updateTask.isError || deleteTask.isError) && (
+              <HelperText type="error" visible>
+                Not saved. Check your connection and try again.
+              </HelperText>
             )}
 
             {/* Action Buttons */}
