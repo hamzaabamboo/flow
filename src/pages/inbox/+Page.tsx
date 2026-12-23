@@ -1,6 +1,15 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { MessageCircle, Bot, Mail, FileText, PartyPopper, Trash2, ArrowRight } from 'lucide-react';
+import {
+  MessageCircle,
+  Bot,
+  Mail,
+  FileText,
+  PartyPopper,
+  Trash2,
+  ArrowRight,
+  Calendar
+} from 'lucide-react';
 import { navigate } from 'vike/client/router';
 import { useSpace } from '../../contexts/SpaceContext';
 import { useToaster } from '../../contexts/ToasterContext';
@@ -11,13 +20,38 @@ import * as Card from '../../components/ui/styled/card';
 import { Checkbox } from '../../components/ui/checkbox';
 import { Text } from '../../components/ui/text';
 import { Heading } from '../../components/ui/heading';
+import { Badge } from '../../components/ui/badge';
+import { LinkifiedText } from '../../components/ui/linkified-text';
+import { PriorityBadge } from '../../components/PriorityBadge';
+import { refreshTaskViews } from '../../components/QuickAdd/refreshTaskViews';
 import * as Dialog from '../../components/ui/styled/dialog';
 import type { InboxItem } from '../../shared/types/misc';
 import type { BoardWithColumns } from '../../shared/types/board';
 import { Spinner } from '../../components/ui/spinner';
 import { VStack, HStack, Box, Grid } from 'styled-system/jsx';
 import { css } from 'styled-system/css';
+import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
+import { APP_TIMEZONE } from '../../shared/constants';
 import { api } from '../../api/client';
+
+type InboxEntry = InboxItem & {
+  priority?: string | null;
+  deadline?: string | null;
+  labels?: string[];
+  link?: string | null;
+};
+
+const formatDeadline = (deadline: string) => {
+  const date = new Date(deadline);
+  if (Number.isNaN(date.getTime())) return deadline;
+
+  const isAllDay = date.toLocaleTimeString('en-GB', { timeZone: APP_TIMEZONE }) === '00:00:00';
+  return date.toLocaleString(undefined, {
+    timeZone: APP_TIMEZONE,
+    dateStyle: 'medium',
+    ...(isAllDay ? {} : { timeStyle: 'short' })
+  });
+};
 
 const getSourceIcon = (source: string | null) => {
   switch (source) {
@@ -43,12 +77,12 @@ export default function InboxPage() {
   const [selectedColumn, setSelectedColumn] = useState<string>('');
 
   // Fetch inbox items
-  const { data: items, isLoading } = useQuery<InboxItem[]>({
+  const { data: items, isLoading } = useQuery<InboxEntry[]>({
     queryKey: ['inbox', currentSpace],
     queryFn: async () => {
       const { data, error } = await api.api.inbox.get({ query: { space: currentSpace } });
       if (error) throw new Error('Failed to fetch inbox items');
-      return data as unknown as InboxItem[];
+      return data as unknown as InboxEntry[];
     }
   });
 
@@ -62,32 +96,20 @@ export default function InboxPage() {
     }
   });
 
-  // Get all columns from all boards for selection
-  const allColumns =
-    boards?.flatMap((board: BoardWithColumns) =>
-      board.columns.map((col) => ({
-        id: col.id,
-        name: col.name,
-        boardName: board.name
-      }))
-    ) || [];
+  const destinations =
+    boards?.map((board) => ({
+      ...board,
+      columns: sortColumns(board.columns, board.columnOrder)
+    })) ?? [];
 
-  // Convert to task mutation
-  const convertToTask = useMutation({
-    mutationFn: async ({ itemId, columnId }: { itemId: string; columnId: string }) => {
-      const { data, error } = await api.api.inbox.convert.post({ itemId, columnId });
-      if (error) throw new Error('Failed to convert item');
-      return data;
+  const convertToTasks = useMutation({
+    mutationFn: async ({ itemIds, columnId }: { itemIds: string[]; columnId: string }) => {
+      const results = await Promise.all(
+        itemIds.map((itemId) => api.api.inbox.convert.post({ itemId, columnId }))
+      );
+      return results.filter(({ error }) => error).length;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['inbox', currentSpace] });
-      queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
-      toast?.('Item converted to task', { type: 'success' });
-      setSelectedItems(new Set());
-    },
-    onError: () => {
-      toast?.('Failed to convert item', { type: 'error' });
-    }
+    onSettled: () => void refreshTaskViews(queryClient)
   });
 
   // Delete items mutation
@@ -98,7 +120,7 @@ export default function InboxPage() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['inbox', currentSpace] });
+      void refreshTaskViews(queryClient);
       toast?.('Items deleted', { type: 'success' });
       setSelectedItems(new Set());
     },
@@ -110,19 +132,17 @@ export default function InboxPage() {
   const openDestinationModal = (itemId?: string) => {
     const itemsToConvert = itemId ? [itemId] : Array.from(selectedItems);
 
-    if (allColumns.length === 0) {
+    const defaultColumn = destinations.flatMap(
+      (board) => pickCaptureColumn(board.columns) ?? []
+    )[0];
+
+    if (!defaultColumn) {
       toast?.('No boards available. Please create a board first', { type: 'error' });
       return;
     }
 
     setPendingItems(itemsToConvert);
-
-    // Pre-select "To Do" column if available
-    const todoColumn = allColumns.find(
-      (col) => col.name.toLowerCase() === 'to do' || col.name.toLowerCase() === 'todo'
-    );
-    setSelectedColumn(todoColumn?.id || allColumns[0].id);
-
+    setSelectedColumn(defaultColumn.id);
     setShowDestinationModal(true);
   };
 
@@ -132,22 +152,29 @@ export default function InboxPage() {
       return;
     }
 
-    // Find the board ID for navigation
-    const selectedBoardId = boards?.find((board: BoardWithColumns) =>
-      board.columns.some((col) => col.id === selectedColumn)
-    )?.id;
-
-    pendingItems.forEach((itemId) => {
-      convertToTask.mutate({ itemId, columnId: selectedColumn });
-    });
+    const board = destinations.find(({ columns }) =>
+      columns.some((column) => column.id === selectedColumn)
+    );
+    const total = pendingItems.length;
+    const failed = await convertToTasks
+      .mutateAsync({ itemIds: pendingItems, columnId: selectedColumn })
+      .catch(() => total);
 
     setShowDestinationModal(false);
     setPendingItems([]);
+    setSelectedItems(new Set());
 
-    // Navigate to the board
-    if (selectedBoardId) {
-      await navigate(`/board/${selectedBoardId}`);
+    if (failed > 0) {
+      toast?.(`${failed} of ${total} items could not be moved and stay in the inbox`, {
+        type: 'error'
+      });
+      return;
     }
+
+    toast?.(total === 1 ? 'Item converted to task' : `${total} items converted to tasks`, {
+      type: 'success'
+    });
+    if (board) await navigate(`/board/${board.id}`);
   };
 
   const toggleItemSelection = (itemId: string) => {
@@ -231,7 +258,7 @@ export default function InboxPage() {
           </Card.Root>
         ) : (
           <VStack gap="2">
-            {items.map((item: InboxItem) => (
+            {items.map((item) => (
               <HStack
                 key={item.id}
                 onClick={() => toggleItemSelection(item.id)}
@@ -272,9 +299,30 @@ export default function InboxPage() {
                     {item.title}
                   </Text>
                   {item.description && (
-                    <Text color="fg.muted" fontSize="xs">
+                    <LinkifiedText color="fg.muted" fontSize="xs" whiteSpace="pre-wrap">
                       {item.description}
-                    </Text>
+                    </LinkifiedText>
+                  )}
+                  {item.link && (
+                    <LinkifiedText fontSize="xs" wordBreak="break-all">
+                      {item.link}
+                    </LinkifiedText>
+                  )}
+                  {(item.deadline || item.priority || !!item.labels?.length) && (
+                    <HStack gap="2" flexWrap="wrap">
+                      {item.deadline && (
+                        <Badge size="sm" variant="outline">
+                          <Calendar width="12" height="12" />
+                          {formatDeadline(item.deadline)}
+                        </Badge>
+                      )}
+                      {item.priority && <PriorityBadge priority={item.priority} />}
+                      {item.labels?.map((label) => (
+                        <Badge key={label} size="sm" variant="subtle">
+                          {label}
+                        </Badge>
+                      ))}
+                    </HStack>
                   )}
                   <Text color="fg.subtle" fontSize="xs">
                     {new Date(item.createdAt).toLocaleDateString()} • {item.source}
@@ -338,7 +386,7 @@ export default function InboxPage() {
               </VStack>
 
               <VStack gap="4" alignItems="stretch">
-                {boards?.map((board: BoardWithColumns) => (
+                {destinations.map((board) => (
                   <Box key={board.id}>
                     <Text mb="3" color="fg.muted" fontSize="sm" fontWeight="semibold">
                       {board.name}
@@ -364,7 +412,11 @@ export default function InboxPage() {
                 <Dialog.CloseTrigger asChild>
                   <Button variant="outline">Cancel</Button>
                 </Dialog.CloseTrigger>
-                <Button onClick={() => void handleConfirmConvert()} variant="solid">
+                <Button
+                  onClick={() => void handleConfirmConvert()}
+                  variant="solid"
+                  disabled={convertToTasks.isPending}
+                >
                   Move {pendingItems.length === 1 ? 'Item' : 'Items'}
                 </Button>
               </HStack>

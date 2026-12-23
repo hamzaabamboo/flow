@@ -11,6 +11,7 @@ import { ExtractTablesWithRelations } from 'drizzle-orm';
 import * as schema from '../../../../drizzle/schema';
 import { inboxRoutes } from '../inbox';
 import { db } from '../../db';
+import { wsManager } from '../../websocket';
 
 // Define Mock DB Chain Helper
 const createMockQueryBuilder = (resolvedValue: unknown) => {
@@ -20,6 +21,7 @@ const createMockQueryBuilder = (resolvedValue: unknown) => {
     orderBy: () => builder,
     limit: () => builder,
     leftJoin: () => builder,
+    innerJoin: () => builder,
     groupBy: () => builder,
     insert: () => builder,
     values: () => builder,
@@ -69,7 +71,15 @@ vi.mock('../../auth/withAuth', async () => {
 // Mock WebSocket
 vi.mock('../../websocket', () => ({
   wsManager: {
-    broadcastToUser: vi.fn()
+    broadcastToUser: vi.fn(),
+    broadcastTaskUpdate: vi.fn()
+  }
+}));
+
+const mockSyncReminders = vi.hoisted(() => vi.fn());
+vi.mock('../../services/reminder-sync', () => ({
+  ReminderSyncService: class {
+    syncReminders = mockSyncReminders;
   }
 }));
 
@@ -85,6 +95,7 @@ describe('Inbox Routes', () => {
 
   beforeEach(() => {
     vi.resetAllMocks();
+    mockSyncReminders.mockResolvedValue(undefined);
 
     // Setup chainable mocks on the imported db object
     vi.mocked(db.insert).mockReturnThis();
@@ -119,7 +130,96 @@ describe('Inbox Routes', () => {
     });
   });
 
+  describe('captured details', () => {
+    const storedDetails = {
+      description: 'With hotfix',
+      priority: 'high',
+      deadline: '2026-12-28T15:00:00+09:00',
+      labels: ['deploy'],
+      link: 'https://example.com'
+    };
+
+    it('should list stored details as fields instead of raw JSON', async () => {
+      vi.mocked(db.select).mockReturnValue(
+        createMockQueryBuilder([
+          { id: 'i1', title: 'Deploy', description: JSON.stringify(storedDetails), space: 'work' }
+        ])
+      );
+
+      const response = await app.handle(new Request('http://localhost/inbox?space=work'));
+      const [item] = await response.json();
+
+      expect(item).toMatchObject({ title: 'Deploy', ...storedDetails });
+    });
+
+    it('should keep the details when an item becomes a task', async () => {
+      const values = vi.fn().mockReturnThis();
+      const item = {
+        id: 'i1',
+        title: 'Deploy',
+        description: JSON.stringify(storedDetails),
+        space: 'work'
+      };
+      const task = { id: 't1', columnId: 'c1', title: 'Deploy', userId: mockUser.id };
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([{ boardId: 'b1' }]));
+      vi.mocked(db.transaction).mockImplementation(
+        async (cb: (tx: DBTransaction) => Promise<unknown>) =>
+          cb({
+            update: () => createMockQueryBuilder([item]),
+            insert: () => ({ values, returning: vi.fn().mockResolvedValue([task]) })
+          } as unknown as DBTransaction)
+      );
+
+      const response = await app.handle(
+        new Request('http://localhost/inbox/convert', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ itemId: 'i1', columnId: 'c1' })
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(values).toHaveBeenCalledWith({
+        columnId: 'c1',
+        title: 'Deploy',
+        userId: mockUser.id,
+        description: 'With hotfix',
+        priority: 'high',
+        dueDate: new Date('2026-12-28T06:00:00Z'),
+        labels: ['deploy'],
+        metadata: { link: 'https://example.com' }
+      });
+      expect(mockSyncReminders).toHaveBeenCalledWith(expect.objectContaining({ taskId: 't1' }));
+      expect(wsManager.broadcastTaskUpdate).toHaveBeenCalledWith('t1', 'c1', 'created');
+    });
+  });
+
   describe('POST /inbox', () => {
+    it('should accept content longer than a title', async () => {
+      const values = vi.fn().mockReturnThis();
+      vi.mocked(db.insert).mockReturnValue({
+        values,
+        returning: vi.fn().mockResolvedValue([{ id: 'i3' }])
+      } as unknown as ReturnType<typeof db.insert>);
+      const content = `Meeting notes\n${'x'.repeat(1500)}`;
+
+      const response = await app.handle(
+        new Request('http://localhost/inbox', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ content, space: 'personal' })
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect(values).toHaveBeenCalledWith({
+        userId: mockUser.id,
+        space: 'personal',
+        title: 'Meeting notes',
+        description: content
+      });
+    });
+
     it('should create an inbox item', async () => {
       const newItem = { content: 'New Item', space: 'work' };
       const createdItem = { id: 'i2', title: 'New Item', space: 'work' };
@@ -141,61 +241,53 @@ describe('Inbox Routes', () => {
   });
 
   describe('POST /inbox/convert', () => {
-    it('should convert item to task', async () => {
-      const convertBody = { itemId: 'i1', columnId: 'c1' };
-      const mockItem = { id: 'i1', title: 'Inbox 1', space: 'work' };
-      const createdTask = { id: 't1', title: 'Inbox 1' };
-
-      vi.mocked(db.transaction).mockImplementation(
-        async (cb: (tx: DBTransaction) => Promise<unknown>) => {
-          const tx = {
-            select: vi.fn().mockReturnValue(createMockQueryBuilder([mockItem])),
-            from: vi.fn().mockReturnThis(),
-            where: vi.fn().mockReturnThis(),
-            insert: vi.fn().mockReturnThis(),
-            values: vi.fn().mockReturnThis(),
-            returning: vi.fn().mockResolvedValue([createdTask]),
-            update: vi.fn().mockReturnThis(),
-            set: vi.fn().mockReturnThis()
-          };
-          return cb(tx as unknown as DBTransaction);
-        }
-      );
-
-      const response = await app.handle(
+    const convert = (body: { itemId: string; columnId: string }) =>
+      app.handle(
         new Request('http://localhost/inbox/convert', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(convertBody)
+          body: JSON.stringify(body)
         })
       );
+
+    const mockTransaction = (item: unknown) => {
+      const insert = vi.fn(() => createMockQueryBuilder([{ id: 't1', title: 'Inbox 1' }]));
+      vi.mocked(db.transaction).mockImplementation(
+        async (cb: (tx: DBTransaction) => Promise<unknown>) =>
+          cb({
+            update: () => createMockQueryBuilder(item ? [item] : []),
+            insert
+          } as unknown as DBTransaction)
+      );
+      return insert;
+    };
+
+    it('should convert item to task', async () => {
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([{ boardId: 'b1' }]));
+      mockTransaction({ id: 'i1', title: 'Inbox 1', description: null, space: 'work' });
+
+      const response = await convert({ itemId: 'i1', columnId: 'c1' });
 
       const data = await response.json();
       expect(response.status).toBe(200);
       expect(data.data.id).toBe('t1');
     });
 
-    it('should return error if item not found during conversion', async () => {
-      vi.mocked(db.transaction).mockImplementation(
-        async (cb: (tx: DBTransaction) => Promise<unknown>) => {
-          const tx = {
-            select: vi.fn().mockReturnValue(createMockQueryBuilder([])),
-            from: vi.fn().mockReturnThis(),
-            where: vi.fn().mockReturnThis()
-          };
-          return cb(tx as unknown as DBTransaction);
-        }
-      );
+    it('should return 404 for a missing or already converted item', async () => {
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([{ boardId: 'b1' }]));
+      const insert = mockTransaction(null);
 
-      const res = await app.handle(
-        new Request('http://localhost/inbox/convert', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ itemId: 'bad', columnId: 'c1' })
-        })
-      );
+      const response = await convert({ itemId: 'bad', columnId: 'c1' });
 
-      expect(res.status).toBe(500);
+      expect(response.status).toBe(404);
+      expect(insert).not.toHaveBeenCalled();
+    });
+
+    it("should refuse a column on someone else's board", async () => {
+      const response = await convert({ itemId: 'i1', columnId: 'foreign' });
+
+      expect(response.status).toBe(404);
+      expect(db.transaction).not.toHaveBeenCalled();
     });
   });
 
