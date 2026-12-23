@@ -23,7 +23,7 @@ import { Heading } from '../../components/ui/heading';
 import { Badge } from '../../components/ui/badge';
 import { LinkifiedText } from '../../components/ui/linkified-text';
 import { PriorityBadge } from '../../components/PriorityBadge';
-import { refreshTaskViews } from '../../components/QuickAdd/refreshTaskViews';
+import { refreshAfterCapture } from '../../components/QuickAdd/refreshAfterCapture';
 import * as Dialog from '../../components/ui/styled/dialog';
 import type { InboxItem } from '../../shared/types/misc';
 import type { BoardWithColumns } from '../../shared/types/board';
@@ -109,7 +109,7 @@ export default function InboxPage() {
       );
       return results.filter(({ error }) => error).length;
     },
-    onSettled: () => void refreshTaskViews(queryClient)
+    onSettled: () => void refreshAfterCapture(queryClient)
   });
 
   // Delete items mutation
@@ -120,7 +120,7 @@ export default function InboxPage() {
       return data;
     },
     onSuccess: () => {
-      void refreshTaskViews(queryClient);
+      void refreshAfterCapture(queryClient);
       toast?.('Items deleted', { type: 'success' });
       setSelectedItems(new Set());
     },

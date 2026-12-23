@@ -8,7 +8,7 @@ import { useSpace } from '../../contexts/SpaceContext';
 import { useToaster } from '../../contexts/ToasterContext';
 import type { BoardWithColumns } from '../../shared/types';
 import { api } from '../../api/client';
-import { refreshTaskViews } from '../QuickAdd/refreshTaskViews';
+import { refreshAfterCapture } from '../QuickAdd/refreshAfterCapture';
 import { Input } from '../ui/input';
 import { IconButton } from '../ui/icon-button';
 import { Text } from '../ui/text';
@@ -162,7 +162,7 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
       });
 
       history.remember(sessionCommands.join(' → '));
-      void refreshTaskViews(queryClient);
+      void refreshAfterCapture(queryClient);
       void queryClient.invalidateQueries({ queryKey: ['pomodoro'] });
       reset();
 

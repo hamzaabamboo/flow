@@ -45,7 +45,7 @@ vi.mock('../Board/TaskDialog', () => ({
           <input type="hidden" name="subtasks" defaultValue="[]" />
           <input type="hidden" name="recurringPattern" defaultValue="" />
           <input type="hidden" name="recurringEndDate" defaultValue="" />
-          <input type="hidden" name="createReminder" defaultValue="true" />
+          <input type="hidden" name="reminderMinutesBefore" defaultValue="60" />
           <button type="submit">Submit Task</button>
         </form>
       </div>
@@ -256,15 +256,16 @@ describe('QuickAddDialog', () => {
       await waitFor(() =>
         expect(mockTaskPost).toHaveBeenCalledWith({
           title: 'Check docs',
-          description: undefined,
+          description: '',
           dueDate: '2026-12-28T15:00:00+09:00',
           priority: 'medium',
           labels: ['docs', 'review'],
           subtasks: [],
           columnId: 'col-1',
+          space: 'work',
           reminderMinutesBefore: 60,
-          recurringPattern: undefined,
-          recurringEndDate: undefined,
+          recurringPattern: null,
+          recurringEndDate: null,
           link: 'https://example.com'
         })
       );

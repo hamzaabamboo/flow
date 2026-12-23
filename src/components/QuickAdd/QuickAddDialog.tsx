@@ -11,11 +11,12 @@ import { Button } from '../ui/button';
 import { Spinner } from '../ui/spinner';
 import { Dialog } from '../ui/dialog';
 import { TaskDialog } from '../Board/TaskDialog';
+import { readTaskForm } from '../Board/taskForm';
 import { HStack, VStack, Box } from 'styled-system/jsx';
 import type { Task } from '../../shared/types';
 import { jstToUtc, nowInJst } from '../../shared/utils/timezone';
 import { api } from '../../api/client';
-import { refreshTaskViews } from './refreshTaskViews';
+import { refreshAfterCapture } from './refreshAfterCapture';
 
 interface QuickAddDialogProps {
   open: boolean;
@@ -106,27 +107,13 @@ export function QuickAddDialog({ open, onOpenChange }: QuickAddDialogProps) {
     if (isSubmitting.current) return;
     isSubmitting.current = true;
 
-    const formData = new FormData(e.currentTarget);
-    const field = (name: string) => (formData.get(name) as string | null) || undefined;
-
     try {
-      const { error } = await api.api.tasks.post({
-        title: formData.get('title') as string,
-        description: field('description'),
-        dueDate: field('dueDate'),
-        priority: field('priority'),
-        labels: JSON.parse(field('labels') ?? '[]'),
-        subtasks: JSON.parse(field('subtasks') ?? '[]'),
-        columnId: field('columnId'),
-        reminderMinutesBefore: field('createReminder') === 'true' ? 60 : undefined,
-        recurringPattern: field('recurringPattern'),
-        recurringEndDate: field('recurringEndDate'),
-        link: field('link')
-      });
+      const values = readTaskForm(e.currentTarget);
+      const { error } = await api.api.tasks.post({ ...values, space: currentSpace });
       if (error) throw new Error('Task creation failed');
 
       toast?.('Task created successfully!', { type: 'success' });
-      void refreshTaskViews(queryClient);
+      void refreshAfterCapture(queryClient);
       setShowTaskDialog(false);
       setDraft(null);
     } catch (error) {
