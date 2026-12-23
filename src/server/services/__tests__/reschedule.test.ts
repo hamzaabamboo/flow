@@ -2,9 +2,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { taskCompletions, taskRecurrenceExceptions, tasks } from '../../../../drizzle/schema';
 import type { Database } from '../../db';
 
-const { syncReminders, announceTaskChange } = vi.hoisted(() => ({
+const { syncReminders, announceTaskChange, touchTask } = vi.hoisted(() => ({
   syncReminders: vi.fn(),
-  announceTaskChange: vi.fn()
+  announceTaskChange: vi.fn(),
+  touchTask: vi.fn()
 }));
 
 vi.mock('../reminder-sync', () => ({
@@ -12,7 +13,7 @@ vi.mock('../reminder-sync', () => ({
     syncReminders = syncReminders;
   }
 }));
-vi.mock('../../utils/task-activity', () => ({ announceTaskChange }));
+vi.mock('../../utils/task-activity', () => ({ announceTaskChange, touchTask }));
 vi.mock('../../utils/ical-parser', () => ({}));
 
 import { rescheduleItems } from '../reschedule';
@@ -105,6 +106,7 @@ describe('rescheduleItems', () => {
       false
     );
     expect(taskUpdates).toEqual([]);
+    expect(touchTask).toHaveBeenCalledWith(db, 'trash');
     expect(saved(exceptions)).toEqual([
       { instanceDate: '2026-12-21', kind: 'move', movedTo: dueDate }
     ]);

@@ -94,12 +94,14 @@ export const oidcAuth = new Elysia()
       }
 
       const pendingLogin = await jwt.verify(cookie.oidc_login.value as string | undefined);
-      cookie.oidc_login.remove();
 
+      // Signing in from a second tab replaces the cookie, so the first tab starts again
       if (!pendingLogin || pendingLogin.state !== state) {
-        set.status = 400;
-        return { error: 'Invalid state' };
+        set.status = 302;
+        set.headers['Location'] = '/login';
+        return;
       }
+      cookie.oidc_login.remove();
 
       try {
         // Exchange code for tokens

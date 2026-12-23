@@ -5,6 +5,7 @@ const DAY_SECONDS = 60 * 60 * 24;
 
 const readableOffline = (cacheName: string, maxEntries: number) => ({
   cacheName,
+  networkTimeoutSeconds: 10,
   expiration: { maxEntries, maxAgeSeconds: DAY_SECONDS },
   cacheableResponse: { statuses: [200] }
 });

@@ -164,6 +164,20 @@ describe('fetchAndParseIcal', () => {
     expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
+  it('refuses a calendar that is too large to hold in memory', async () => {
+    const megabyte = new Uint8Array(1024 * 1024);
+    let sent = 0;
+    const endless = new ReadableStream({
+      pull: (controller) => {
+        sent += 1;
+        controller.enqueue(megabyte);
+      }
+    });
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(endless)));
+    await expect(fetchAndParseIcal('https://example.test/endless.ics')).rejects.toThrow('10 MB');
+    expect(sent).toBeLessThan(14);
+  });
+
   it('accepts a webcal link', async () => {
     const fetchMock = vi.fn().mockResolvedValue(respond());
     vi.stubGlobal('fetch', fetchMock);

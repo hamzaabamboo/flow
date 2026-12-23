@@ -25,7 +25,7 @@ import {
   withCompletionState,
   withSubtasks
 } from '../services/task-list';
-import { announceTaskChange } from '../utils/task-activity';
+import { announceTaskChange, touchTask } from '../utils/task-activity';
 import { badRequest, HTTPError } from '../utils/errors';
 import { verifyColumnOwnership, verifyTaskOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
@@ -173,7 +173,12 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return created;
       });
 
-      await syncTaskReminders(db, newTask);
+      try {
+        await syncTaskReminders(db, newTask);
+      } catch (error) {
+        // The task is saved and the hourly job plans it again. A 500 would make clients create it twice
+        logger.error(error, `Reminders of new task ${newTask.id} were not planned`);
+      }
       announceTaskChange(user.id, newTask.id, 'created', newTask.columnId);
 
       return {
@@ -522,6 +527,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         body
       );
 
+      await touchTask(db, currentTask.id);
       announceTaskChange(user.id, currentTask.id, 'updated', currentTask.columnId);
       return result;
     },

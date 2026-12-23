@@ -61,8 +61,21 @@ describe('HamAuth sign-in', () => {
     const { state } = await startLogin('/');
     const other = await startLogin('/');
 
-    expect((await send(`/api/auth/callback?code=c&state=${state}`)).status).toBe(400);
-    expect((await send(`/api/auth/callback?code=c&state=${state}`, other.cookie)).status).toBe(400);
+    const responses = await Promise.all(
+      [undefined, other.cookie].map((cookie) =>
+        send(`/api/auth/callback?code=c&state=${state}`, cookie)
+      )
+    );
+    expect(
+      responses.map(({ status, headers }) => [
+        status,
+        headers.get('location'),
+        headers.get('set-cookie')
+      ])
+    ).toEqual([
+      [302, '/login', null],
+      [302, '/login', null]
+    ]);
     expect(resolveHamAuthUser).not.toHaveBeenCalled();
   });
 

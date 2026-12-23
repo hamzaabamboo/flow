@@ -351,6 +351,25 @@ describe('Task Routes', () => {
       });
     });
 
+    it('should answer with the new task even when its reminders could not be planned', async () => {
+      syncReminders.mockRejectedValueOnce(new Error('database'));
+      vi.mocked(db.insert).mockReturnValue({
+        values: vi.fn().mockReturnThis(),
+        returning: vi.fn().mockResolvedValue([{ id: 'saved', columnId: 'col-1', title: 'Once' }])
+      } as unknown as ReturnType<PostgresJsDatabase['insert']>);
+
+      const response = await app.handle(
+        new Request('http://localhost/tasks', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: 'Once', columnId: 'col-1' })
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).id).toBe('saved');
+    });
+
     it('should put a task without a column on the first open column of the space', async () => {
       const mockInsertChain = {
         values: vi.fn().mockReturnThis(),
@@ -628,7 +647,7 @@ describe('Task Routes', () => {
       expect(data.recurring).toBe(true);
       expect(data.instanceDate).toBe('2024-01-01');
       expect(db.insert).toHaveBeenCalled();
-      expect(db.update).not.toHaveBeenCalled();
+      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.tasks]]);
     });
 
     it('should complete non-recurring task by moving it to semantic done column', async () => {

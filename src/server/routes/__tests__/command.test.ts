@@ -439,7 +439,9 @@ describe('Command Routes', () => {
         completedDate: '2026-12-23',
         userId: 'user-1'
       });
-      expect(db.update).not.toHaveBeenCalled();
+      expect(vi.mocked(db.update).mock.results[0].value.set).toHaveBeenCalledWith({
+        updatedAt: expect.any(Date)
+      });
     });
 
     it('should say so when the board has no Done column', async () => {

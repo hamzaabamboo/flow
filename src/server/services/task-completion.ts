@@ -2,6 +2,7 @@ import { eq } from 'drizzle-orm';
 import { columns, tasks } from '../../../drizzle/schema';
 import type { Database } from '../db';
 import { conflict } from '../utils/errors';
+import { touchTask } from '../utils/task-activity';
 import { normalizeCompletionDate } from '../utils/task-dates';
 import { isColumnDone, resolveCompletionColumnId } from '../utils/taskCompletion';
 import { ReminderSyncService } from './reminder-sync';
@@ -46,6 +47,7 @@ export async function completeTask(
   if (task.recurringPattern) {
     const date = normalizeCompletionDate(instanceDate);
     await setInstanceCompletion(db, task, date, completed);
+    await touchTask(db, task.id);
     return { task, instanceDate: date };
   }
 
