@@ -21,7 +21,7 @@ export const webhookRoutes = new Elysia({ prefix: '/webhook' })
           .digest('hex');
 
         if (signature !== expectedSignature) {
-          logger.warn({ signature, expectedSignature }, 'Invalid HamBot webhook signature');
+          logger.warn('Invalid HamBot webhook signature');
           set.status = 401;
           return { error: 'Invalid signature' };
         }
