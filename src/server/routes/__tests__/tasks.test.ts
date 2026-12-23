@@ -665,10 +665,65 @@ describe('Task Routes', () => {
     });
   });
 
+  describe('GET /tasks with limit', () => {
+    const rows = [1, 2, 3].map((count) => ({
+      id: `6f1c1f5e-0d6b-4a52-9f0e-2f5c5b1f7a1${count}`,
+      title: `Task ${count}`,
+      metadata: {},
+      columnName: count === 2 ? 'Done' : 'To Do',
+      updatedAt: new Date(`2026-12-24T00:00:0${count}Z`)
+    }));
+
+    const list = async (query: string) => {
+      vi.mocked(db.select)
+        .mockReturnValueOnce(createMockQueryBuilder(rows))
+        .mockReturnValueOnce(createMockQueryBuilder([]));
+      const response = await app.handle(new Request(`http://localhost/tasks${query}`));
+      return { status: response.status, body: await response.json().catch(() => null) };
+    };
+
+    it('should stay a plain list without limit', async () => {
+      const { body } = await list('?updatedSince=2026-12-24T00:00:00Z');
+
+      expect(body.map(({ title }: { title: string }) => title)).toEqual([
+        'Task 1',
+        'Task 2',
+        'Task 3'
+      ]);
+    });
+
+    it('should return a page and a cursor while more tasks follow', async () => {
+      const { body } = await list('?limit=2');
+
+      expect(body.tasks).toHaveLength(2);
+      expect(Buffer.from(body.nextCursor, 'base64url').toString()).toBe(
+        `2026-12-24T00:00:02.000Z|${rows[1].id}`
+      );
+      expect((await list('?limit=3')).body.nextCursor).toBeNull();
+    });
+
+    it('should keep the cursor when the completed filter shortens the page', async () => {
+      const { body } = await list('?limit=2&completed=false');
+
+      expect(body.tasks).toHaveLength(1);
+      expect(body.nextCursor).not.toBeNull();
+    });
+
+    it.each(['?limit=0', '?limit=201', '?limit=1.5', '?limit=many'])(
+      'should refuse %s',
+      async (query) => {
+        expect((await list(query)).status).toBe(422);
+      }
+    );
+  });
+
   describe('POST /tasks/bulk-complete', () => {
+    const ownId = '6f1c1f5e-0d6b-4a52-9f0e-2f5c5b1f7a10';
+    const foreignId = '7a2d2a6f-1e7c-4b63-8a1f-3a6d6c2a8b21';
+
     it('should bulk complete tasks', async () => {
-      const taskIds = ['task-1'];
-      const mockTask = { id: 'task-1', columnId: 'col-1', userId: mockUser.id };
+      const taskIds = [ownId, ownId];
+      const mockTask = { id: ownId, columnId: 'col-1', userId: mockUser.id };
       const mockColumn = { id: 'col-1', boardId: 'board-1', name: 'To Do' };
       const doneColumn = { id: 'col-done', boardId: 'board-1', name: 'Done' };
 
@@ -691,13 +746,14 @@ describe('Task Routes', () => {
       expect(response.status).toBe(200);
       expect(data.success).toBe(true);
       expect(data.updated).toHaveLength(1);
+      expect(data.failed).toEqual([]);
       expect(syncReminders).toHaveBeenCalledWith(
         expect.objectContaining({ taskId: 'task-updated' })
       );
     });
 
-    it('should not count a task whose board has no Done column', async () => {
-      const mockTask = { id: 'task-1', columnId: 'col-1', userId: mockUser.id };
+    it('should say why a task was not completed', async () => {
+      const mockTask = { id: ownId, columnId: 'col-1', userId: mockUser.id };
       const mockColumn = { id: 'col-1', boardId: 'board-1', name: 'Ideas' };
 
       vi.mocked(db.select)
@@ -709,11 +765,17 @@ describe('Task Routes', () => {
         new Request('http://localhost/tasks/bulk-complete', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ taskIds: ['task-1'] })
+          body: JSON.stringify({ taskIds: [ownId, foreignId, 'not-an-id'] })
         })
       );
 
-      expect((await response.json()).updated).toEqual([]);
+      const { updated, failed } = await response.json();
+      expect(updated).toEqual([]);
+      expect(failed).toEqual([
+        { id: foreignId, error: 'Task not found' },
+        { id: 'not-an-id', error: 'Task not found' },
+        { id: ownId, error: expect.stringContaining('Done') }
+      ]);
       expect(db.update).not.toHaveBeenCalled();
     });
   });

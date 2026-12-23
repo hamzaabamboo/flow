@@ -1,5 +1,5 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, or, sql, ilike, desc, asc, gte, inArray, lte, ne } from 'drizzle-orm';
+import { eq, and, desc, asc, inArray, ne } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import {
   boards,
@@ -17,52 +17,20 @@ import {
   findCompletionColumnId,
   syncTaskReminders
 } from '../services/task-completion';
+import { changeInstance, setInstanceCompletion, splitSeries } from '../services/task-recurrence';
 import {
-  changeInstance,
-  setInstanceCompletion,
-  splitSeries,
-  withNextOccurrence
-} from '../services/task-recurrence';
+  listTasks,
+  taskFields,
+  taskListQuery,
+  withCompletionState,
+  withSubtasks
+} from '../services/task-list';
 import { announceTaskChange } from '../utils/board-activity';
-import { badRequest } from '../utils/errors';
+import { badRequest, HTTPError } from '../utils/errors';
 import { verifyColumnOwnership, verifyTaskOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
-import { getTaskCompletionState } from '../utils/taskCompletion';
+import { isUuid } from '../utils/task-page';
 import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
-
-function withCompletionState<T extends { columnName?: string | null; completed?: boolean | null }>(
-  task: T
-) {
-  const completed = getTaskCompletionState(task);
-  return {
-    ...task,
-    completed,
-    completionState: completed ? 'completed' : 'active'
-  };
-}
-
-const taskFields = {
-  id: tasks.id,
-  title: tasks.title,
-  description: tasks.description,
-  dueDate: tasks.dueDate,
-  priority: tasks.priority,
-  columnId: tasks.columnId,
-  labels: tasks.labels,
-  recurringPattern: tasks.recurringPattern,
-  recurringEndDate: tasks.recurringEndDate,
-  parentTaskId: tasks.parentTaskId,
-  reminderMinutesBefore: tasks.reminderMinutesBefore,
-  noteId: tasks.noteId,
-  metadata: tasks.metadata,
-  completedAt: tasks.completedAt,
-  createdAt: tasks.createdAt,
-  updatedAt: tasks.updatedAt,
-  columnName: columns.name,
-  boardName: boards.name,
-  boardId: boards.id,
-  boardSpace: boards.space
-};
 
 const subtasksSchema = t.Array(
   t.Object({
@@ -84,27 +52,6 @@ const toSubtaskRows = (taskId: string, items: typeof subtasksSchema.static) =>
     completed: item.completed ?? false,
     order: item.order ?? index
   }));
-
-async function withSubtasks<T extends { id: string }>(db: Database, rows: T[]) {
-  const found = rows.length
-    ? await db
-        .select()
-        .from(subtasks)
-        .where(
-          inArray(
-            subtasks.taskId,
-            rows.map((row) => row.id)
-          )
-        )
-        .orderBy(asc(subtasks.order))
-    : [];
-
-  const byTask = new Map<string, typeof found>();
-  for (const subtask of found) {
-    byTask.set(subtask.taskId, [...(byTask.get(subtask.taskId) ?? []), subtask]);
-  }
-  return rows.map((row) => ({ ...row, subtasks: byTask.get(row.id) ?? [] }));
-}
 
 async function findDefaultColumnId(db: Database, userId: string, space?: 'work' | 'personal') {
   const [board] = await db
@@ -133,112 +80,7 @@ async function findDefaultColumnId(db: Database, userId: string, space?: 'work' 
 
 export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   .use(withAuth())
-  .get(
-    '/',
-    async ({ query, db, user }) => {
-      // Build where conditions
-      const conditions = [eq(tasks.userId, user.id)];
-
-      // Space filter
-      if (query.space && query.space !== 'all') {
-        conditions.push(eq(boards.space, query.space as 'work' | 'personal'));
-      }
-
-      if (query.boardId) {
-        conditions.push(eq(boards.id, query.boardId));
-      }
-
-      // Search filter
-      if (query.search) {
-        conditions.push(
-          or(
-            ilike(tasks.title, `%${query.search}%`),
-            ilike(tasks.description, `%${query.search}%`)
-          )!
-        );
-      }
-
-      // Priority filter
-      if (query.priority) {
-        conditions.push(eq(tasks.priority, query.priority));
-      }
-
-      // Label filter
-      if (query.label) {
-        conditions.push(sql`${tasks.labels}::jsonb @> ${JSON.stringify([query.label])}::jsonb`);
-      }
-
-      // Due date filter
-      if (query.dueBefore) {
-        conditions.push(lte(tasks.dueDate, new Date(query.dueBefore)));
-      }
-      if (query.dueAfter) {
-        conditions.push(gte(tasks.dueDate, new Date(query.dueAfter)));
-      }
-
-      // Build order by
-      let orderByClause;
-      switch (query.sortBy) {
-        case 'priority':
-          orderByClause = [
-            sql`CASE
-              WHEN ${tasks.priority} = 'urgent' THEN 1
-              WHEN ${tasks.priority} = 'high' THEN 2
-              WHEN ${tasks.priority} = 'medium' THEN 3
-              WHEN ${tasks.priority} = 'low' THEN 4
-              ELSE 5
-            END`,
-            tasks.createdAt
-          ];
-          break;
-        case 'dueDate':
-          orderByClause = [tasks.dueDate, tasks.createdAt];
-          break;
-        case 'createdAt':
-          orderByClause =
-            query.sortOrder === 'asc' ? [asc(tasks.createdAt)] : [desc(tasks.createdAt)];
-          break;
-        case 'updatedAt':
-        default:
-          orderByClause =
-            query.sortOrder === 'asc' ? [asc(tasks.updatedAt)] : [desc(tasks.updatedAt)];
-          break;
-      }
-
-      const rows = await db
-        .select(taskFields)
-        .from(tasks)
-        .leftJoin(columns, eq(tasks.columnId, columns.id))
-        .leftJoin(boards, eq(columns.boardId, boards.id))
-        .where(and(...conditions))
-        .orderBy(...orderByClause);
-
-      const userTasks = (await withSubtasks(db, await withNextOccurrence(db, rows))).map((task) =>
-        withCompletionState({ ...task, link: task.metadata?.link })
-      );
-
-      if (query.completed === 'true' || query.completed === 'false') {
-        const completed = query.completed === 'true';
-        return userTasks.filter((task) => task.completed === completed);
-      }
-
-      return userTasks;
-    },
-    {
-      query: t.Object({
-        space: t.Optional(t.String()),
-        boardId: t.Optional(t.String()),
-        search: t.Optional(t.String()),
-        priority: t.Optional(t.String()),
-        label: t.Optional(t.String()),
-        dueBefore: t.Optional(t.String()),
-        dueAfter: t.Optional(t.String()),
-        completed: t.Optional(t.String()),
-        sortBy: t.Optional(t.String()),
-        sortOrder: t.Optional(t.String())
-      })
-    }
-  )
+  .get('/', ({ query, db, user }) => listTasks(db, user.id, query), { query: taskListQuery })
   .get(
     '/column/:id',
     async ({ params, db, user }) => {
@@ -551,17 +393,18 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   .post(
     '/bulk-complete',
     async ({ body, db, user }) => {
-      const { taskIds, completed = true } = body;
+      const { completed = true } = body;
+      const taskIds = [...new Set(body.taskIds)];
       const instanceDate = body.instanceDate && normalizeCompletionDate(body.instanceDate);
 
       if (taskIds.length === 0) {
-        return { success: false, message: 'No task IDs provided', updated: [] };
+        return { success: false, message: 'No task IDs provided', updated: [], failed: [] };
       }
 
       const ownTasks = await db
         .select()
         .from(tasks)
-        .where(and(inArray(tasks.id, taskIds), eq(tasks.userId, user.id)));
+        .where(and(inArray(tasks.id, taskIds.filter(isUuid)), eq(tasks.userId, user.id)));
 
       const results = await Promise.allSettled(
         ownTasks.map((task) => completeTask(db, task, completed, instanceDate))
@@ -572,6 +415,17 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         logger.warn({ taskId: ownTasks[index].id, error: result.reason }, 'Task not completed');
         return [];
       });
+
+      const ownIds = new Set(ownTasks.map((task) => task.id));
+      const failed = [
+        ...taskIds.filter((id) => !ownIds.has(id)).map((id) => ({ id, error: 'Task not found' })),
+        ...results.flatMap((result, index) => {
+          if (result.status === 'fulfilled') return [];
+          const known = result.reason instanceof HTTPError;
+          const error = known ? result.reason.message : 'Task could not be updated';
+          return [{ id: ownTasks[index].id, error }];
+        })
+      ];
 
       if (updated.length > 0) {
         await announceTaskChange(
@@ -586,7 +440,8 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       return {
         success: true,
         message: `Successfully updated ${updated.length} of ${taskIds.length} tasks`,
-        updated: updated.map(({ id, title, columnId }) => ({ id, title, columnId }))
+        updated: updated.map(({ id, title, columnId }) => ({ id, title, columnId })),
+        failed
       };
     },
     {
