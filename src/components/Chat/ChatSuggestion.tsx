@@ -67,7 +67,6 @@ export function ChatSuggestion({ suggestion, status, space, onSettle }: ChatSugg
               onClick={() => void confirm()}
               disabled={isSaving}
               h={{ base: '11', lg: '9' }}
-              color="colorPalette.text"
             >
               <Check width="16" height="16" />
               Confirm
