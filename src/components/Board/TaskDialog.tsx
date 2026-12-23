@@ -3,6 +3,7 @@ import { X, Save, Plus, Calendar, Bell, XCircle } from 'lucide-react';
 import { Portal } from '@ark-ui/react/portal';
 import { useQuery } from '@tanstack/react-query';
 import type { Task, Column, SimpleSubtask } from '../../shared/types';
+import { pickCaptureColumn } from '../../shared/utils/captureColumn';
 import { toJstDateKey } from '../../shared/utils/timezone';
 import { useSpace } from '../../contexts/SpaceContext';
 import { Button } from '../ui/button';
@@ -62,12 +63,12 @@ export function TaskDialog({
   });
 
   const savedColumnId = task?.columnId || defaultColumnId;
-  const savedBoard = savedColumnId
-    ? boards.find((board) => board.columns.some((column) => column.id === savedColumnId))
-    : boards[0];
+  const savedBoard = boards.find((board) =>
+    board.columns.some((column) => column.id === savedColumnId)
+  );
   const boardId = chosenLocation?.boardId ?? savedBoard?.id ?? '';
   const boardColumns = columns ?? boards.find((board) => board.id === boardId)?.columns ?? [];
-  const columnId = chosenLocation?.columnId ?? savedColumnId ?? boardColumns[0]?.id ?? '';
+  const columnId = chosenLocation?.columnId ?? savedColumnId ?? '';
 
   const savedReminder = task?.reminderMinutesBefore;
   const customReminder = savedReminder && savedReminder !== HOUR_BEFORE ? savedReminder : '';
@@ -93,6 +94,16 @@ export function TaskDialog({
       !!(source?.labels?.length || source?.subtasks?.length || source?.recurringPattern)
     );
   }, [open, task]);
+
+  useEffect(() => {
+    const [latestBoard] = boards;
+    if (!open || !latestBoard || savedColumnId || chosenLocation) return;
+
+    setChosenLocation({
+      boardId: latestBoard.id,
+      columnId: pickCaptureColumn(latestBoard.columns)?.id ?? ''
+    });
+  }, [open, boards, savedColumnId, chosenLocation]);
 
   return (
     <Dialog.Root open={open} onOpenChange={(details) => onOpenChange(details.open)}>

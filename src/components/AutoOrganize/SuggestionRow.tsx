@@ -13,6 +13,7 @@ import { SimpleDatePicker } from '../ui/simple-date-picker';
 import { PriorityBadge } from '../PriorityBadge';
 import type { AutoOrganizeSuggestion } from '../../shared/types/autoOrganize';
 import type { BoardWithColumns } from '../../shared/types';
+import { pickCaptureColumn } from '../../shared/utils/captureColumn';
 import { getJstDayStart, getJstMsOfDay, toJstDateKey } from '../../shared/utils/timezone';
 import { api } from '../../api/client';
 
@@ -93,11 +94,8 @@ export function SuggestionRow({
                 onValueChange={(details) => {
                   const newBoardId = details.value[0];
                   const newBoard = boards.find((b) => b.id === newBoardId);
-                  if (
-                    newBoard &&
-                    newBoard.columns.length > 0 &&
-                    editedSuggestion.details.type === 'column_move'
-                  ) {
+                  const newColumn = pickCaptureColumn(newBoard?.columns ?? []);
+                  if (newBoard && newColumn && editedSuggestion.details.type === 'column_move') {
                     setEditedSuggestion({
                       ...editedSuggestion,
                       details: {
@@ -108,8 +106,8 @@ export function SuggestionRow({
                         currentColumnName: editedSuggestion.details.currentColumnName,
                         suggestedBoardId: newBoardId,
                         suggestedBoardName: newBoard.name,
-                        suggestedColumnId: newBoard.columns[0].id,
-                        suggestedColumnName: newBoard.columns[0].name
+                        suggestedColumnId: newColumn.id,
+                        suggestedColumnName: newColumn.name
                       }
                     });
                   }

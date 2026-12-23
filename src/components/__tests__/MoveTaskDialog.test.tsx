@@ -1,4 +1,5 @@
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { MoveTaskDialog } from '../MoveTaskDialog';
@@ -42,7 +43,10 @@ const mockBoards = [
   {
     id: 'board-2',
     name: 'Other Board',
-    columns: [{ id: 'col-3', name: 'Backlog' }]
+    columns: [
+      { id: 'col-4', name: 'Done' },
+      { id: 'col-3', name: 'Backlog' }
+    ]
   }
 ];
 
@@ -109,7 +113,8 @@ describe('MoveTaskDialog', () => {
     expect(onMove).toHaveBeenCalledWith('task-1', 'col-1');
   });
 
-  it('should update columns when a new board is selected', async () => {
+  it('should offer an open column of the newly selected board', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderWithProviders(
       <MoveTaskDialog
         open={true}
@@ -118,9 +123,12 @@ describe('MoveTaskDialog', () => {
         onMove={onMove}
       />
     );
-
     await waitFor(() => expect(screen.getAllByText('Work Board').length).toBeGreaterThan(0));
 
-    expect(screen.getAllByText('Work Board').length).toBeGreaterThan(0);
+    await user.click(screen.getAllByRole('combobox')[0]);
+    await user.click(await screen.findByRole('option', { name: 'Other Board' }));
+    await user.click(screen.getByRole('button', { name: 'Move Task' }));
+
+    expect(onMove).toHaveBeenCalledWith('task-1', 'col-3');
   });
 });

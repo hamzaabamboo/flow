@@ -290,6 +290,20 @@ describe('TaskDialog', () => {
       expect(saved?.dueDate).toBeTruthy();
     });
 
+    it('should keep the first default when the boards are sorted again', async () => {
+      const trips = { ...boards[1], columns: [{ id: 'c4', name: 'Done' }, ...boards[1].columns] };
+      mockGetBoards.mockResolvedValueOnce({ data: [trips, boards[0]], error: null });
+      openDialog({ mode: 'create' });
+      await screen.findByText('Board');
+
+      await queryClient.invalidateQueries();
+      expect(mockGetBoards).toHaveBeenCalledTimes(2);
+      await user.type(screen.getByPlaceholderText('Enter task title'), 'Pack');
+      await user.click(screen.getByRole('button', { name: /Create Task/i }));
+
+      expect(saved?.columnId).toBe('c3');
+    });
+
     it('should not send subtasks that were never loaded', async () => {
       openDialog({ task: plainTask });
       await save();

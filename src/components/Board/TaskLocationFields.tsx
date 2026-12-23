@@ -2,6 +2,7 @@ import { Select, createListCollection } from '../ui/select';
 import { Text } from '../ui/text';
 import { Box } from 'styled-system/jsx';
 import type { Column } from '../../shared/types';
+import { pickCaptureColumn } from '../../shared/utils/captureColumn';
 
 export interface BoardOption {
   id: string;
@@ -76,7 +77,8 @@ export function TaskLocationFields({
           onChange={(id) =>
             onChange({
               boardId: id,
-              columnId: boards.find((board) => board.id === id)?.columns[0]?.id ?? ''
+              columnId:
+                pickCaptureColumn(boards.find((board) => board.id === id)?.columns ?? [])?.id ?? ''
             })
           }
         />
