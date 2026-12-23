@@ -2,13 +2,12 @@ import type { KeyboardEvent } from 'react';
 import { useState, useRef, useEffect } from 'react';
 import { Mic, Circle } from 'lucide-react';
 import { navigate } from 'vike/client/router';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery } from '@tanstack/react-query';
 import { HStack, VStack, Box } from 'styled-system/jsx';
 import { useSpace } from '../../contexts/SpaceContext';
 import { useToaster } from '../../contexts/ToasterContext';
 import type { BoardWithColumns } from '../../shared/types';
 import { api } from '../../api/client';
-import { refreshAfterCapture } from '../QuickAdd/refreshAfterCapture';
 import { Input } from '../ui/input';
 import { IconButton } from '../ui/icon-button';
 import { Text } from '../ui/text';
@@ -20,14 +19,13 @@ import { QuickCommands } from './QuickCommands';
 import { SuggestionPanel } from './SuggestionPanel';
 import { TaskMatches } from './TaskMatches';
 import { useCommandHistory } from './useCommandHistory';
+import { useRunCommand } from './useRunCommand';
 import { useVoiceInput } from './useVoiceInput';
 
 interface CommandBarProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }
-
-const FAILED_MESSAGE = 'Failed to execute command. Please try again';
 
 export function CommandBar({ open, onOpenChange }: CommandBarProps) {
   const [command, setCommand] = useState('');
@@ -39,7 +37,7 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
   const history = useCommandHistory();
   const voice = useVoiceInput(setCommand);
   const { currentSpace } = useSpace();
-  const queryClient = useQueryClient();
+  const runAction = useRunCommand();
   const inputRef = useRef<HTMLInputElement>(null);
   const parseRequest = useRef(0);
   const { toast } = useToaster();
@@ -143,40 +141,27 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
     if (isSaving) return;
     setIsSaving(true);
 
-    try {
-      const { data: result, error } = await api.api.command.execute.post({
-        action,
-        data,
-        space: currentSpace
-      });
-      if (error || !result) {
-        const reason = (error?.value as { error?: string } | undefined)?.error;
-        toast?.(reason ?? FAILED_MESSAGE, { type: 'error' });
-        return;
-      }
+    const outcome = await runAction(action, data, currentSpace);
+    setIsSaving(false);
+    if (!outcome.ok) {
+      toast?.(outcome.error, { type: 'error' });
+      return;
+    }
 
-      const { success, path } = getCommandAction(action);
-      const boardId = 'boardId' in result ? result.boardId : undefined;
-      const boardName = boards.find(({ id }) => id === boardId)?.name;
-      toast?.(message ?? (boardId ? `Task added to ${boardName ?? 'board'}` : success), {
-        type: 'success'
-      });
+    const { boardId } = outcome;
+    const { success, path } = getCommandAction(action);
+    const boardName = boards.find(({ id }) => id === boardId)?.name;
+    toast?.(message ?? (boardId ? `Task added to ${boardName ?? 'board'}` : success), {
+      type: 'success'
+    });
 
-      history.remember(sessionCommands.join(' → '));
-      void refreshAfterCapture(queryClient);
-      void queryClient.invalidateQueries({ queryKey: ['pomodoro'] });
-      reset();
+    history.remember(sessionCommands.join(' → '));
+    reset();
 
-      const nextPath = boardId ? `/board/${boardId}` : path;
-      if (nextPath) {
-        onOpenChange(false);
-        await navigate(nextPath);
-      }
-    } catch (error) {
-      console.error('Command execution failed:', error);
-      toast?.(FAILED_MESSAGE, { type: 'error' });
-    } finally {
-      setIsSaving(false);
+    const nextPath = boardId ? `/board/${boardId}` : path;
+    if (nextPath) {
+      onOpenChange(false);
+      await navigate(nextPath);
     }
   };
 
