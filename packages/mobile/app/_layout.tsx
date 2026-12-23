@@ -8,7 +8,6 @@ import { getThemeForSpace } from '@/theme';
 import { useAuthStore } from '@/store/authStore';
 import { useSpaceStore } from '@/store/spaceStore';
 import { useThemeStore } from '@/store/themeStore';
-import { useDeepLinking } from '@/hooks/useDeepLinking';
 import { useQuickActions } from '@/hooks/useQuickActions';
 
 // Create query client
@@ -29,8 +28,6 @@ export default function RootLayout() {
   const loadThemeMode = useThemeStore((state) => state.loadThemeMode);
   const getEffectiveTheme = useThemeStore((state) => state.getEffectiveTheme);
 
-  // Set up deep linking and quick actions (lazy loaded after auth check)
-  useDeepLinking();
   useQuickActions();
 
   // Load stored data on mount - auth is loaded first, others in parallel

@@ -120,7 +120,7 @@ packages/mobile/
 ├── android-widget/
 │   └── AgendaWidgetProvider.kt
 ├── src/hooks/
-│   ├── useDeepLinking.ts
+│   ├── useToday.ts
 │   └── useQuickActions.ts
 └── app/modal/quick-add.tsx (updated)
 ```

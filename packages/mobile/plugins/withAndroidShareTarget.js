@@ -1,50 +1,41 @@
-const { AndroidConfig, withAndroidManifest, createRunOncePlugin } = require('@expo/config-plugins');
+const {
+  AndroidConfig,
+  withAndroidManifest,
+  withDangerousMod,
+  createRunOncePlugin
+} = require('@expo/config-plugins');
+const fs = require('fs');
+const path = require('path');
+
+const ACTIVITY_NAME = '.ShareReceiverActivity';
+const SOURCE_FILE = 'ShareReceiverActivity.kt';
+
+const attribute = (name, value) => ({ $: { [`android:${name}`]: value } });
 
 /**
- * Adds Android share target configuration to AndroidManifest.xml
- * This allows the app to receive shared text and URLs from other apps
+ * Lets other apps share text and links to HamFlow.
+ * ShareReceiverActivity turns the shared text into a hamflow://quick-add link.
  */
 function withAndroidShareTarget(config) {
-  return withAndroidManifest(config, (config) => {
-    const mainActivity = AndroidConfig.Manifest.getMainActivityOrThrow(config.modResults);
+  config = withAndroidManifest(config, (config) => {
+    const application = AndroidConfig.Manifest.getMainApplicationOrThrow(config.modResults);
+    const activities = (application.activity ??= []);
 
-    // Add intent filter for sharing text and URLs
-    if (!mainActivity['intent-filter']) {
-      mainActivity['intent-filter'] = [];
-    }
-
-    // Check if share intent filter already exists
-    const hasShareIntent = mainActivity['intent-filter'].some((filter) => {
-      const actions = filter.action || [];
-      return actions.some((action) => action.$?.['android:name'] === 'android.intent.action.SEND');
-    });
-
-    if (!hasShareIntent) {
-      mainActivity['intent-filter'].push({
-        action: [
+    if (!activities.some((activity) => activity.$['android:name'] === ACTIVITY_NAME)) {
+      activities.push({
+        $: {
+          'android:name': ACTIVITY_NAME,
+          'android:label': '@string/app_name',
+          'android:theme': '@android:style/Theme.NoDisplay',
+          'android:excludeFromRecents': 'true',
+          'android:taskAffinity': '',
+          'android:exported': 'true'
+        },
+        'intent-filter': [
           {
-            $: {
-              'android:name': 'android.intent.action.SEND'
-            }
-          }
-        ],
-        category: [
-          {
-            $: {
-              'android:name': 'android.intent.category.DEFAULT'
-            }
-          }
-        ],
-        data: [
-          {
-            $: {
-              'android:mimeType': 'text/plain'
-            }
-          },
-          {
-            $: {
-              'android:mimeType': 'text/*'
-            }
+            action: [attribute('name', 'android.intent.action.SEND')],
+            category: [attribute('name', 'android.intent.category.DEFAULT')],
+            data: [attribute('mimeType', 'text/plain'), attribute('mimeType', 'text/*')]
           }
         ]
       });
@@ -52,6 +43,25 @@ function withAndroidShareTarget(config) {
 
     return config;
   });
+
+  return withDangerousMod(config, [
+    'android',
+    (config) => {
+      const { projectRoot, platformProjectRoot } = config.modRequest;
+      const packageDir = path.join(
+        platformProjectRoot,
+        'app/src/main/java',
+        ...config.android.package.split('.')
+      );
+
+      fs.mkdirSync(packageDir, { recursive: true });
+      fs.copyFileSync(
+        path.join(projectRoot, 'android-share', SOURCE_FILE),
+        path.join(packageDir, SOURCE_FILE)
+      );
+      return config;
+    }
+  ]);
 }
 
-module.exports = createRunOncePlugin(withAndroidShareTarget, 'withAndroidShareTarget', '1.0.0');
+module.exports = createRunOncePlugin(withAndroidShareTarget, 'withAndroidShareTarget', '1.1.0');
