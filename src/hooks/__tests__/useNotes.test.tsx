@@ -93,6 +93,19 @@ describe('useNotes hooks', () => {
     expect(api.api.notes.create.post).toHaveBeenCalledWith({ title: 'New Note', taskId: 'task-1' });
   });
 
+  it('should pass on the reason the server gives', async () => {
+    asMock(api.api.notes.create.post).mockResolvedValue({
+      data: null,
+      error: { value: { error: 'Outline API authentication failed' } }
+    });
+
+    const { result } = renderHook(() => useCreateNote(), { wrapper });
+    result.current.mutate({ title: 'New Note' });
+
+    await waitFor(() => expect(result.current.isError).toBe(true));
+    expect(result.current.error?.message).toBe('Outline API authentication failed');
+  });
+
   it('useSearchNotes should return search results', async () => {
     const mockDocs = [{ id: '1', title: 'Doc 1', url: 'url1', updatedAt: '' }];
     asMock(api.api.notes.search.post).mockResolvedValue({

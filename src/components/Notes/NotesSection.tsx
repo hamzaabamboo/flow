@@ -140,6 +140,7 @@ export function NotesSection({ taskId, taskTitle }: NotesSectionProps) {
                     variant="ghost"
                     size="sm"
                     onClick={() => taskNote.url && window.open(taskNote.url, '_blank')}
+                    aria-label="Open note"
                   >
                     <ExternalLink width="16" height="16" />
                   </Button>
@@ -150,6 +151,7 @@ export function NotesSection({ taskId, taskTitle }: NotesSectionProps) {
                   colorPalette="red"
                   onClick={handleUnlinkNote}
                   disabled={unlinkNote.isPending}
+                  aria-label="Unlink note"
                 >
                   <X width="16" height="16" />
                 </Button>
