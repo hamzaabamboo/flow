@@ -3,6 +3,11 @@
  * Used by both web login flow and API Bearer token validation
  */
 
+import { logger } from '../logger';
+
+// Apps besides the web client whose HamAuth tokens HamFlow expects
+const KNOWN_CLIENTS = new Set(['ham-flow-mobile', 'hermes-hub']);
+
 // HamAuth OIDC configuration
 export const HAMAUTH_CONFIG = {
   issuer: process.env.OIDC_ISSUER || '',
@@ -101,6 +106,26 @@ async function hashTokenForCache(token: string): Promise<string> {
   return hasher.digest('hex');
 }
 
+function readClientName(accessToken: string): string {
+  try {
+    const claims = JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString());
+    return typeof claims.azp === 'string' ? claims.azp : 'unnamed';
+  } catch {
+    return 'unreadable';
+  }
+}
+
+// Only call this for a token that HamAuth accepted, because it reads the name without a signature check
+function warnAboutUnknownClient(accessToken: string) {
+  const client = readClientName(accessToken);
+  if (client === HAMAUTH_CONFIG.clientId || KNOWN_CLIENTS.has(client)) return;
+
+  logger.warn(
+    { client: client.slice(0, 100) },
+    'HamAuth token from a client that is not on the list'
+  );
+}
+
 /**
  * Validate HamAuth token with caching
  * @param accessToken - The HamAuth access token to validate
@@ -121,6 +146,7 @@ export async function validateHamAuthTokenCached(
   const userInfo = await validateHamAuthToken(accessToken);
 
   if (userInfo) {
+    warnAboutUnknownClient(accessToken);
     // Store in cache
     tokenCache.set(cacheKey, {
       userInfo,

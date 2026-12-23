@@ -1,5 +1,9 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { logger } from '../../logger';
 import { validateHamAuthToken, validateHamAuthTokenCached, HAMAUTH_CONFIG } from '../hamauth-utils';
+
+const tokenFrom = (claims: object) =>
+  ['header', Buffer.from(JSON.stringify(claims)).toString('base64url'), 'signature'].join('.');
 
 describe('hamauth-utils', () => {
   const mockAccessToken = 'test-token';
@@ -78,6 +82,38 @@ describe('hamauth-utils', () => {
 
     await validateHamAuthTokenCached(token);
     expect(global.fetch).toHaveBeenCalledTimes(2);
+  });
+
+  describe('client names', () => {
+    const warningsFor = async (token: string, ok = true) => {
+      HAMAUTH_CONFIG.clientId = 'web-client';
+      global.fetch = vi.fn().mockResolvedValue({
+        ok,
+        json: () => Promise.resolve(mockUserInfo)
+      }) as unknown as typeof fetch;
+      const warn = vi.spyOn(logger, 'warn').mockImplementation(() => {});
+
+      const user = await validateHamAuthTokenCached(token);
+      await validateHamAuthTokenCached(token);
+      return { user, clients: warn.mock.calls.map(([details]) => details) };
+    };
+
+    it.each(['web-client', 'ham-flow-mobile', 'hermes-hub'])('expects %s', async (azp) => {
+      expect(await warningsFor(tokenFrom({ azp }))).toEqual({ user: mockUserInfo, clients: [] });
+    });
+
+    it.each([
+      [tokenFrom({ azp: 'photo-app' }), 'photo-app'],
+      [tokenFrom({}), 'unnamed'],
+      ['opaque-token', 'unreadable']
+    ])('accepts %s but warns once about %s', async (token, client) => {
+      expect(await warningsFor(token)).toEqual({ user: mockUserInfo, clients: [{ client }] });
+    });
+
+    it('says nothing about a token that HamAuth refused', async () => {
+      const token = tokenFrom({ azp: 'forged-name' });
+      expect(await warningsFor(token, false)).toEqual({ user: null, clients: [] });
+    });
   });
 
   it('validateHamAuthTokenCached should remove from cache on failure', async () => {
