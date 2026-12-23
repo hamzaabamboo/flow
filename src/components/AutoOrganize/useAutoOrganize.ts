@@ -7,6 +7,7 @@ import type {
 export type { AutoOrganizeSuggestion };
 import { api } from '../../api/client';
 import { refreshTaskViews } from '../../shared/queryKeys';
+import { describeAiError } from '../../utils/ai-error';
 
 export function useAutoOrganize() {
   return useMutation<AutoOrganizeResponse, Error, AutoOrganizeRequest>({
@@ -14,7 +15,9 @@ export function useAutoOrganize() {
       const { data, error } = await api.api.tasks['auto-organize'].post(request);
 
       if (error) {
-        throw new Error('Failed to generate organization suggestions');
+        throw new Error(
+          describeAiError(error, 'Failed to generate suggestions. Please try again.')
+        );
       }
 
       return data;

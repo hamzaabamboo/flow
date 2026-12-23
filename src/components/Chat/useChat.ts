@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api } from '../../api/client';
 import type { Space } from '../../contexts/SpaceContext';
+import { describeAiError } from '../../utils/ai-error';
 import type { CommandSuggestion } from '../CommandBar/commandActions';
 
 export type SuggestionStatus = 'open' | 'confirmed' | 'dismissed';
@@ -19,6 +20,7 @@ const STORAGE_KEY = 'hamflow-chat';
 const SAVED_LIMIT = 100;
 const HISTORY_LIMIT = 20;
 const TEXT_LIMIT = 4000;
+const NO_ANSWER = 'No answer arrived.';
 const NO_CONVERSATIONS: Conversations = { work: [], personal: [] };
 
 const OUTCOMES: Record<SuggestionStatus, string> = {
@@ -48,6 +50,7 @@ const toTurn = ({ role, content, suggestion, status = 'open' }: ChatMessage) => 
 export function useChat(space: Space) {
   const [conversations, setConversations] = useState(NO_CONVERSATIONS);
   const [waiting, setWaiting] = useState<Record<Space, boolean>>({ work: false, personal: false });
+  const [problem, setProblem] = useState(NO_ANSWER);
   const requests = useRef<Record<Space, number>>({ work: 0, personal: 0 });
   const messages = conversations[space];
 
@@ -69,6 +72,7 @@ export function useChat(space: Space) {
     const request = requests.current[space];
     const isCurrent = () => requests.current[space] === request;
     setWaiting((current) => ({ ...current, [space]: true }));
+    setProblem(NO_ANSWER);
 
     try {
       const { data, error } = await api.api.chat.post({
@@ -77,7 +81,10 @@ export function useChat(space: Space) {
         history: earlier.slice(-HISTORY_LIMIT).map(toTurn)
       });
       if (!isCurrent()) return;
-      if (error || !data || !('reply' in data)) throw new Error('Chat answer failed');
+      if (error || !data || !('reply' in data)) {
+        setProblem(describeAiError(error, NO_ANSWER));
+        throw new Error('Chat answer failed');
+      }
 
       const { reply, suggestion } = data;
       update((current) => [
@@ -123,5 +130,5 @@ export function useChat(space: Space) {
   const isWaiting = waiting[space];
   const isUnanswered = !isWaiting && messages.at(-1)?.role === 'user';
 
-  return { messages, isWaiting, isUnanswered, send, retry, settle, clear };
+  return { messages, isWaiting, isUnanswered, problem, send, retry, settle, clear };
 }

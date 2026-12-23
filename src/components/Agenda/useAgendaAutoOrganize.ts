@@ -21,7 +21,7 @@ export function useAgendaAutoOrganize(selectedDate: string, viewMode: AgendaView
       setOpen(true);
     } catch (error) {
       console.error('Auto organize error:', error);
-      toast?.('Failed to generate suggestions. Please try again.', { type: 'error' });
+      toast?.((error as Error).message, { type: 'error' });
     }
   };
 

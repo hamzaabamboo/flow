@@ -8,6 +8,7 @@ import { useSpace } from '../../contexts/SpaceContext';
 import { useToaster } from '../../contexts/ToasterContext';
 import type { BoardWithColumns } from '../../shared/types';
 import { api } from '../../api/client';
+import { describeAiError } from '../../utils/ai-error';
 import { Input } from '../ui/input';
 import { IconButton } from '../ui/icon-button';
 import { Text } from '../ui/text';
@@ -21,6 +22,8 @@ import { TaskMatches } from './TaskMatches';
 import { useCommandHistory } from './useCommandHistory';
 import { useRunCommand } from './useRunCommand';
 import { useVoiceInput } from './useVoiceInput';
+
+const COMMAND_FAILED = 'Command processing failed. Please try again';
 
 interface CommandBarProps {
   open: boolean;
@@ -92,6 +95,7 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
     parseRequest.current += 1;
     const request = parseRequest.current;
     setIsProcessing(true);
+    let problem = COMMAND_FAILED;
 
     try {
       const { data, error } = await api.api.command.post({
@@ -107,7 +111,10 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
           : []
       });
       if (parseRequest.current !== request) return;
-      if (error || !data) throw new Error('Command parsing failed');
+      if (error || !data) {
+        problem = describeAiError(error, COMMAND_FAILED);
+        throw new Error('Command parsing failed');
+      }
 
       const next: CommandSuggestion = data;
       if (next.action === 'list_tasks') {
@@ -130,7 +137,7 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
     } catch (error) {
       console.error('Command processing failed:', error);
       if (parseRequest.current === request) {
-        toast?.('Command processing failed. Please try again', { type: 'error' });
+        toast?.(problem, { type: 'error' });
       }
     } finally {
       if (parseRequest.current === request) setIsProcessing(false);

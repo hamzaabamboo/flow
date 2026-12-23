@@ -165,6 +165,20 @@ describe('ChatPage', () => {
     expect(mocks.chat.mock.calls[1][0].history).toEqual([]);
   });
 
+  it('should say why when the allowance for the assistant is used up', async () => {
+    const limit = 'The assistant answers 30 requests per minute. Try again in 20 seconds.';
+    mocks.chat
+      .mockResolvedValueOnce({ data: null, error: { status: 429, value: { error: limit } } })
+      .mockResolvedValueOnce({ data: null, error: { status: 502 } });
+    render(page());
+
+    await ask('What is open?');
+    expect(await screen.findByText(limit)).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'Try again' }));
+    expect(await screen.findByText('No answer arrived.')).toBeInTheDocument();
+    expect(screen.queryByText(limit)).toBeNull();
+  });
+
   it('should clear the conversation after asking', async () => {
     mocks.confirm.mockResolvedValue(true);
     render(page());

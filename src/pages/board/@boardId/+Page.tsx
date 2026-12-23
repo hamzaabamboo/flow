@@ -104,7 +104,7 @@ export default function BoardPage() {
       setIsAutoOrganizeDialogOpen(true);
     } catch (error) {
       console.error('Auto organize error:', error);
-      toast?.('Failed to generate suggestions. Please try again.', { type: 'error' });
+      toast?.((error as Error).message, { type: 'error' });
     }
   };
 
@@ -160,13 +160,13 @@ export default function BoardPage() {
                 size="sm"
                 onClick={() => void handleAutoOrganize()}
                 loading={autoOrganizeMutation.isPending}
-                aria-label="Auto Organize"
+                aria-label="Auto organize"
                 minW={{ base: '11', md: '9' }}
                 h={{ base: '11', md: '9' }}
               >
                 <Sparkles width="16" height="16" />
                 <Box as="span" hideBelow="sm">
-                  Auto Organize
+                  Auto organize
                 </Box>
               </Button>
               <Menu.Root>

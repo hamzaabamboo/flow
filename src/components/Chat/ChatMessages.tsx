@@ -14,6 +14,7 @@ interface ChatMessagesProps {
   space: Space;
   isWaiting: boolean;
   isUnanswered: boolean;
+  problem: string;
   onRetry: () => void;
   onSettle: (id: string, status: SuggestionStatus) => void;
 }
@@ -23,6 +24,7 @@ export function ChatMessages({
   space,
   isWaiting,
   isUnanswered,
+  problem,
   onRetry,
   onSettle
 }: ChatMessagesProps) {
@@ -86,7 +88,7 @@ export function ChatMessages({
         {isUnanswered && (
           <HStack gap="3" justifyContent="flex-end">
             <Text color="fg.muted" fontSize="sm">
-              No answer arrived.
+              {problem}
             </Text>
             <Button variant="outline" size="sm" onClick={onRetry} h={{ base: '11', lg: '9' }}>
               <RotateCcw width="16" height="16" />

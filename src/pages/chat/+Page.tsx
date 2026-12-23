@@ -11,7 +11,8 @@ import { useDialogs } from '../../utils/useDialogs';
 export default function ChatPage() {
   const { currentSpace } = useSpace();
   const { confirm } = useDialogs();
-  const { messages, isWaiting, isUnanswered, send, retry, settle, clear } = useChat(currentSpace);
+  const { messages, isWaiting, isUnanswered, problem, send, retry, settle, clear } =
+    useChat(currentSpace);
 
   const handleClear = async () => {
     const confirmed = await confirm({
@@ -58,6 +59,7 @@ export default function ChatPage() {
         space={currentSpace}
         isWaiting={isWaiting}
         isUnanswered={isUnanswered}
+        problem={problem}
         onRetry={retry}
         onSettle={settle}
       />
