@@ -1,124 +1,85 @@
-import { GripVertical } from 'lucide-react';
-import { useDraggable } from '@dnd-kit/core';
-import { HStack, Box } from 'styled-system/jsx';
+import { Box, Flex, HStack } from 'styled-system/jsx';
 import { css } from 'styled-system/css';
-import { Text } from '../ui/text';
-import { Checkbox } from '../ui/checkbox';
 import type { CalendarEvent } from '../../shared/types/calendar';
-import { isDeclined } from '../../shared/utils/ownerAnswer';
+import { isDeclined, readableTitle } from '../../shared/utils/ownerAnswer';
 import { isTaskCompleted } from '../../shared/utils/taskCompletion';
-import { formatEventTime } from './agendaEvents';
+import { Checkbox } from '../ui/checkbox';
+import { Text } from '../ui/text';
+import { formatEventTime, isExternalEvent } from './agendaEvents';
+import { DragGrip } from './DragGrip';
+import { TaskMeta } from './TaskMeta';
 
-export function WeekTask({
-  event,
-  dateKey,
-  onTaskClick,
-  onToggleTask
-}: {
+interface WeekTaskProps {
   event: CalendarEvent;
-  dateKey: string;
   onTaskClick: (event: CalendarEvent) => void;
   onToggleTask: (event: CalendarEvent) => void;
-}) {
-  const isExternal = event.type === 'external';
-  const isStruckOut = isTaskCompleted(event) || isDeclined(event);
-  const time = formatEventTime(event);
-  const timeLabel = time && (
-    <Text as="span" color="fg.muted" fontVariantNumeric="tabular-nums">
-      {time}{' '}
-    </Text>
-  );
+}
 
-  // Only enable drag for non-external events
-  const { attributes, listeners, setNodeRef, transform, isDragging } = useDraggable({
-    id: `${event.id}-${dateKey}`,
-    data: { event, originalDate: dateKey },
-    disabled: isExternal
-  });
+const titleStyles = css({
+  w: 'full',
+  color: 'fg.default',
+  textAlign: 'start',
+  fontSize: 'xs',
+  fontWeight: 'medium',
+  lineHeight: '1.35',
+  lineClamp: '3',
+  overflowWrap: 'anywhere',
+  '&[data-closed=true]': { color: 'fg.muted', textDecoration: 'line-through' }
+});
 
-  const style = transform
-    ? {
-        transform: `translate3d(${transform.x}px, ${transform.y}px, 0)`,
-        opacity: isDragging ? 0.5 : 1
-      }
-    : {};
+export function WeekTask({ event, onTaskClick, onToggleTask }: WeekTaskProps) {
+  const isExternal = isExternalEvent(event);
+  const title = readableTitle(event.title);
+  const isClosed = isTaskCompleted(event) || isDeclined(event);
 
   return (
     <Box
-      key={`${event.id}-${event.instanceDate}`}
-      ref={!isExternal ? setNodeRef : undefined}
-      data-priority={event.priority || 'none'}
       data-calendar-color={isExternal ? event.externalCalendarColor : undefined}
-      data-is-external={isExternal}
-      style={style}
+      data-external={isExternal}
       className={css({
-        borderLeftWidth: '3px',
-        borderLeftColor: 'colorPalette.default',
-        borderRadius: 'sm',
-        p: '1',
-        bg: 'bg.muted',
-        transition: 'all 0.2s',
-        '&[data-is-external=false]:hover': {
-          bg: 'bg.subtle'
-        }
+        borderColor: 'border.subtle',
+        borderRadius: 'l2',
+        borderWidth: '1px',
+        p: '1.5',
+        bg: 'bg.default',
+        '&[data-external=true]': { bg: 'colorPalette.3' }
       })}
     >
-      <HStack gap="1" justifyContent="space-between" alignItems="center">
-        {/* Drag Handle - only for HamFlow tasks */}
+      <HStack gap="1" minH="8">
         {!isExternal && (
-          <Box
-            {...attributes}
-            {...listeners}
-            cursor="grab"
-            _active={{ cursor: 'grabbing' }}
-            color="fg.muted"
-            _hover={{ color: 'fg.default' }}
-            transition="color 0.2s"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <GripVertical size={14} />
+          <Checkbox
+            size="sm"
+            checked={isTaskCompleted(event)}
+            onCheckedChange={() => onToggleTask(event)}
+            aria-label={`Complete task: ${title}`}
+            minH="8"
+            pr="1"
+          />
+        )}
+        <Text as="span" color="fg.muted" fontSize="xs" fontVariantNumeric="tabular-nums">
+          {formatEventTime(event)}
+        </Text>
+        {!isExternal && (
+          <Box ml="auto">
+            <DragGrip event={event} />
           </Box>
         )}
-
-        {isExternal ? (
-          <Text fontSize="xs" fontWeight="medium" lineHeight="1.2" flex="1" minW="0">
-            {timeLabel}
-            {event.title}
-          </Text>
-        ) : (
-          <Checkbox
-            checked={isTaskCompleted(event)}
-            size="sm"
-            onCheckedChange={() => onToggleTask(event)}
-            flex="1"
-            minW="0"
-          >
-            <Text
-              textDecoration={isStruckOut ? 'line-through' : 'none'}
-              fontSize="xs"
-              fontWeight="medium"
-              lineHeight="1.2"
-              cursor="pointer"
-              onClick={(e) => {
-                e.stopPropagation();
-                e.preventDefault();
-                onTaskClick(event);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') {
-                  e.stopPropagation();
-                  e.preventDefault();
-                  onTaskClick(event);
-                }
-              }}
-              tabIndex={0}
-            >
-              {timeLabel}
-              {event.title}
-            </Text>
-          </Checkbox>
-        )}
       </HStack>
+      {isExternal ? (
+        <span className={titleStyles}>{title}</span>
+      ) : (
+        <button
+          type="button"
+          data-closed={isClosed}
+          className={titleStyles}
+          onClick={() => onTaskClick(event)}
+        >
+          {title}
+        </button>
+      )}
+      <Flex gap="1" flexWrap="wrap" pt="1" _empty={{ display: 'none' }}>
+        <TaskMeta event={event} isBrief />
+      </Flex>
     </Box>
   );
 }

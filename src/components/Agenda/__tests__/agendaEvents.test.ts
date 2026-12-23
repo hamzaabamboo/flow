@@ -4,6 +4,7 @@ import {
   bucketEvents,
   canCarryOver,
   countStats,
+  describeDay,
   formatEventTime,
   isPastDue,
   visibleDateKeys
@@ -144,5 +145,16 @@ describe('countStats', () => {
       'week'
     );
     expect(countStats(buckets, [], now)).toEqual({ todo: 1, overdue: 1, completed: 0, total: 2 });
+  });
+});
+
+describe('describeDay', () => {
+  it('names nearby days and counts the others', () => {
+    const today = '2026-12-31';
+    expect(
+      ['2026-12-30', '2026-12-31', '2027-01-01', '2027-01-05', '2026-12-20'].map((day) =>
+        describeDay(day, today)
+      )
+    ).toEqual(['Yesterday', 'Today', 'Tomorrow', 'In 5 days', '11 days ago']);
   });
 });

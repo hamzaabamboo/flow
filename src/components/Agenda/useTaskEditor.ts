@@ -90,7 +90,6 @@ export function useTaskEditor(actions: ReturnType<typeof useAgendaMutations>) {
   return {
     editTask,
     createCopy,
-    createTask: () => show({}),
     dialog: {
       open,
       onOpenChange: (isOpen: boolean) => (isOpen ? setOpen(true) : close()),

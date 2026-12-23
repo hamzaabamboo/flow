@@ -1,53 +1,34 @@
-import { Text } from '../ui/text';
-import { Card } from '../ui/card';
 import { HStack, VStack } from 'styled-system/jsx';
+import { Text } from '../ui/text';
+import type { AgendaStats } from './agendaEvents';
+import { AgendaSection } from './AgendaSection';
 
 interface StatsCardProps {
   title: string;
-  stats: {
-    todo: number;
-    overdue: number;
-    completed: number;
-    total: number;
-  };
+  stats: AgendaStats;
 }
 
 export function StatsCard({ title, stats }: StatsCardProps) {
+  const rows = [
+    { label: 'To do', value: stats.todo },
+    ...(stats.overdue > 0 ? [{ label: 'Overdue', value: stats.overdue }] : []),
+    { label: 'Completed', value: `${stats.completed}/${stats.total}` }
+  ];
+
   return (
-    <Card.Root w="full" h="full">
-      <Card.Header p="3">
-        <Card.Title fontSize="sm">{title}</Card.Title>
-      </Card.Header>
-      <Card.Body p="3" pt="0">
-        <VStack gap={2} alignItems="stretch">
-          <HStack justifyContent="space-between">
-            <Text color="fg.muted" fontSize="xs">
-              Todo
+    <AgendaSection title={title}>
+      <VStack gap="1.5" alignItems="stretch" py="3" px="3.5">
+        {rows.map(({ label, value }) => (
+          <HStack key={label} justifyContent="space-between">
+            <Text color="fg.muted" fontSize="sm">
+              {label}
             </Text>
-            <Text fontSize="xl" fontWeight="bold">
-              {stats.todo}
+            <Text fontSize="sm" fontWeight="semibold" fontVariantNumeric="tabular-nums">
+              {value}
             </Text>
           </HStack>
-          {stats.overdue > 0 && (
-            <HStack justifyContent="space-between">
-              <Text color="fg.muted" fontSize="xs">
-                Overdue
-              </Text>
-              <Text color="red.default" fontSize="lg" fontWeight="semibold">
-                {stats.overdue}
-              </Text>
-            </HStack>
-          )}
-          <HStack justifyContent="space-between">
-            <Text color="fg.muted" fontSize="xs">
-              Completed
-            </Text>
-            <Text color="green.default" fontSize="md" fontWeight="semibold">
-              {stats.completed}/{stats.total}
-            </Text>
-          </HStack>
-        </VStack>
-      </Card.Body>
-    </Card.Root>
+        ))}
+      </VStack>
+    </AgendaSection>
   );
 }

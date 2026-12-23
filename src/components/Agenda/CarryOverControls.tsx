@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { format } from 'date-fns';
 import { ArrowRight } from 'lucide-react';
+import { Portal } from '@ark-ui/react/portal';
 import { VStack, HStack, Box } from 'styled-system/jsx';
 import { Button } from '../ui/button';
 import { Text } from '../ui/text';
@@ -17,8 +18,9 @@ interface CarryOverControlsProps {
   onOpenChange: (open: boolean) => void;
   onCarryOver: (dateKey: string) => void;
   isCarryingOver?: boolean;
+  title: string;
+  description?: string;
   buttonText?: string;
-  colorPalette?: string;
 }
 
 const carryOverOptions = createListCollection({
@@ -54,8 +56,9 @@ export function CarryOverControls({
   onOpenChange,
   onCarryOver,
   isCarryingOver,
-  buttonText = 'Move Task',
-  colorPalette = 'orange'
+  title,
+  description = 'Choose the new day. A task keeps its time of day while that is still ahead.',
+  buttonText = 'Carry over'
 }: CarryOverControlsProps) {
   const [target, setTarget] = useState<CarryOverTarget>('today');
   const [customDate, setCustomDate] = useState(() => toJstDateKey(new Date()));
@@ -67,83 +70,85 @@ export function CarryOverControls({
   };
 
   return (
-    <Dialog.Root open={open} onOpenChange={(e) => onOpenChange(e.open)}>
-      <Dialog.Backdrop />
-      <Dialog.Positioner>
-        <Dialog.Content maxW="md">
-          <VStack gap="6" alignItems="stretch" p="6">
-            {/* Header */}
-            <VStack gap="1" alignItems="stretch">
-              <Dialog.Title>Carry Over Task</Dialog.Title>
-              <Dialog.Description>Choose when to reschedule this task</Dialog.Description>
-            </VStack>
+    <Dialog.Root
+      lazyMount
+      unmountOnExit
+      open={open}
+      onOpenChange={(details) => onOpenChange(details.open)}
+    >
+      <Portal>
+        <Dialog.Backdrop />
+        <Dialog.Positioner>
+          <Dialog.Content maxW="md">
+            <VStack gap="6" alignItems="stretch" p="6">
+              {/* Header */}
+              <VStack gap="1" alignItems="stretch">
+                <Dialog.Title>{title}</Dialog.Title>
+                <Dialog.Description>{description}</Dialog.Description>
+              </VStack>
 
-            {/* Body */}
-            <VStack gap="4" alignItems="stretch">
-              <Box>
-                <Text mb="2" fontSize="sm" fontWeight="medium">
-                  Target Date
-                </Text>
-                <Select.Root
-                  collection={carryOverOptions}
-                  value={[target]}
-                  onValueChange={(details) => setTarget(details.value[0] as CarryOverTarget)}
-                  size="md"
-                >
-                  <Select.Trigger>
-                    <Select.ValueText placeholder="Select target date" />
-                  </Select.Trigger>
-                  <Select.Positioner>
-                    <Select.Content>
-                      {carryOverOptions.items.map((item) => (
-                        <Select.Item key={item.value} item={item}>
-                          <Select.ItemText>{item.label}</Select.ItemText>
-                        </Select.Item>
-                      ))}
-                    </Select.Content>
-                  </Select.Positioner>
-                </Select.Root>
-              </Box>
-
-              {target === 'custom' && (
+              {/* Body */}
+              <VStack gap="4" alignItems="stretch">
                 <Box>
                   <Text mb="2" fontSize="sm" fontWeight="medium">
-                    Custom Date
+                    Target Date
                   </Text>
-                  <SimpleDatePicker
-                    value={customDate}
-                    onChange={(value) => value && setCustomDate(value)}
+                  <Select.Root
+                    collection={carryOverOptions}
+                    value={[target]}
+                    onValueChange={(details) => setTarget(details.value[0] as CarryOverTarget)}
                     size="md"
-                  />
+                  >
+                    <Select.Trigger>
+                      <Select.ValueText placeholder="Select target date" />
+                    </Select.Trigger>
+                    <Select.Positioner>
+                      <Select.Content>
+                        {carryOverOptions.items.map((item) => (
+                          <Select.Item key={item.value} item={item}>
+                            <Select.ItemText>{item.label}</Select.ItemText>
+                          </Select.Item>
+                        ))}
+                      </Select.Content>
+                    </Select.Positioner>
+                  </Select.Root>
                 </Box>
-              )}
 
-              <Text color="fg.muted" fontSize="sm">
-                Task will be moved to:{' '}
-                <Text as="span" color="fg.default" fontWeight="medium">
-                  {format(toLocalDate(dateKey), 'EEE, MMM d, yyyy')}
+                {target === 'custom' && (
+                  <Box>
+                    <Text mb="2" fontSize="sm" fontWeight="medium">
+                      Custom Date
+                    </Text>
+                    <SimpleDatePicker
+                      value={customDate}
+                      onChange={(value) => value && setCustomDate(value)}
+                      size="md"
+                    />
+                  </Box>
+                )}
+
+                <Text color="fg.muted" fontSize="sm">
+                  New day:{' '}
+                  <Text as="span" color="fg.default" fontWeight="medium">
+                    {format(toLocalDate(dateKey), 'EEE, MMM d, yyyy')}
+                  </Text>
                 </Text>
-              </Text>
-            </VStack>
+              </VStack>
 
-            {/* Footer */}
-            <HStack gap="3" justify="flex-end">
-              <Dialog.CloseTrigger asChild>
-                <Button variant="outline">Cancel</Button>
-              </Dialog.CloseTrigger>
-              <Button
-                variant="solid"
-                onClick={handleCarryOver}
-                disabled={isCarryingOver}
-                colorPalette={colorPalette}
-              >
-                <ArrowRight width="16" height="16" />
-                {buttonText}
-              </Button>
-            </HStack>
-          </VStack>
-        </Dialog.Content>
-      </Dialog.Positioner>
+              {/* Footer */}
+              <HStack gap="3" justify="flex-end">
+                <Dialog.CloseTrigger asChild>
+                  <Button variant="outline">Cancel</Button>
+                </Dialog.CloseTrigger>
+                <Button variant="solid" onClick={handleCarryOver} disabled={isCarryingOver}>
+                  <ArrowRight width="16" height="16" />
+                  {buttonText}
+                </Button>
+              </HStack>
+            </VStack>
+          </Dialog.Content>
+        </Dialog.Positioner>
+      </Portal>
     </Dialog.Root>
   );
 }

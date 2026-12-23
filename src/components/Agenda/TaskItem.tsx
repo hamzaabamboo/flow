@@ -1,36 +1,31 @@
-import { ExternalLink, ArrowRight, Calendar, CalendarX, Copy, FileText } from 'lucide-react';
-import { useState } from 'react';
-import type { ReactNode } from 'react';
-import { Badge } from '../ui/badge';
-import { Checkbox } from '../ui/checkbox';
-import { Text } from '../ui/text';
-import { IconButton } from '../ui/icon-button';
-import { Button } from '../ui/button';
-import { PriorityBadge } from '../PriorityBadge';
-import { LinkifiedText } from '../ui/linkified-text';
-import { Countdown } from '../ui/countdown';
+import { ArrowRight, Calendar, CalendarX, Copy, ExternalLink } from 'lucide-react';
+import { useState, type KeyboardEvent, type ReactNode } from 'react';
+import { format } from 'date-fns';
+import { css } from 'styled-system/css';
+import { Box, Flex } from 'styled-system/jsx';
+import type { CalendarEvent } from '../../shared/types/calendar';
+import { isDeclined, readableTitle } from '../../shared/utils/ownerAnswer';
+import { isTaskCompleted } from '../../shared/utils/taskCompletion';
+import { toJstDateKey } from '../../shared/utils/timezone';
 import { TaskActionsMenu } from '../TaskActionsMenu';
+import { Button } from '../ui/button';
+import { Checkbox } from '../ui/checkbox';
+import { Countdown } from '../ui/countdown';
+import { IconButton } from '../ui/icon-button';
+import { LinkifiedText } from '../ui/linkified-text';
+import { Text } from '../ui/text';
 import { CarryOverControls } from './CarryOverControls';
 import {
   canCarryOver,
+  eventDateKey,
   formatEventTime,
-  isAllDay,
   isExternalEvent,
   isPastDue,
-  isSeriesInstance
+  isSeriesInstance,
+  toLocalDate,
+  type TaskAction
 } from './agendaEvents';
-import type { CalendarEvent } from '../../shared/types/calendar';
-import { Box, HStack, VStack } from 'styled-system/jsx';
-import { css } from 'styled-system/css';
-import { isDeclined } from '../../shared/utils/ownerAnswer';
-import { isTaskCompleted } from '../../shared/utils/taskCompletion';
-
-export interface TaskAction {
-  value: string;
-  label: string;
-  icon: ReactNode;
-  onClick: (task: CalendarEvent) => void;
-}
+import { TaskMeta } from './TaskMeta';
 
 interface TaskItemProps {
   event: CalendarEvent;
@@ -44,7 +39,58 @@ interface TaskItemProps {
   extraActions?: TaskAction[];
   onCarryOver?: (dateKey: string) => void;
   onCreateCopy?: () => void;
+  onListedDay?: boolean;
+  isNext?: boolean;
+  dragHandle?: ReactNode;
 }
+
+const ROW = '[data-task-row]';
+
+const focusNeighbour = (row: HTMLElement, step: number) => {
+  const rows = [...document.querySelectorAll<HTMLElement>(ROW)];
+  rows[rows.indexOf(row) + step]?.focus();
+};
+
+const describeDate = (event: CalendarEvent) => {
+  const dateKey = eventDateKey(event);
+  if (!dateKey) return 'No date';
+  return dateKey === toJstDateKey(new Date()) ? 'Today' : format(toLocalDate(dateKey), 'MMM d');
+};
+
+const rowStyles = css({
+  display: 'grid',
+  columnGap: { base: '0', md: '2.5' },
+  gridTemplateAreas: {
+    base: '"check title actions" "check details actions"',
+    md: '"when check title meta actions"'
+  },
+  gridTemplateColumns: {
+    base: '44px minmax(0, 1fr) auto',
+    md: '62px 28px minmax(0, 1fr) fit-content(45%) auto'
+  },
+  alignItems: 'center',
+  borderColor: 'border.subtle',
+  borderBottomWidth: '1px',
+  w: 'full',
+  minH: { base: '14', md: '10' },
+  py: { base: '1.5', md: '1' },
+  pl: { base: '0', md: '3.5' },
+  pr: { base: '0', md: '2' },
+  bg: 'bg.default',
+  cursor: 'pointer',
+  _last: { borderBottomRadius: 'l3', borderBottomWidth: '0' },
+  _hover: { bg: 'bg.subtle' },
+  _focusVisible: { outlineOffset: '-2px' },
+  '&[data-next=true]': { bg: 'colorPalette.3' },
+  '&[data-external=true]': { cursor: 'default' }
+});
+
+const actionStyles = css({
+  gridArea: 'actions',
+  display: 'flex',
+  alignItems: 'center',
+  '& > :is(a, button)': { minW: { base: '11', md: '8' }, h: { base: '11', md: '8' } }
+});
 
 export function TaskItem({
   event,
@@ -57,22 +103,42 @@ export function TaskItem({
   extraBadges,
   extraActions = [],
   onCarryOver,
-  onCreateCopy
+  onCreateCopy,
+  onListedDay = false,
+  isNext = false,
+  dragHandle
 }: TaskItemProps) {
   const [showCarryOver, setShowCarryOver] = useState(false);
+  const title = readableTitle(event.title);
   const completed = isTaskCompleted(event);
-  const declined = isDeclined(event);
   const isExternal = isExternalEvent(event);
-  const pastDue = isPastDue(event);
   const time = formatEventTime(event);
-  const showCountdown =
-    event.dueDate &&
-    !completed &&
-    !declined &&
-    !isAllDay(event) &&
-    (pastDue || new Date(event.dueDate) > new Date());
-  const skipAction =
-    onSkip && isSeriesInstance(event)
+  const when = onListedDay ? (time ?? 'All day') : describeDate(event);
+  const canCarry = onCarryOver && isPastDue(event) && canCarryOver(event);
+
+  const rowActions = [
+    ...extraActions,
+    ...(event.link
+      ? [
+          {
+            value: 'open-link',
+            label: 'Open Link',
+            icon: <ExternalLink width="16" height="16" />,
+            onClick: () => window.open(event.link, '_blank', 'noopener,noreferrer')
+          }
+        ]
+      : []),
+    ...(canCarry
+      ? [
+          {
+            value: 'carry-over',
+            label: 'Carry Over',
+            icon: <ArrowRight width="16" height="16" />,
+            onClick: () => setShowCarryOver(true)
+          }
+        ]
+      : []),
+    ...(onSkip && isSeriesInstance(event)
       ? [
           {
             value: 'skip-date',
@@ -81,181 +147,143 @@ export function TaskItem({
             onClick: onSkip
           }
         ]
-      : [];
+      : [])
+  ];
+
+  const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    if (e.target !== e.currentTarget) return;
+    const row = e.currentTarget;
+    const shortcuts: Record<string, (() => void) | undefined> = {
+      ArrowDown: () => focusNeighbour(row, 1),
+      ArrowUp: () => focusNeighbour(row, -1),
+      ' ': isExternal ? undefined : onToggleComplete,
+      Enter: isExternal ? undefined : onTaskClick,
+      '.': () => row.querySelector<HTMLElement>('[aria-label="Task actions"]')?.click()
+    };
+    const run = shortcuts[e.key];
+    if (!run) return;
+    e.preventDefault();
+    run();
+  };
 
   return (
     <>
       <Box
-        data-priority={event.priority || 'none'}
-        data-calendar-color={isExternal ? event.externalCalendarColor : undefined}
-        data-is-external={isExternal}
-        data-is-declined={declined}
+        data-task-row=""
+        data-next={isNext}
+        data-external={isExternal}
+        role="group"
+        aria-label={title}
+        tabIndex={0}
         onClick={isExternal ? undefined : onTaskClick}
-        borderColor="border.default"
-        borderLeftWidth="4px"
-        borderLeftColor="colorPalette.default"
-        borderRadius="md"
-        borderWidth="1px"
-        w="full"
-        p="3"
-        transition="all 0.2s"
-        className={css({
-          cursor: 'pointer',
-          bg: 'bg.default',
-          '&[data-is-external=true]': {
-            cursor: 'default',
-            bg: 'bg.subtle'
-          },
-          '&[data-is-declined=true]': {
-            opacity: 0.6
-          },
-          '&[data-is-external=false]:hover': {
-            bg: 'bg.subtle',
-            boxShadow: 'sm'
-          }
-        })}
+        onKeyDown={handleKeyDown}
+        className={rowStyles}
       >
-        <HStack
-          gap="2"
-          flexDirection={{ base: 'column', sm: 'row' }}
-          justify="space-between"
-          alignItems={{ base: 'stretch', sm: 'center' }}
+        {isExternal ? (
+          <Flex
+            data-calendar-color={event.externalCalendarColor}
+            gridArea="check"
+            justifyContent="center"
+            color="colorPalette.default"
+          >
+            <Calendar width="18" height="18" aria-hidden />
+          </Flex>
+        ) : (
+          <Checkbox
+            size="sm"
+            checked={completed}
+            onCheckedChange={onToggleComplete}
+            onClick={(e) => e.stopPropagation()}
+            aria-label={`Complete task: ${title}`}
+            gridArea="check"
+            justifyContent="center"
+            minW={{ base: '11', md: '7' }}
+            minH={{ base: '11', md: '8' }}
+          />
+        )}
+        <LinkifiedText
+          gridArea="title"
+          alignSelf={{ base: 'end', md: 'center' }}
+          color={completed || isDeclined(event) ? 'fg.muted' : 'fg.default'}
+          textDecoration={completed || isDeclined(event) ? 'line-through' : 'none'}
+          fontSize={{ base: 'md', md: 'sm' }}
+          fontWeight="medium"
+          lineHeight="1.4"
+          lineClamp="2"
+          overflowWrap="anywhere"
         >
-          <HStack flex="1" gap="2" alignItems="center" minW="0">
-            {isExternal ? (
-              <Box color="colorPalette.default">
-                <Calendar width="20" height="20" />
-              </Box>
-            ) : (
-              <Checkbox
-                size="sm"
-                checked={completed}
-                onCheckedChange={onToggleComplete}
-                onClick={(e) => e.stopPropagation()}
-                aria-label={`Complete task: ${event.title}`}
-              />
+          {title}
+        </LinkifiedText>
+        <Flex
+          display={{ base: 'flex', md: 'contents' }}
+          gap="2"
+          gridArea="details"
+          alignItems="center"
+          minW="0"
+          overflow="hidden"
+        >
+          <Text
+            as="span"
+            data-late={isPastDue(event)}
+            className={css({
+              gridArea: 'when',
+              flexShrink: '0',
+              color: 'fg.muted',
+              fontSize: 'xs',
+              fontWeight: 'medium',
+              fontVariantNumeric: 'tabular-nums',
+              whiteSpace: 'nowrap',
+              '&[data-late=true]': { color: 'red.11', fontWeight: 'semibold' }
+            })}
+          >
+            {when}
+          </Text>
+          <Flex gap="2" gridArea="meta" alignItems="center" minW="0" overflow="hidden">
+            {!onListedDay && time && (
+              <Text as="span" color="fg.muted" fontSize="xs" fontVariantNumeric="tabular-nums">
+                {time}
+              </Text>
             )}
-            <VStack flex="1" gap="1" alignItems="start" minW="0">
-              <HStack gap="2" alignItems="center" flexWrap="wrap">
-                {time && (
-                  <Text
-                    color="fg.muted"
-                    fontSize="sm"
-                    fontWeight="semibold"
-                    fontVariantNumeric="tabular-nums"
-                  >
-                    {time}
-                  </Text>
-                )}
-                <LinkifiedText
-                  color={completed ? 'fg.subtle' : 'fg.default'}
-                  textDecoration={completed || declined ? 'line-through' : 'none'}
-                  fontSize="sm"
-                  fontWeight="medium"
-                  lineClamp="2"
-                >
-                  {event.title}
-                </LinkifiedText>
-                {event.link && (
-                  <IconButton
-                    asChild
-                    variant="ghost"
-                    size="xs"
-                    aria-label="Open link"
-                    onClick={(e) => e.stopPropagation()}
-                    colorPalette="gray"
-                  >
-                    <a href={event.link} target="_blank" rel="noopener noreferrer">
-                      <ExternalLink width="14" height="14" />
-                    </a>
-                  </IconButton>
-                )}
-                {isExternal && event.externalCalendarName && (
-                  <Box data-calendar-color={event.externalCalendarColor}>
-                    <Badge variant="subtle" size="sm">
-                      {event.externalCalendarName}
-                    </Badge>
-                  </Box>
-                )}
-                {declined && (
-                  <Badge variant="subtle" colorPalette="gray" size="sm">
-                    Not going
-                  </Badge>
-                )}
-                {event.priority && <PriorityBadge priority={event.priority} size="sm" />}
-                {event.noteId && (
-                  <Badge variant="outline" colorPalette="blue" size="sm">
-                    <HStack gap="1">
-                      <FileText width="12" height="12" />
-                      Note
-                    </HStack>
-                  </Badge>
-                )}
-                {extraBadges}
-              </HStack>
-              <HStack gap="2" flexWrap="wrap">
-                {showCountdown && <Countdown targetDate={event.dueDate!} size="sm" />}
-                {event.labels && event.labels.length > 0 && (
-                  <>
-                    {event.labels.slice(0, 2).map((label) => (
-                      <Badge key={label} variant="subtle" size="sm">
-                        {label}
-                      </Badge>
-                    ))}
-                    {event.labels.length > 2 && (
-                      <Text color="fg.muted" fontSize="xs">
-                        +{event.labels.length - 2}
-                      </Text>
-                    )}
-                  </>
-                )}
-              </HStack>
-            </VStack>
-          </HStack>
-          <HStack gap="1" flexShrink={0} justify="flex-end">
-            {isExternal ? (
-              onCreateCopy && (
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onCreateCopy();
-                  }}
-                >
-                  <Copy width="14" height="14" />
+            {isNext && event.dueDate && <Countdown targetDate={event.dueDate} size="sm" />}
+            <TaskMeta event={event} extraBadges={extraBadges} />
+          </Flex>
+        </Flex>
+        <Box className={actionStyles} onClick={(e) => e.stopPropagation()}>
+          {event.link && (
+            <IconButton
+              asChild
+              variant="ghost"
+              size="xs"
+              aria-label="Open link"
+              hideBelow={isExternal ? undefined : 'md'}
+            >
+              <a href={event.link} target="_blank" rel="noopener noreferrer">
+                <ExternalLink width="14" height="14" />
+              </a>
+            </IconButton>
+          )}
+          {dragHandle}
+          {isExternal ? (
+            onCreateCopy && (
+              <Button size="xs" variant="outline" aria-label="Create Task" onClick={onCreateCopy}>
+                <Copy width="14" height="14" />
+                <Box as="span" hideBelow="md">
                   Create Task
-                </Button>
-              )
-            ) : (
-              <>
-                {onCarryOver && pastDue && canCarryOver(event) && (
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    onClick={(e) => {
-                      e.stopPropagation();
-                      setShowCarryOver(!showCarryOver);
-                    }}
-                    colorPalette="orange"
-                  >
-                    <ArrowRight width="14" height="14" />
-                    {showCarryOver ? 'Cancel' : 'Carry Over'}
-                  </Button>
-                )}
-                <TaskActionsMenu
-                  task={event}
-                  onEdit={onTaskClick}
-                  onDuplicate={onDuplicate}
-                  onDelete={onDelete}
-                  onMove={onMove}
-                  size="sm"
-                  extraActions={[...extraActions, ...skipAction]}
-                />
-              </>
-            )}
-          </HStack>
-        </HStack>
+                </Box>
+              </Button>
+            )
+          ) : (
+            <TaskActionsMenu
+              task={event}
+              onEdit={onTaskClick}
+              onDuplicate={onDuplicate}
+              onDelete={onDelete}
+              onMove={onMove}
+              size="sm"
+              extraActions={rowActions}
+            />
+          )}
+        </Box>
       </Box>
 
       {onCarryOver && showCarryOver && (
@@ -263,8 +291,7 @@ export function TaskItem({
           open={showCarryOver}
           onOpenChange={setShowCarryOver}
           onCarryOver={onCarryOver}
-          buttonText="Move Task"
-          colorPalette="orange"
+          title={`Carry over "${title}"`}
         />
       )}
     </>

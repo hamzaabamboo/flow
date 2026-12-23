@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { CalendarEvent, Habit } from '../../shared/types/calendar';
 import { isDeclined, isEventTask } from '../../shared/utils/ownerAnswer';
 import { isTaskCompleted } from '../../shared/utils/taskCompletion';
@@ -6,7 +7,8 @@ import {
   getJstDayStart,
   getJstMsOfDay,
   shiftDateKey,
-  toJstDateKey
+  toJstDateKey,
+  toJstDayNumber
 } from '../../shared/utils/timezone';
 
 export type AgendaViewMode = 'day' | 'week';
@@ -16,6 +18,23 @@ export interface AgendaBuckets {
   overdue: CalendarEvent[];
   upcoming: CalendarEvent[];
   unscheduled: CalendarEvent[];
+}
+
+export interface TaskAction {
+  value: string;
+  label: string;
+  icon: ReactNode;
+  onClick: (task: CalendarEvent) => void;
+}
+
+export interface TaskHandlers {
+  onToggleComplete: (event: CalendarEvent) => void;
+  onTaskClick: (event: CalendarEvent) => void;
+  onDuplicate: (event: CalendarEvent) => void;
+  onDelete: (event: CalendarEvent) => void;
+  onMove: (event: CalendarEvent) => void;
+  onSkip: (event: CalendarEvent) => void;
+  extraActions: TaskAction[];
 }
 
 export interface AgendaStats {
@@ -107,6 +126,32 @@ const priorityRank = (event: CalendarEvent) => {
 
 const byPriorityThenAge = (a: CalendarEvent, b: CalendarEvent) =>
   priorityRank(a) - priorityRank(b) || (a.createdAt ?? '').localeCompare(b.createdAt ?? '');
+
+export const listInDayOrder = (events: CalendarEvent[]) =>
+  events.toSorted(
+    (a, b) => Number(isDeclined(a)) - Number(isDeclined(b)) || dueTime(a) - dueTime(b)
+  );
+
+export const isOpen = (event: CalendarEvent) =>
+  !isTaskCompleted(event) && !isExternalEvent(event) && !isDeclined(event);
+
+export const nextTimedEvent = (events: CalendarEvent[], now: Date = new Date()) =>
+  events
+    .filter((event) => hasClockTime(event) && !isTaskCompleted(event) && !isDeclined(event))
+    .find((event) => new Date(event.dueDate!) > now);
+
+export const daysOverdue = (event: CalendarEvent, now: Date = new Date()) =>
+  toJstDayNumber(now) - toJstDayNumber(new Date(event.dueDate!));
+
+const RELATIVE_DAYS: Record<string, string> = { '-1': 'Yesterday', '0': 'Today', '1': 'Tomorrow' };
+
+export const describeDay = (dateKey: string, today: string) => {
+  const distance = Math.round((Date.parse(dateKey) - Date.parse(today)) / 86_400_000);
+  return (
+    RELATIVE_DAYS[distance] ??
+    (distance > 0 ? `In ${distance} days` : `${Math.abs(distance)} days ago`)
+  );
+};
 
 export function bucketEvents(
   events: CalendarEvent[],

@@ -1,256 +1,125 @@
-import { format } from 'date-fns';
-import { ExternalLink } from 'lucide-react';
 import { useDroppable } from '@dnd-kit/core';
-import { VStack, HStack, Box } from 'styled-system/jsx';
+import { format } from 'date-fns';
 import { css } from 'styled-system/css';
-import { Text } from '../ui/text';
-import { Checkbox } from '../ui/checkbox';
+import { Box, HStack, VStack } from 'styled-system/jsx';
 import type { CalendarEvent, Habit } from '../../shared/types/calendar';
+import { Checkbox } from '../ui/checkbox';
+import { Text } from '../ui/text';
+import { formatEventTime, toLocalDate } from './agendaEvents';
+import { HabitLink } from './HabitLink';
 import { WeekTask } from './WeekTask';
 
+interface WeekDayProps {
+  dateKey: string;
+  isToday: boolean;
+  habits: Habit[];
+  events: CalendarEvent[];
+  onToggleHabit: (habit: Habit) => void;
+  onTaskClick: (event: CalendarEvent) => void;
+  onToggleTask: (event: CalendarEvent) => void;
+  onOpenDay: () => void;
+}
+
+const LAST = '99:99';
+
+const columnStyles = css({
+  borderColor: 'border.subtle',
+  borderRadius: 'l3',
+  borderWidth: '1px',
+  minW: '0',
+  p: '1',
+  bg: 'bg.subtle',
+  '&[data-over=true]': { outline: '2px solid', outlineColor: 'colorPalette.default' }
+});
+
+const headerStyles = css({
+  display: 'flex',
+  gap: '1.5',
+  justifyContent: 'center',
+  alignItems: 'baseline',
+  borderRadius: 'l2',
+  w: 'full',
+  py: '2',
+  color: 'fg.muted',
+  fontSize: 'sm',
+  fontWeight: 'semibold',
+  fontVariantNumeric: 'tabular-nums',
+  cursor: 'pointer',
+  _hover: { bg: 'bg.muted' },
+  '&[aria-current=date]': { color: 'colorPalette.11' }
+});
+
 export function WeekDay({
-  date,
   dateKey,
   isToday,
-  isPast,
-  dayHabits,
-  dayEvents,
+  habits,
+  events,
   onToggleHabit,
   onTaskClick,
   onToggleTask,
-  onDateClick
-}: {
-  date: Date;
-  dateKey: string;
-  isToday: boolean;
-  isPast: boolean;
-  dayHabits: Habit[];
-  dayEvents: CalendarEvent[];
-  onToggleHabit: (params: { habitId: string; date: Date; completed: boolean }) => void;
-  onTaskClick: (event: CalendarEvent) => void;
-  onToggleTask: (event: CalendarEvent) => void;
-  onDateClick?: (date: Date) => void;
-}) {
-  const { setNodeRef, isOver } = useDroppable({
-    id: dateKey,
-    data: { date, dateKey }
-  });
+  onOpenDay
+}: WeekDayProps) {
+  const { setNodeRef, isOver } = useDroppable({ id: dateKey });
+  const date = toLocalDate(dateKey);
+  const items = [
+    ...habits.map((habit) => ({ habit, event: undefined, time: habit.reminderTime ?? LAST })),
+    ...events.map((event) => ({ habit: undefined, event, time: formatEventTime(event) ?? '' }))
+  ].toSorted((a, b) => a.time.localeCompare(b.time));
 
   return (
-    <Box
-      ref={setNodeRef}
-      className={css({
-        borderColor: 'border.default',
-        bg: 'bg.default',
-        opacity: 1,
-        transition: 'all 0.2s',
-        '&[data-is-today=true]': {
-          borderColor: 'colorPalette.default',
-          bg: 'colorPalette.subtle'
-        },
-        '&[data-is-past=true]': {
-          opacity: 0.7
-        },
-        '&[data-is-over=true]': {
-          borderColor: 'colorPalette.default',
-          borderWidth: '2px'
-        }
-      })}
-      key={date.toISOString()}
-      data-is-today={isToday}
-      data-is-past={isPast}
-      data-is-over={isOver}
-      borderRadius="lg"
-      borderWidth="1px"
-      overflow="hidden"
-    >
-      {/* Day Header */}
-      <Box
-        className={css({
-          bg: 'bg.subtle',
-          borderBottomWidth: '1px',
-          borderBottomColor: 'border.default',
-          py: '1',
-          px: '1',
-          transition: 'all 0.2s',
-          '&[data-is-today=true]': {
-            bg: 'colorPalette.subtle'
-          },
-          '&[data-clickable=true]': {
-            cursor: 'pointer'
-          },
-          '&[data-clickable=false]': {
-            cursor: 'default'
-          },
-          '&[data-clickable=true]:hover': {
-            bg: 'bg.muted'
-          },
-          '&[data-clickable=true][data-is-today=true]:hover': {
-            bg: 'colorPalette.muted'
-          }
-        })}
-        data-is-today={isToday}
-        data-clickable={!!onDateClick}
-        onClick={onDateClick ? () => onDateClick(date) : undefined}
+    <Box ref={setNodeRef} data-over={isOver} className={columnStyles}>
+      <button
+        type="button"
+        className={headerStyles}
+        aria-current={isToday ? 'date' : undefined}
+        aria-label={`Open ${format(date, 'EEEE, MMMM d')}`}
+        onClick={onOpenDay}
       >
-        <VStack gap="0" alignItems="center">
-          <Text
-            data-is-today={isToday}
-            className={css({
-              color: 'fg.muted',
-              fontSize: 'xs',
-              fontWeight: 'semibold',
-              textTransform: 'uppercase',
-              '&[data-is-today=true]': {
-                color: 'colorPalette.default'
-              }
-            })}
-          >
-            {format(date, 'EEE')}
-          </Text>
-          <Text
-            data-is-today={isToday}
-            className={css({
-              color: 'fg.default',
-              fontSize: 'lg',
-              fontWeight: 'bold',
-              '&[data-is-today=true]': {
-                color: 'colorPalette.default'
-              }
-            })}
-          >
-            {format(date, 'd')}
-          </Text>
-        </VStack>
-      </Box>
-
-      {/* Day Content */}
-      <Box minH="xs" maxH="2xl" p="1" overflowY="auto">
-        <VStack gap="1" alignItems="stretch">
-          {/* Combined Habits and Tasks - Sorted by Time */}
-          {(() => {
-            // Combine habits and tasks with a type indicator
-            const combined = [
-              ...dayHabits.map((h) => ({
-                type: 'habit' as const,
-                item: h,
-                time: h.reminderTime
-              })),
-              ...dayEvents.map((e) => ({
-                type: 'task' as const,
-                item: e,
-                time: e.dueDate
-              }))
-            ];
-
-            // Sort by time
-            combined.sort((a, b) => {
-              if (a.time && b.time) {
-                let aTime: number;
-                let bTime: number;
-
-                // For habits, reminderTime is "HH:mm" format - convert to minutes since midnight
-                if (a.type === 'habit') {
-                  const [hours, minutes] = a.time.split(':').map(Number);
-                  aTime = hours * 60 + minutes;
-                } else {
-                  // For tasks, dueDate is ISO string - extract time
-                  const taskDate = new Date(a.time);
-                  aTime = taskDate.getHours() * 60 + taskDate.getMinutes();
-                }
-
-                if (b.type === 'habit') {
-                  const [hours, minutes] = b.time.split(':').map(Number);
-                  bTime = hours * 60 + minutes;
-                } else {
-                  const taskDate = new Date(b.time);
-                  bTime = taskDate.getHours() * 60 + taskDate.getMinutes();
-                }
-
-                return aTime - bTime;
-              }
-              // Items without time go to bottom
-              if (!a.time) return 1;
-              if (!b.time) return -1;
-              return 0;
-            });
-
-            return combined.map((item) => {
-              if (item.type === 'habit') {
-                const habit = item.item;
-                return (
-                  <Box
-                    className={css({
-                      bg: 'bg.muted',
-                      '&[data-completed=true]': {
-                        bg: 'green.subtle'
-                      }
-                    })}
-                    key={`habit-${habit.id}-${dateKey}`}
-                    onClick={() =>
-                      onToggleHabit({
-                        habitId: habit.id,
-                        date,
-                        completed: !habit.completedToday
-                      })
-                    }
-                    data-completed={habit.completedToday}
-                    cursor="pointer"
-                    borderLeftWidth="3px"
-                    borderLeftColor="colorPalette.default"
-                    borderRadius="sm"
-                    p="1"
-                    transition="all 0.2s"
-                    _hover={{ bg: 'bg.subtle' }}
-                  >
-                    <HStack gap="1" justifyContent="space-between" alignItems="center">
-                      <Checkbox checked={habit.completedToday} size="sm" readOnly flex="1" minW="0">
-                        <Text
-                          textDecoration={habit.completedToday ? 'line-through' : 'none'}
-                          fontSize="xs"
-                          fontWeight="medium"
-                          lineHeight="1.2"
-                        >
-                          {habit.name}
-                        </Text>
-                      </Checkbox>
-                      <HStack gap="1" alignItems="center">
-                        {habit.link && (
-                          <a
-                            href={habit.link}
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            onClick={(e) => e.stopPropagation()}
-                            style={{ display: 'flex', alignItems: 'center' }}
-                          >
-                            <ExternalLink width="12" height="12" />
-                          </a>
-                        )}
-                        {(habit.currentStreak ?? 0) > 0 && (
-                          <Text fontSize="xs" fontWeight="bold">
-                            🔥{habit.currentStreak}
-                          </Text>
-                        )}
-                      </HStack>
-                    </HStack>
-                  </Box>
-                );
-              } else {
-                const event = item.item;
-                return (
-                  <WeekTask
-                    key={`${event.id}-${event.instanceDate}`}
-                    event={event}
-                    dateKey={dateKey}
-                    onTaskClick={onTaskClick}
-                    onToggleTask={onToggleTask}
-                  />
-                );
-              }
-            });
-          })()}
-        </VStack>
-      </Box>
+        <span>{format(date, 'EEE')}</span>
+        <span>{format(date, 'd')}</span>
+      </button>
+      <VStack gap="1" alignItems="stretch" minH="xs">
+        {items.map(({ habit, event }) =>
+          event ? (
+            <WeekTask
+              key={`${event.id}-${event.instanceDate}`}
+              event={event}
+              onTaskClick={onTaskClick}
+              onToggleTask={onToggleTask}
+            />
+          ) : (
+            <HStack key={`habit-${habit.id}`} gap="1" borderRadius="l2" px="1.5">
+              <Checkbox
+                size="sm"
+                checked={habit.completedToday}
+                onCheckedChange={() => onToggleHabit(habit)}
+                flex="1"
+                minW="0"
+                minH="8"
+                cursor="pointer"
+              >
+                <Text
+                  as="span"
+                  color="fg.muted"
+                  textDecoration={habit.completedToday ? 'line-through' : 'none'}
+                  fontSize="xs"
+                  lineHeight="1.35"
+                  lineClamp="2"
+                  overflowWrap="anywhere"
+                >
+                  {habit.name}
+                </Text>
+              </Checkbox>
+              {(habit.currentStreak ?? 0) > 0 && (
+                <Text fontSize="xs" fontVariantNumeric="tabular-nums">
+                  🔥{habit.currentStreak}
+                </Text>
+              )}
+              {habit.link && <HabitLink href={habit.link} name={habit.name} />}
+            </HStack>
+          )
+        )}
+      </VStack>
     </Box>
   );
 }

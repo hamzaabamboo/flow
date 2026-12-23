@@ -1,147 +1,81 @@
 import { render, screen, within } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, it, expect, vi } from 'vitest';
-import { OverdueTasksCard } from '../OverdueTasksCard';
-import { DialogProvider } from '../../../utils/useDialogs';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CalendarEvent } from '../../../shared/types/calendar';
-import { toJstDateKey } from '../../../shared/utils/timezone';
-import React from 'react';
+import { OverdueTasksCard } from '../OverdueTasksCard';
+import { createHandlers } from './taskHandlers';
+
+const task = (id: string, day: number, extra: Partial<CalendarEvent> = {}): CalendarEvent => ({
+  id,
+  title: `Task ${id}`,
+  type: 'task',
+  completed: false,
+  dueDate: `2026-12-${String(day).padStart(2, '0')}T10:00:00+09:00`,
+  ...extra
+});
+
+const show = (overdueTasks: CalendarEvent[]) => {
+  const { onCreateCopy: _, ...handlers } = createHandlers();
+  render(<OverdueTasksCard overdueTasks={overdueTasks} {...handlers} />);
+  return handlers;
+};
 
 describe('OverdueTasksCard', () => {
-  const mockTasks: CalendarEvent[] = [
-    {
-      id: '1',
-      title: 'Overdue 1',
-      dueDate: '2020-01-01T10:00:00Z',
-      type: 'task',
-      completed: false,
-      instanceDate: '2020-01-01',
-      space: 'work'
-    },
-    {
-      id: '2',
-      title: 'Overdue 2',
-      dueDate: '2020-01-01T08:00:00Z',
-      type: 'task',
-      completed: false,
-      instanceDate: '2020-01-01',
-      space: 'personal'
-    }
-  ];
-
-  const mockHandlers = {
-    onCarryOver: vi.fn(),
-    onToggleComplete: vi.fn(),
-    onTaskClick: vi.fn(),
-    onDuplicate: vi.fn(),
-    onDelete: vi.fn(),
-    onMove: vi.fn()
-  };
-
-  const renderWithDialog = (ui: React.ReactElement) => {
-    return render(<DialogProvider>{ui}</DialogProvider>);
-  };
-
-  it('should render list of overdue tasks', () => {
-    renderWithDialog(<OverdueTasksCard overdueTasks={mockTasks} {...mockHandlers} />);
-
-    expect(screen.getByText('Overdue Tasks')).toBeInTheDocument();
-    expect(screen.getByText('2 tasks overdue')).toBeInTheDocument();
-    expect(screen.getByText('Overdue 1')).toBeInTheDocument();
-    expect(screen.getByText('Overdue 2')).toBeInTheDocument();
+  beforeEach(() => {
+    vi.useFakeTimers({ now: new Date('2026-12-24T12:00:00+09:00'), toFake: ['Date'] });
   });
 
-  it('should call onCarryOver when "Carry Over All" is clicked and dialog confirmed', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('shows four rows first and the rest on request', async () => {
     const user = userEvent.setup();
-    renderWithDialog(<OverdueTasksCard overdueTasks={mockTasks} {...mockHandlers} />);
+    show([8, 9, 10, 11, 12, 13].map((day) => task(`${day}`, day)));
+    expect(screen.getByRole('heading', { level: 2, name: 'Overdue' })).toBeInTheDocument();
+    expect(screen.getByText('6, oldest 16 days')).toBeInTheDocument();
+    expect(screen.getByText('Dec 8')).toBeInTheDocument();
+    expect(screen.getAllByRole('checkbox')).toHaveLength(4);
 
-    const carryOverAllBtn = screen.getByRole('button', { name: /Carry Over All/i });
-    await user.click(carryOverAllBtn);
-
-    // Wait for CarryOverControls dialog
-    const dialog = await screen.findByRole('dialog');
-    const moveBtn = within(dialog).getByRole('button', { name: /Carry Over All/i });
-    await user.click(moveBtn);
-
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(mockTasks, toJstDateKey(new Date()));
+    await user.click(screen.getByRole('button', { name: 'Show all 6' }));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(6);
+    await user.click(screen.getByRole('button', { name: 'Show fewer' }));
+    expect(screen.getAllByRole('checkbox')).toHaveLength(4);
   });
 
-  it('should call onCarryOver for a single task via Carry Over button', async () => {
+  it('moves the latest date of each task and says what stays', async () => {
     const user = userEvent.setup();
-    renderWithDialog(<OverdueTasksCard overdueTasks={[mockTasks[0]]} {...mockHandlers} />);
+    const older = task('weekly', 9, { recurringPattern: 'weekly', instanceDate: '2026-12-09' });
+    const latest = task('weekly', 16, { recurringPattern: 'weekly', instanceDate: '2026-12-16' });
+    const single = task('single', 20);
+    const live = task('live', 12, { labels: ['event'] });
+    const { onCarryOver } = show([older, live, latest, single]);
 
-    // Find the specific task item's Carry Over button
-    // It's a button with text "Carry Over" (not "Carry Over All")
-    const buttons = screen.getAllByRole('button', { name: /Carry Over/i });
-    const carryOverBtn = buttons.find((b) => b.textContent?.trim() === 'Carry Over');
-    await user.click(carryOverBtn!);
-
+    await user.click(screen.getByRole('button', { name: 'Carry over all' }));
     const dialog = await screen.findByRole('dialog');
-    const moveBtn = within(dialog).getByRole('button', { name: /Move Task/i });
-    await user.click(moveBtn);
-
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith([mockTasks[0]], toJstDateKey(new Date()));
+    expect(within(dialog).getByText('Carry over 2 tasks')).toBeInTheDocument();
+    expect(dialog).toHaveTextContent('Of a repeating task only the latest missed date moves.');
+    expect(dialog).toHaveTextContent('1 event keeps its own date.');
+    await user.click(within(dialog).getByRole('button', { name: 'Carry over' }));
+    expect(onCarryOver).toHaveBeenCalledWith([latest, single], '2026-12-24');
   });
 
-  it('should return null when no overdue tasks', () => {
-    const { container } = renderWithDialog(
-      <OverdueTasksCard overdueTasks={[]} {...mockHandlers} />
-    );
+  it('carries one task over from its menu', async () => {
+    const user = userEvent.setup();
+    const single = task('single', 20);
+    const { onCarryOver } = show([single]);
+    await user.click(screen.getByLabelText('Task actions'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Carry Over' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.click(within(dialog).getByRole('button', { name: 'Carry over' }));
+    expect(onCarryOver).toHaveBeenCalledWith([single], '2026-12-24');
+  });
+
+  it('hides the button when only events are left, and itself when nothing is', () => {
+    show([task('live', 12, { labels: ['event'] })]);
+    expect(screen.queryByRole('button', { name: /Carry over/ })).not.toBeInTheDocument();
+    const { onCreateCopy: _, ...handlers } = createHandlers();
+    const { container } = render(<OverdueTasksCard overdueTasks={[]} {...handlers} />);
     expect(container.firstChild).toBeNull();
-  });
-
-  it('should render board and column names as badges', () => {
-    const tasksWithBoard: CalendarEvent[] = [
-      {
-        ...mockTasks[0],
-        boardName: 'Work Board',
-        columnName: 'To Do'
-      }
-    ];
-
-    renderWithDialog(<OverdueTasksCard overdueTasks={tasksWithBoard} {...mockHandlers} />);
-
-    expect(screen.getByText('Work Board')).toBeInTheDocument();
-    expect(screen.getByText('To Do')).toBeInTheDocument();
-  });
-
-  it('should call callbacks for task actions', async () => {
-    const user = userEvent.setup();
-    renderWithDialog(<OverdueTasksCard overdueTasks={[mockTasks[0]]} {...mockHandlers} />);
-
-    await user.click(screen.getByLabelText(/Task actions/i));
-
-    await user.click(await screen.findByRole('menuitem', { name: /Duplicate/i }));
-    expect(mockHandlers.onDuplicate).toHaveBeenCalled();
-
-    await user.click(screen.getByLabelText(/Task actions/i));
-    await user.click(await screen.findByRole('menuitem', { name: /Delete/i }));
-    expect(mockHandlers.onDelete).toHaveBeenCalled();
-
-    await user.click(screen.getByLabelText(/Task actions/i));
-    await user.click(await screen.findByRole('menuitem', { name: /Move to Board/i }));
-    expect(mockHandlers.onMove).toHaveBeenCalled();
-  });
-
-  it('should carry only the latest date of a series and leave concerts alone', async () => {
-    const user = userEvent.setup();
-    const series = { ...mockTasks[0], id: 'series', recurringPattern: 'weekly' };
-    const older = { ...series, instanceDate: '2020-01-01' };
-    const latest = { ...series, instanceDate: '2020-01-08', dueDate: '2020-01-08T10:00:00Z' };
-    const concert = { ...mockTasks[1], labels: ['event'] };
-    renderWithDialog(
-      <OverdueTasksCard overdueTasks={[older, latest, concert]} {...mockHandlers} />
-    );
-
-    await user.click(screen.getByRole('button', { name: /Carry Over All/i }));
-    const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: /Carry Over All/i }));
-    expect(mockHandlers.onCarryOver).toHaveBeenLastCalledWith([latest], expect.any(String));
-  });
-
-  it('should hide "Carry Over All" when nothing can be moved', () => {
-    const concert = { ...mockTasks[0], labels: ['event'] };
-    renderWithDialog(<OverdueTasksCard overdueTasks={[concert]} {...mockHandlers} />);
-    expect(screen.queryByRole('button', { name: /Carry Over/i })).not.toBeInTheDocument();
   });
 });

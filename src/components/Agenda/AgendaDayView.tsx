@@ -1,92 +1,67 @@
 import { format } from 'date-fns';
+import type { ReactNode } from 'react';
 import { VStack } from 'styled-system/jsx';
-import * as Card from '../ui/styled/card';
-import { Badge } from '../ui/badge';
-import { Text } from '../ui/text';
-import { TaskItem, type TaskAction } from './TaskItem';
 import type { CalendarEvent } from '../../shared/types/calendar';
-import { isDeclined } from '../../shared/utils/ownerAnswer';
+import { isTaskCompleted } from '../../shared/utils/taskCompletion';
+import { openQuickAdd } from '../QuickAdd/openQuickAdd';
+import { Button } from '../ui/button';
+import { Text } from '../ui/text';
+import {
+  isOpen,
+  listInDayOrder,
+  nextTimedEvent,
+  toLocalDate,
+  type TaskHandlers
+} from './agendaEvents';
+import { AgendaSection } from './AgendaSection';
+import { TaskRows } from './TaskRows';
 
-interface AgendaDayViewProps {
-  selectedDate: Date;
+interface AgendaDayViewProps extends TaskHandlers {
+  selectedDate: string;
+  today: string;
   events: CalendarEvent[];
-  onToggleComplete: (event: CalendarEvent) => void;
-  onTaskClick: (event: CalendarEvent) => void;
-  onDuplicate?: (event: CalendarEvent) => void;
-  onDelete?: (event: CalendarEvent) => void;
-  onMove?: (event: CalendarEvent) => void;
-  onSkip?: (event: CalendarEvent) => void;
-  onCarryOver?: (event: CalendarEvent, dateKey: string) => void;
-  onCreateCopy?: (event: CalendarEvent) => void;
-  extraActions?: TaskAction[];
+  onCarryOver: (events: CalendarEvent[], dateKey: string) => void;
+  onCreateCopy: (event: CalendarEvent) => void;
+  actions?: ReactNode;
+  renderDragHandle?: (event: CalendarEvent) => ReactNode;
 }
 
 export function AgendaDayView({
   selectedDate,
+  today,
   events,
-  onToggleComplete,
-  onTaskClick,
-  onDuplicate,
-  onDelete,
-  onMove,
-  onSkip,
-  onCarryOver,
-  onCreateCopy,
-  extraActions
+  actions,
+  ...rows
 }: AgendaDayViewProps) {
-  const sortedEvents = events.toSorted((a, b) => {
-    if (isDeclined(a) !== isDeclined(b)) return isDeclined(a) ? 1 : -1;
-    // Sort by dueDate time (earliest first)
-    if (a.dueDate && b.dueDate) {
-      return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-    }
-    // Tasks without due times go to bottom
-    if (!a.dueDate) return 1;
-    if (!b.dueDate) return -1;
-    return 0;
-  });
+  const isToday = selectedDate === today;
+  const listed = listInDayOrder(events);
+  const openCount = events.filter(isOpen).length;
+  const doneCount = events.filter(isTaskCompleted).length;
+  const dayName = isToday ? 'today' : `on ${format(toLocalDate(selectedDate), 'EEE, MMM d')}`;
 
   return (
-    <Card.Root>
-      <Card.Body p="4">
-        <VStack gap="2" alignItems="stretch">
-          <Text mb="2" fontSize="lg" fontWeight="semibold">
-            Tasks for {format(selectedDate, 'MMM d')}
+    <AgendaSection
+      title={isToday ? 'Today' : format(toLocalDate(selectedDate), 'EEE, MMM d')}
+      meta={doneCount ? `${openCount} open, ${doneCount} done` : openCount || undefined}
+      actions={actions}
+    >
+      {listed.length > 0 ? (
+        <TaskRows
+          {...rows}
+          events={listed}
+          onListedDay
+          nextEvent={isToday ? nextTimedEvent(listed) : undefined}
+        />
+      ) : (
+        <VStack gap="3" py="8" px="3.5">
+          <Text color="fg.muted" fontSize="sm">
+            Nothing due {dayName}
           </Text>
-          {sortedEvents.map((event) => (
-            <TaskItem
-              key={`${event.id}-${event.instanceDate}`}
-              event={event}
-              onToggleComplete={() => onToggleComplete(event)}
-              onTaskClick={() => onTaskClick(event)}
-              onDuplicate={onDuplicate ? () => onDuplicate(event) : undefined}
-              onDelete={onDelete ? () => onDelete(event) : undefined}
-              onMove={onMove ? () => onMove(event) : undefined}
-              onSkip={onSkip ? () => onSkip(event) : undefined}
-              onCarryOver={onCarryOver ? (dateKey) => onCarryOver(event, dateKey) : undefined}
-              onCreateCopy={onCreateCopy ? () => onCreateCopy(event) : undefined}
-              extraActions={extraActions}
-              extraBadges={
-                event.boardName && event.columnName ? (
-                  <>
-                    <Badge size="sm" variant="outline">
-                      {event.boardName}
-                    </Badge>
-                    <Badge size="sm" variant="subtle">
-                      {event.columnName}
-                    </Badge>
-                  </>
-                ) : null
-              }
-            />
-          ))}
-          {events.length === 0 && (
-            <Text py="8" color="fg.subtle" textAlign="center">
-              No tasks scheduled
-            </Text>
-          )}
+          <Button variant="outline" size="sm" h={{ base: '11', md: '9' }} onClick={openQuickAdd}>
+            Add task
+          </Button>
         </VStack>
-      </Card.Body>
-    </Card.Root>
+      )}
+    </AgendaSection>
   );
 }

@@ -1,283 +1,160 @@
-import { render, screen, fireEvent, act } from '@testing-library/react';
-import { userEvent } from '@testing-library/user-event';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { AgendaWeekView } from '../AgendaWeekView';
-import type { CalendarEvent, Habit } from '../../../shared/types/calendar';
-import React from 'react';
 import type { DndContextProps, DragEndEvent } from '@dnd-kit/core';
+import { act, render, screen, within } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { CalendarEvent, Habit } from '../../../shared/types/calendar';
+import { bucketEvents } from '../agendaEvents';
+import { AgendaWeekView } from '../AgendaWeekView';
+import { createHandlers } from './taskHandlers';
 
-declare global {
-  var lastWeekDndProps: DndContextProps | undefined;
-}
+const { dnd } = vi.hoisted(() => ({ dnd: { props: {} as DndContextProps } }));
 
-// Mock DndContext to capture props
-vi.mock('@dnd-kit/core', async () => {
-  const actual = (await vi.importActual('@dnd-kit/core')) as unknown as object;
+vi.mock('@dnd-kit/core', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('@dnd-kit/core')>();
   return {
     ...actual,
     DndContext: (props: DndContextProps) => {
-      globalThis.lastWeekDndProps = props;
-      return <div data-testid="dnd-context">{props.children}</div>;
-    },
-    useDraggable: vi.fn(() => ({
-      attributes: {},
-      listeners: {},
-      setNodeRef: vi.fn(),
-      transform: null,
-      isDragging: false
-    })),
-    useDroppable: vi.fn(() => ({
-      setNodeRef: vi.fn(),
-      isOver: false
-    })),
-    DragOverlay: ({ children }: { children: React.ReactNode }) => <div>{children}</div>
+      dnd.props = props;
+      return <actual.DndContext {...props} />;
+    }
   };
 });
+vi.mock('../../QuickAdd/openQuickAdd', () => ({ openQuickAdd: vi.fn() }));
+
+const today = '2026-12-24';
+const task = (title: string, dueDate: string, extra: Partial<CalendarEvent> = {}) =>
+  ({ id: title, title, type: 'task', completed: false, dueDate, ...extra }) as CalendarEvent;
+const dentist = task('Dentist', '2026-12-24T15:00:00+09:00', { priority: 'high' });
+const events = [
+  dentist,
+  task('Meeting', '2026-12-24T18:00:00+09:00', { type: 'external' }),
+  task('Live', '2026-12-26T19:00:00+09:00', { labels: ['event', 'status:secured'] })
+];
+const habit = (checkDate: string): Habit => ({
+  id: 'h1',
+  name: 'Stretch',
+  frequency: 'daily',
+  active: true,
+  completedToday: false,
+  currentStreak: 3,
+  checkDate
+});
+
+const show = (isWide: boolean) => {
+  vi.mocked(window.matchMedia).mockImplementation(
+    (media) =>
+      ({
+        media,
+        matches: isWide,
+        addEventListener: vi.fn(),
+        removeEventListener: vi.fn()
+      }) as unknown as MediaQueryList
+  );
+  const handlers = {
+    ...createHandlers(),
+    onToggleHabits: vi.fn(),
+    onSelectDate: vi.fn(),
+    onOpenDay: vi.fn(),
+    onTaskDrop: vi.fn()
+  };
+  render(
+    <AgendaWeekView
+      selectedDate={today}
+      today={today}
+      byDay={bucketEvents(events, today, 'week').byDay}
+      habits={[habit('2026-12-24'), habit('2026-12-25')]}
+      {...handlers}
+    />
+  );
+  return handlers;
+};
+
+const drop = (event: CalendarEvent, day: string) =>
+  act(async () =>
+    dnd.props.onDragEnd?.({
+      active: { data: { current: { event, originalDate: today } } },
+      over: { id: day }
+    } as unknown as DragEndEvent)
+  );
 
 describe('AgendaWeekView', () => {
   beforeEach(() => {
-    vi.clearAllMocks();
+    vi.useFakeTimers({ now: new Date(`${today}T12:00:00+09:00`), toFake: ['Date'] });
   });
-  const selectedDate = new Date('2024-12-25'); // A Wednesday
-  const groupedEvents: Record<string, CalendarEvent[]> = {
-    '2024-12-25': [
-      {
-        id: 't1',
-        title: 'Task 1',
-        dueDate: '2024-12-25T10:00:00Z',
-        type: 'task',
-        completed: false,
-        instanceDate: '2024-12-25',
-        space: 'work'
-      },
-      {
-        id: 'ext-1',
-        title: 'External Event',
-        dueDate: '2024-12-25T09:00:00Z',
-        type: 'external',
-        completed: false,
-        instanceDate: '2024-12-25',
-        space: 'work',
-        externalCalendarColor: 'blue'
-      }
-    ]
-  };
-  const habits: Habit[] = [
-    {
-      id: 'h1',
-      name: 'Habit 1',
-      frequency: 'daily',
-      completedToday: false,
-      checkDate: '2024-12-25',
-      reminderTime: '08:00',
-      currentStreak: 5,
-      space: 'personal',
-      createdAt: '2024-01-01',
-      active: true
-    }
-  ];
 
-  const mockHandlers = {
-    onToggleHabit: vi.fn(),
-    onTaskClick: vi.fn(),
-    onToggleTask: vi.fn(),
-    onTaskDrop: vi.fn(),
-    onDateClick: vi.fn()
-  };
+  afterEach(() => {
+    vi.useRealTimers();
+  });
 
-  it('should render 7 days of the week', () => {
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habits}
-        {...mockHandlers}
-      />
-    );
+  describe('on a wide screen', () => {
+    it('shows seven days with times, habits and answers in words', () => {
+      show(true);
+      expect(screen.getAllByRole('button', { name: /^Open \w+day, December/ })).toHaveLength(7);
+      expect(screen.getByText('15:00')).toBeInTheDocument();
+      expect(screen.getByText('Ticket secured')).toBeInTheDocument();
+      expect(screen.getByText('High')).toBeInTheDocument();
+      expect(screen.getAllByRole('checkbox', { name: 'Stretch' })).toHaveLength(2);
+      expect(
+        screen.queryByRole('checkbox', { name: 'Complete task: Meeting' })
+      ).not.toBeInTheDocument();
+    });
 
-    const days = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-    days.forEach((day) => {
-      expect(screen.getByText(day)).toBeInTheDocument();
+    it('opens a task, a day, and toggles tasks and habits', async () => {
+      const user = userEvent.setup();
+      const handlers = show(true);
+      await user.click(screen.getByRole('button', { name: 'Dentist' }));
+      expect(handlers.onTaskClick).toHaveBeenCalledWith(dentist);
+      await user.click(screen.getByRole('checkbox', { name: 'Complete task: Dentist' }));
+      expect(handlers.onToggleComplete).toHaveBeenCalledWith(dentist);
+      await user.click(screen.getAllByRole('checkbox', { name: 'Stretch' })[1]);
+      expect(handlers.onToggleHabits).toHaveBeenCalledWith([
+        { habitId: 'h1', date: '2026-12-25', completed: true }
+      ]);
+      await user.click(screen.getByRole('button', { name: 'Open Friday, December 25' }));
+      expect(handlers.onOpenDay).toHaveBeenCalledWith('2026-12-25');
+    });
+
+    it('moves a dropped task and keeps its time', async () => {
+      const { onTaskDrop } = show(true);
+      await drop(dentist, '2026-12-26');
+      expect(onTaskDrop).toHaveBeenCalledWith(dentist, new Date('2026-12-26T15:00:00+09:00'));
+      await drop(dentist, today);
+      expect(onTaskDrop).toHaveBeenCalledTimes(1);
     });
   });
 
-  it('should render tasks and habits sorted by time', () => {
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habits}
-        {...mockHandlers}
-      />
-    );
+  describe('on a narrow screen', () => {
+    it('shows a strip of days and the tasks of the selected one', async () => {
+      const user = userEvent.setup();
+      const handlers = show(false);
+      const strip = screen.getByRole('group', { name: 'Days of the week' });
+      expect(within(strip).getAllByRole('button')).toHaveLength(7);
+      expect(
+        within(strip).getByRole('button', { name: 'Thursday, December 24, 1 open' })
+      ).toHaveAttribute('aria-pressed', 'true');
+      expect(screen.getByText('Dentist')).toBeInTheDocument();
+      expect(screen.queryByText('Live')).not.toBeInTheDocument();
 
-    expect(screen.getByText('Task 1')).toBeInTheDocument();
-    expect(screen.getByText('External Event')).toBeInTheDocument();
-    expect(screen.getByText('Habit 1')).toBeInTheDocument();
-
-    // Check for streak
-    expect(screen.getByText('🔥5')).toBeInTheDocument();
-  });
-
-  it('should show the start time of tasks and external events', () => {
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habits}
-        {...mockHandlers}
-      />
-    );
-
-    expect(screen.getByText('19:00')).toBeInTheDocument();
-    expect(screen.getByText('18:00')).toBeInTheDocument();
-  });
-
-  it('should render external events without checkbox', () => {
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habits}
-        {...mockHandlers}
-      />
-    );
-
-    const extEvent = screen.getByText('External Event');
-    // External events are rendered as simple Text, not inside Checkbox
-    // In our implementation, non-external are inside Checkbox
-    expect(extEvent.closest('label')).toBeNull();
-  });
-
-  it('should call onToggleHabit when habit is clicked', () => {
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habits}
-        {...mockHandlers}
-      />
-    );
-
-    fireEvent.click(screen.getByText('Habit 1'));
-    expect(mockHandlers.onToggleHabit).toHaveBeenCalledWith(
-      expect.objectContaining({
-        habitId: 'h1',
-        completed: true
-      })
-    );
-  });
-
-  it('should call onTaskClick when task title is clicked', () => {
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habits}
-        {...mockHandlers}
-      />
-    );
-
-    fireEvent.click(screen.getByText('Task 1'));
-    expect(mockHandlers.onTaskClick).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 't1'
-      })
-    );
-  });
-
-  it('should call onToggleTask when task checkbox is toggled', async () => {
-    const user = userEvent.setup();
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habits}
-        {...mockHandlers}
-      />
-    );
-
-    const checkbox = screen.getByRole('checkbox', { name: /Task 1/i });
-    await user.click(checkbox);
-
-    expect(mockHandlers.onToggleTask).toHaveBeenCalledWith(
-      expect.objectContaining({
-        id: 't1'
-      })
-    );
-  });
-
-  it('should handle habit with link', () => {
-    const habitsWithLink: Habit[] = [{ ...habits[0], link: 'http://example.com' }];
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habitsWithLink}
-        {...mockHandlers}
-      />
-    );
-
-    const link = screen.getByRole('link');
-    expect(link).toHaveAttribute('href', 'http://example.com');
-  });
-
-  it('should filter habits by frequency when viewMode is "day"', () => {
-    const mixedHabits: Habit[] = [
-      { ...habits[0], id: 'h1', frequency: 'daily', name: 'Daily Habit' },
-      { ...habits[0], id: 'h2', frequency: 'weekly', targetDays: [0], name: 'Sunday Habit' } // Sunday
-    ];
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="day"
-        groupedEvents={{}}
-        habits={mixedHabits}
-        {...mockHandlers}
-      />
-    );
-
-    // Selected date is 2024-12-25 (Wednesday)
-    // Daily habit should appear on all 7 days
-    expect(screen.getAllByText('Daily Habit')).toHaveLength(7);
-    // Sunday habit should appear exactly once
-    expect(screen.getAllByText('Sunday Habit')).toHaveLength(1);
-  });
-
-  it('should call onTaskDrop when a task is dropped on a different day', async () => {
-    render(
-      <AgendaWeekView
-        selectedDate={selectedDate}
-        viewMode="week"
-        groupedEvents={groupedEvents}
-        habits={habits}
-        {...mockHandlers}
-      />
-    );
-
-    const dndProps = globalThis.lastWeekDndProps;
-
-    await act(async () => {
-      dndProps?.onDragEnd?.({
-        active: {
-          id: 't1',
-          data: { current: { event: groupedEvents['2024-12-25'][0], originalDate: '2024-12-25' } }
-        },
-        over: { id: '2024-12-26' } // Move to next day
-      } as unknown as DragEndEvent);
+      await user.click(
+        within(strip).getByRole('button', { name: 'Saturday, December 26, 1 open' })
+      );
+      expect(handlers.onSelectDate).toHaveBeenCalledWith('2026-12-26');
+      await user.click(screen.getByRole('button', { name: 'Open day' }));
+      expect(handlers.onOpenDay).toHaveBeenCalledWith(today);
     });
 
-    expect(mockHandlers.onTaskDrop).toHaveBeenCalledWith(
-      groupedEvents['2024-12-25'][0],
-      new Date('2024-12-26T10:00:00Z')
-    );
+    it('offers a grip for tasks, not for calendar entries, and ticks habits', async () => {
+      const user = userEvent.setup();
+      const { onToggleHabits } = show(false);
+      expect(
+        screen
+          .getAllByRole('button', { name: /to another day$/ })
+          .map((grip) => grip.getAttribute('aria-label'))
+      ).toEqual(['Move Dentist to another day']);
+      await user.click(screen.getByRole('button', { name: 'Complete all' }));
+      expect(onToggleHabits).toHaveBeenCalledWith([
+        { habitId: 'h1', date: today, completed: true }
+      ]);
+    });
   });
 });

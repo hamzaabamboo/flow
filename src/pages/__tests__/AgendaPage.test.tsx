@@ -26,6 +26,9 @@ vi.mock('../../api/client', async () => {
   };
 });
 
+const { openQuickAdd } = vi.hoisted(() => ({ openQuickAdd: vi.fn() }));
+vi.mock('../../components/QuickAdd/openQuickAdd', () => ({ openQuickAdd }));
+
 function TestProviders({
   children,
   queryClient,
@@ -92,7 +95,7 @@ const showEvents = (events: unknown[]) =>
   );
 
 const rowOf = async (title: string) =>
-  (await screen.findByText(title)).closest('div[data-priority]') as HTMLElement;
+  (await screen.findByText(title)).closest('[data-task-row]') as HTMLElement;
 
 describe('AgendaPage', () => {
   const reschedule = vi.fn();
@@ -193,21 +196,34 @@ describe('AgendaPage', () => {
     renderWithProviders(<AgendaPage />);
     await screen.findByText('Task 1');
     await user.click(screen.getByRole('button', { name: 'Week' }));
-    expect(await screen.findByText('Weekly Stats')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Week' })).toBeInTheDocument();
   });
 
-  it('should handle task creation', async () => {
+  it('should offer Quick Add on an empty day', async () => {
     const user = userEvent.setup();
+    showEvents([]);
     renderWithProviders(<AgendaPage />);
+    await user.click(await screen.findByRole('button', { name: 'Add task' }));
+    expect(openQuickAdd).toHaveBeenCalled();
+  });
 
-    await user.click(screen.getByRole('button', { name: /New Task/i }));
-    const dialog = await screen.findByRole('dialog');
-    await user.type(within(dialog).getByPlaceholderText(/Enter task title/i), 'New Task Title');
-    await user.click(within(dialog).getByRole('button', { name: 'Create Task' }));
+  it('should put today before overdue work and name the page after the day', async () => {
+    renderWithProviders(<AgendaPage />);
+    await screen.findByText('Task 1');
+    const sections = screen.getAllByRole('heading', { level: 2 }).map((node) => node.textContent);
+    expect(sections.slice(0, 2)).toEqual(['Today', 'Overdue']);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(document.title).toBe('Today · HamFlow');
+  });
 
-    expect(asMock(api.api.tasks.post)).toHaveBeenCalledWith(
-      expect.objectContaining({ title: 'New Task Title' })
-    );
+  it('should let the owner retry when loading fails', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response('', { status: 500 })));
+    renderWithProviders(<AgendaPage />);
+    const retry = await screen.findByRole('button', { name: 'Retry' });
+    showEvents([event('e1', 'Task 1', `${today}T23:58:00+09:00`)]);
+    await user.click(retry);
+    expect(await screen.findByText('Task 1')).toBeInTheDocument();
   });
 
   it('should carry over one date of a repeating task without touching the series', async () => {
@@ -216,8 +232,9 @@ describe('AgendaPage', () => {
     renderWithProviders(<AgendaPage />);
 
     const row = await rowOf('Take out trash');
-    await user.click(within(row).getByRole('button', { name: 'Carry Over' }));
-    await user.click(await screen.findByRole('button', { name: 'Move Task' }));
+    await user.click(within(row).getByLabelText('Task actions'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Carry Over' }));
+    await user.click(await screen.findByRole('button', { name: 'Carry over' }));
 
     expect(reschedule).toHaveBeenCalledWith({
       items: [{ taskId: 'series', instanceDate: '2020-01-06', dueDate: expect.any(String) }],
@@ -233,8 +250,9 @@ describe('AgendaPage', () => {
     renderWithProviders(<AgendaPage />);
 
     const row = await rowOf('Morning call');
-    await user.click(within(row).getByRole('button', { name: 'Carry Over' }));
-    await user.click(await screen.findByRole('button', { name: 'Move Task' }));
+    await user.click(within(row).getByLabelText('Task actions'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Carry Over' }));
+    await user.click(await screen.findByRole('button', { name: 'Carry over' }));
     expect(reschedule).toHaveBeenCalledWith(
       expect.objectContaining({ items: [expect.objectContaining({ taskId: 'early' })] })
     );
@@ -307,7 +325,7 @@ describe('AgendaPage', () => {
     showEvents([event('ext-1', 'External Meet', `${today}T23:58:00+09:00`, { type: 'external' })]);
     renderWithProviders(<AgendaPage />);
 
-    const row = (await screen.findByText('External Meet')).closest('div[data-is-external="true"]');
+    const row = (await screen.findByText('External Meet')).closest('[data-task-row]');
     await user.click(within(row as HTMLElement).getByRole('button', { name: /Create Task/i }));
     const dialog = await screen.findByRole('dialog');
     expect(within(dialog).getByText('Create New Task')).toBeInTheDocument();
@@ -322,8 +340,8 @@ describe('AgendaPage', () => {
   it('should display upcoming tasks', async () => {
     showEvents([event('up-1', 'Future Task', addDays(new Date(), 2).toISOString())]);
     renderWithProviders(<AgendaPage />);
+    await userEvent.click(await screen.findByRole('button', { name: /Upcoming and unscheduled/ }));
     expect(await screen.findByText('Future Task')).toBeInTheDocument();
-    expect(screen.getByText(/Upcoming & Unscheduled/i)).toBeInTheDocument();
   });
 
   it('should bucket agenda tasks relative to the selected date', async () => {
@@ -337,14 +355,15 @@ describe('AgendaPage', () => {
 
     expect(await screen.findByText('Selected Date Overdue')).toBeInTheDocument();
     expect(screen.getByText('Selected Date Today')).toBeInTheDocument();
-    expect(screen.getByText('Selected Date Upcoming')).toBeInTheDocument();
-    expect(screen.getByText(/Tuesday, Apr 7, 2026/i)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole('button', { name: /Upcoming and unscheduled/ }));
+    expect(await screen.findByText('Selected Date Upcoming')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { level: 1 })).toHaveTextContent(/^Tuesday, April 7/);
   });
 
   it('should show auto-organize suggestions', async () => {
     const user = userEvent.setup();
     renderWithProviders(<AgendaPage />);
-    await user.click(screen.getByRole('button', { name: /Auto Organize/i }));
+    await user.click(screen.getByRole('button', { name: 'Auto organize' }));
     expect(await screen.findByText('Auto organize summary')).toBeInTheDocument();
   });
 });

@@ -27,12 +27,12 @@ describe('CarryOverControls', () => {
 
   it('should render correct options and call onCarryOver for "Today"', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     // Check for title
-    expect(screen.getByText('Carry Over Task')).toBeInTheDocument();
+    expect(screen.getByText('Carry over 2 tasks')).toBeInTheDocument();
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
     expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2026-12-24');
@@ -40,7 +40,7 @@ describe('CarryOverControls', () => {
 
   it('should call onCarryOver for "Tomorrow"', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     // Open select (trigger has role combobox)
     const trigger = screen.getByRole('combobox');
@@ -50,7 +50,7 @@ describe('CarryOverControls', () => {
     const option = await screen.findByRole('option', { name: 'Tomorrow' });
     await user.click(option);
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
     expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2026-12-25');
@@ -58,7 +58,7 @@ describe('CarryOverControls', () => {
 
   it('should call onCarryOver for "Next Week"', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     const trigger = screen.getByRole('combobox');
     await user.click(trigger);
@@ -66,7 +66,7 @@ describe('CarryOverControls', () => {
     const option = await screen.findByRole('option', { name: 'Next Week' });
     await user.click(option);
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
     expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2026-12-31');
@@ -74,7 +74,7 @@ describe('CarryOverControls', () => {
 
   it('should call onCarryOver for "End of Month"', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     const trigger = screen.getByRole('combobox');
     await user.click(trigger);
@@ -82,7 +82,7 @@ describe('CarryOverControls', () => {
     const option = await screen.findByRole('option', { name: 'End of Month' });
     await user.click(option);
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
     expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2026-12-31');
@@ -90,7 +90,7 @@ describe('CarryOverControls', () => {
 
   it('should handle custom date selection', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     const trigger = screen.getByRole('combobox');
     await user.click(trigger);
@@ -102,7 +102,7 @@ describe('CarryOverControls', () => {
     const datePicker = screen.getByRole('textbox');
     fireEvent.change(datePicker, { target: { value: '2027-01-15' } });
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
     expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2027-01-15');
