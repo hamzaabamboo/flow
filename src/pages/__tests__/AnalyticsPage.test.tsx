@@ -232,4 +232,33 @@ describe('AnalyticsPage', () => {
     await screen.findByText(/Failed to load analytics data/i);
     expect(screen.getByText(/Failed to load analytics data/i)).toBeInTheDocument();
   });
+
+  it('should load the numbers again after a failed load', async () => {
+    const statsRoute = getMockRoute(mockApi.api.stats);
+    getMockFn(
+      (statsRoute.analytics as { completions: { get: Mock } }).completions.get
+    ).mockResolvedValueOnce({ data: null, error: { status: 502 } });
+
+    renderWithProviders(<AnalyticsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Total Completed')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+  it('should mark the chosen range', async () => {
+    renderWithProviders(<AnalyticsPage />);
+    const today = screen.getByRole('button', { name: 'Today' });
+    expect(today).toHaveAttribute('aria-pressed', 'false');
+
+    await act(async () => {
+      fireEvent.click(today);
+    });
+
+    expect(today).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Last 7 Days' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
+  });
 });
