@@ -1,12 +1,13 @@
 #!/bin/sh
 # Backs up the database, starts one image and returns to the previous image if it is unhealthy.
 # Usage on the server: sh release.sh sha-<commit>. An older commit rolls the app back.
+# A local image tagged before-<name> also works and is never removed.
 # Workflow logs are public, so errors that can name hosts or users stay in backups/last-error.log.
 set -eu
 
 tag=${1:-}
 case "$tag" in
-  sha-*) ;;
+  sha-* | before-*) ;;
   *)
     echo "usage: sh release.sh sha-<commit>" >&2
     exit 2
@@ -14,7 +15,7 @@ case "$tag" in
 esac
 
 image=registry.ham-san.net/hamflow
-client=postgres:alpine
+client=postgres:14-alpine
 
 compose() {
   docker compose -f docker-compose.prod.yml "$@"
@@ -51,7 +52,9 @@ umask 077
 mkdir -p backups
 errors=backups/last-error.log
 
-docker pull -q "$image:$tag"
+case "$tag" in
+  sha-*) docker pull -q "$image:$tag" ;;
+esac
 
 backup="backups/hamflow-$(date -u +%Y%m%dT%H%M%SZ)-before-$tag.dump"
 DATABASE_URL=$(compose run --rm --no-deps -T --entrypoint printenv hamflow DATABASE_URL 2>"$errors") ||
@@ -74,7 +77,9 @@ if [ -n "$running" ]; then
 fi
 
 if start_image "$image:$tag"; then
-  docker rmi "$image:$tag" >/dev/null
+  case "$tag" in
+    sha-*) docker rmi "$image:$tag" >/dev/null ;;
+  esac
   docker image prune -f >/dev/null
   echo "Healthy: $tag"
   exit 0
