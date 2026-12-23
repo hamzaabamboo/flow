@@ -29,11 +29,15 @@ export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
     '/',
     async ({ body, db, user }) => {
       const startTime = new Date(body.startTime);
-      const [existing] = await db
-        .select()
-        .from(pomodoroSessions)
-        .where(and(eq(pomodoroSessions.userId, user.id), eq(pomodoroSessions.startTime, startTime)))
-        .limit(1);
+      const findSession = () =>
+        db
+          .select()
+          .from(pomodoroSessions)
+          .where(
+            and(eq(pomodoroSessions.userId, user.id), eq(pomodoroSessions.startTime, startTime))
+          )
+          .limit(1);
+      const [existing] = await findSession();
       if (existing) return existing;
 
       const endTime = new Date(startTime.getTime() + body.duration * 60 * 1000);
@@ -47,8 +51,9 @@ export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
           endTime,
           completedAt: endTime
         })
+        .onConflictDoNothing()
         .returning();
-      return session;
+      return session ?? (await findSession())[0];
     },
     {
       body: t.Object({

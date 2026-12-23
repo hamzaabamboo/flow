@@ -12,6 +12,7 @@ const createMockQueryBuilder = (resolvedValue: unknown) => {
     orderBy: vi.fn().mockReturnThis(),
     limit: vi.fn().mockReturnThis(),
     onConflictDoUpdate: vi.fn().mockReturnThis(),
+    onConflictDoNothing: vi.fn().mockReturnThis(),
     values: vi.fn().mockReturnThis(),
     returning: vi.fn().mockResolvedValue(resolvedValue),
     set: vi.fn().mockReturnThis(),
@@ -127,6 +128,24 @@ describe('Pomodoro Routes', () => {
       const data = await response.json();
       expect(data.id).toBe('s1');
       expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('should return the stored session when two tabs save it at the same moment', async () => {
+      asMock(db.select)
+        .mockReturnValueOnce(createMockQueryBuilder([]))
+        .mockReturnValueOnce(createMockQueryBuilder([{ id: 's1', duration: 25 }]));
+      vi.mocked(db.insert).mockReturnValueOnce(createMockQueryBuilder([]));
+
+      const response = await (app as { handle: (request: Request) => Promise<Response> }).handle(
+        new Request('http://localhost/pomodoro', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ duration: 25, startTime: new Date().toISOString() })
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).id).toBe('s1');
     });
   });
 

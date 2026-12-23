@@ -25,6 +25,7 @@ const createMockQueryBuilder = (resolvedValue: unknown) => {
     groupBy: vi.fn().mockReturnThis(),
     returning: vi.fn().mockResolvedValue(resolvedValue), // For insert/update returning
     values: vi.fn().mockReturnThis(),
+    onConflictDoNothing: vi.fn().mockReturnThis(),
     set: vi.fn().mockReturnThis(),
     // oxlint-disable-next-line unicorn/no-thenable
     then: (resolve: (value: unknown) => void) => Promise.resolve(resolvedValue).then(resolve)
@@ -334,6 +335,18 @@ describe('Habit Routes', () => {
       expect(response.status).toBe(200);
       expect(data.completed).toBe(true);
       expect(db.insert).toHaveBeenCalledTimes(1);
+    });
+
+    it('should accept a second tap that arrives at the same moment', async () => {
+      const insert = createMockQueryBuilder([]);
+      vi.mocked(db.insert).mockReturnValueOnce(insert);
+
+      const response = await app.handle(logRequest({ date: '2024-01-01', completed: true }));
+
+      expect(response.status).toBe(200);
+      expect(
+        (insert as unknown as { onConflictDoNothing: Mock }).onConflictDoNothing
+      ).toHaveBeenCalled();
     });
 
     it('should update an existing log instead of adding another', async () => {

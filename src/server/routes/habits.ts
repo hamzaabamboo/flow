@@ -195,11 +195,12 @@ export const habitsRoutes = new Elysia({ prefix: '/habits' })
           : await db
               .insert(habitLogs)
               .values({ habitId: habit.id, date: logDate, completedAt, completed: true })
+              .onConflictDoNothing()
               .returning();
 
       await setHabitReminderSilenced(db, habit, body.date, body.completed);
 
-      return saved ?? { success: true, message: 'No log to complete' };
+      return saved ?? { success: true };
     },
     {
       params: t.Object({ id: t.String() }),
