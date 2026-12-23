@@ -1,40 +1,40 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { createHash } from 'crypto';
 import { Elysia } from 'elysia';
-import { PgSelectBuilder } from 'drizzle-orm/pg-core';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  externalCalendars,
+  habits,
+  subtasks,
+  taskCompletions,
+  taskRecurrenceExceptions,
+  tasks
+} from '../../../../drizzle/schema';
+import type { CalendarEvent } from '../../../shared/types/calendar';
 
-// --- MOCKS ---
-
-// 1. Mock DB and Drizzle
-const createMockQueryBuilder = (resolvedValue: unknown) => {
-  const builder = {
-    from: vi.fn().mockReturnThis(),
-    where: vi.fn().mockReturnThis(),
-    orderBy: vi.fn().mockReturnThis(),
-    limit: vi.fn().mockReturnThis(),
-    leftJoin: vi.fn().mockReturnThis(),
-    groupBy: vi.fn().mockReturnThis(),
-
-    // oxlint-disable-next-line unicorn/no-thenable
-    then: (resolve: (val: unknown) => void) => Promise.resolve(resolvedValue).then(resolve)
-  };
-  return builder as unknown as PgSelectBuilder<any, any>;
-};
-
-vi.mock('../../db', () => ({
-  db: {
-    select: vi.fn(),
-    from: vi.fn(),
-    where: vi.fn(),
-    leftJoin: vi.fn(),
-    transaction: vi.fn((cb) =>
-      cb({
-        /* mock tx */
-      })
-    )
-  }
+const { tables, rescheduleItems } = vi.hoisted(() => ({
+  tables: new Map<unknown, unknown[]>(),
+  rescheduleItems: vi.fn()
 }));
 
-// 2. Mock Auth
+vi.mock('../../db', () => {
+  const select = () => {
+    let rows: unknown[] = [];
+    const builder = {
+      from: (table: unknown) => {
+        rows = tables.get(table) ?? [];
+        return builder;
+      },
+      leftJoin: () => builder,
+      where: () => builder,
+      orderBy: () => builder,
+      // oxlint-disable-next-line unicorn/no-thenable
+      then: (resolve: (value: unknown[]) => void) => Promise.resolve(rows).then(resolve)
+    };
+    return builder;
+  };
+  return { db: { select } };
+});
+
 vi.mock('../../auth/withAuth', () => ({
   withAuth: () => (app: Elysia) =>
     app
@@ -42,577 +42,304 @@ vi.mock('../../auth/withAuth', () => ({
       .derive(() => ({ user: { id: 'user-1', email: 'test@example.com' } }))
 }));
 
-// 3. Mock Utilities
-vi.mock('../../utils/recurring', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('../../utils/recurring')>();
-  const expandRecurringTasks = vi.fn<typeof actual.expandRecurringTasks>((tasks) => tasks as never);
-  return {
-    ...actual,
-    expandRecurringTasks,
-    resolveRecurringInstances: vi.fn((opts) =>
-      expandRecurringTasks(
-        opts.tasks,
-        opts.windowStart,
-        opts.windowEnd,
-        opts.completionMap,
-        opts.exceptionsMap
-      )
-    )
-  };
-});
-
 vi.mock('../../utils/ical-parser', () => ({
   fetchAndParseIcal: vi.fn(),
-  convertIcalToEvents: vi.fn().mockReturnValue([])
+  convertIcalToEvents: vi.fn()
 }));
+
+vi.mock('../../services/reschedule', () => ({ rescheduleItems }));
 
 process.env.CALENDAR_SECRET = 'test-secret';
 
-import { publicCalendarRoutes, calendarRoutes } from '../calendar';
-import { db } from '../../db';
-import { expandRecurringTasks } from '../../utils/recurring';
-import { fetchAndParseIcal, convertIcalToEvents } from '../../utils/ical-parser';
-import { asMock } from '../../../test/mocks/api';
+import { calendarRoutes, publicCalendarRoutes } from '../calendar';
+import { convertIcalToEvents, fetchAndParseIcal } from '../../utils/ical-parser';
 
-describe('Calendar Routes', () => {
-  let app: { handle: (request: Request) => Promise<Response> };
-  // removed unused mockUser
+const token = createHash('sha256').update('user-1-test-secret').digest('hex');
+const app = new Elysia().use(publicCalendarRoutes).use(calendarRoutes);
+const request = (path: string, init?: RequestInit) =>
+  app.handle(new Request(`http://localhost${path}`, init));
 
+const seconds = (value: string) => Math.floor(Date.parse(value) / 1000);
+const eventsFor = async (date: string, flags = '') => {
+  const start = seconds(`${date}T00:00:00+09:00`);
+  const end = seconds(`${date}T23:59:59+09:00`);
+  const response = await request(`/calendar/events?start=${start}&end=${end}${flags}`);
+  expect(response.status).toBe(200);
+  return (await response.json()) as CalendarEvent[];
+};
+const summarize = (events: CalendarEvent[]) =>
+  events.map(
+    (event) => `${event.id} ${event.instanceDate ?? '-'} ${event.completed ? 'done' : 'open'}`
+  );
+
+const task = (id: string, dueDate: string | null, extra: Record<string, unknown> = {}) => ({
+  id,
+  title: id,
+  userId: 'user-1',
+  columnName: 'To Do',
+  space: 'personal',
+  dueDate: dueDate && new Date(dueDate),
+  ...extra
+});
+
+describe('calendar routes', () => {
   beforeEach(() => {
-    vi.resetAllMocks();
-
-    // Default mocks
-    asMock(db.select).mockReturnValue(createMockQueryBuilder([]));
-
-    app = new Elysia().use(publicCalendarRoutes).use(calendarRoutes);
+    vi.useFakeTimers({ now: new Date('2026-12-24T10:00:00+09:00'), toFake: ['Date'] });
+    tables.clear();
+    vi.mocked(fetchAndParseIcal).mockReset().mockResolvedValue({});
+    vi.mocked(convertIcalToEvents).mockReset().mockReturnValue([]);
+    rescheduleItems.mockReset().mockResolvedValue(1);
   });
 
-  describe('GET /api/calendar/ical/:userId/:token', () => {
-    it('should return 401 for invalid token', async () => {
-      const response = await app.handle(
-        new Request('http://localhost/api/calendar/ical/user-1/bad-token')
-      );
-      expect(response.status).toBe(401);
-    });
-
-    it('should generate iCal file for valid token', async () => {
-      const { createHash } = await import('crypto');
-      const validToken = createHash('sha256').update(`user-1-test-secret`).digest('hex');
-
-      const mockTasks = [
-        { id: 't1', title: 'Task 1', dueDate: new Date().toISOString(), userId: 'user-1' }
-      ];
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder(mockTasks));
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // No habits
-
-      const response = await app.handle(
-        new Request(`http://localhost/api/calendar/ical/user-1/${validToken}`)
-      );
-
-      expect(response.status).toBe(200);
-      // expect(response.headers.get('Content-Type')).toContain('text/calendar');
-      const text = await response.text();
-      expect(text).toContain('BEGIN:VCALENDAR');
-      expect(text).toContain('Task 1');
-    });
-  });
-
-  describe('GET /calendar/feed-url', () => {
-    it('should return subscription URL', async () => {
-      const response = await app.handle(new Request('http://localhost/calendar/feed-url'));
-      const data = await response.json();
-      expect(data.url).toContain('/api/calendar/ical/user-1/');
-    });
+  afterEach(() => {
+    vi.useRealTimers();
   });
 
   describe('GET /calendar/events', () => {
-    const start = 1704067200; // 2024-01-01
-    const end = 1706745600; // 2024-02-01
-
-    it('should fetch events within date range', async () => {
-      const mockTask = {
-        id: 't1',
-        title: 'Event 1',
-        dueDate: new Date('2024-01-15'),
-        userId: 'user-1'
-      };
-
-      // Sequence: Main -> Recurring -> Subtasks -> Completions -> External
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([mockTask])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Subtasks
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // External
-
-      const response = await app.handle(
-        new Request(`http://localhost/calendar/events?start=${start}&end=${end}`)
-      );
-
-      const data = await response.json();
-      expect(response.status).toBe(200);
-      expect(data).toHaveLength(1);
-      expect(data[0].id).toBe('t1');
+    it('returns the tasks of the day sorted by time', async () => {
+      tables.set(tasks, [
+        task('late', '2026-12-24T18:00:00+09:00'),
+        task('early', '2026-12-24T09:00:00+09:00')
+      ]);
+      expect(summarize(await eventsFor('2026-12-24'))).toEqual(['early - open', 'late - open']);
     });
 
-    it('should include upcoming recurring tasks', async () => {
-      // Mock recurring task
-      const recurringTask = {
-        id: 'rec-1',
-        title: 'Weekly Meeting',
-        recurringPattern: 'weekly',
-        userId: 'user-1'
-      };
-
-      // Expanded instance
-      const expandedInstance = {
-        id: 'rec-1',
-        title: 'Daily Task',
-        dueDate: new Date((end + 86400) * 1000), // 1 day after END
-        type: 'task',
-        completed: false
-      };
-
-      // 1. Main window call (empty)
-      // 2. Upcoming window call (should find the instance)
-      asMock(expandRecurringTasks).mockReturnValueOnce([]); // Main
-      // The Upcoming logic calls expandRecurringTasks.
-      asMock(expandRecurringTasks).mockReturnValueOnce([expandedInstance]); // Upcoming
-
-      // Sequence calls...
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring (Main Window)
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      // Upcoming Logic:
-      // 1. Upcoming Non-Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([]));
-      // 2. Upcoming Recurring (THIS must return the task!)
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([recurringTask]));
-      // External
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([]));
-
-      const response = await app.handle(
-        new Request(
-          `http://localhost/calendar/events?start=${start}&end=${end}&includeUpcoming=true`
-        )
-      );
-
-      const data = await response.json();
-      expect(data).toHaveLength(1);
-      expect(expandRecurringTasks).toHaveBeenCalled();
+    it('attaches subtasks to their task', async () => {
+      tables.set(tasks, [task('t1', '2026-12-24T18:00:00+09:00')]);
+      tables.set(subtasks, [
+        { id: 's1', taskId: 't1', title: 'Pack', completed: null, order: 0 },
+        { id: 's2', taskId: 'other', title: 'Other', completed: true, order: 0 }
+      ]);
+      const [event] = await eventsFor('2026-12-24');
+      expect(event.subtasks).toMatchObject([{ id: 's1', completed: false }]);
     });
 
-    it('should dedupe duplicate recurring instances before returning events', async () => {
-      const duplicateInstance = {
-        id: 'rec-dup',
-        title: 'Duplicate recurring',
-        dueDate: new Date('2024-01-15T10:00:00Z'),
-        instanceDate: '2024-01-15',
-        type: 'task',
-        completed: false,
-        completionState: 'active'
-      };
-
-      asMock(expandRecurringTasks).mockReturnValueOnce([duplicateInstance, duplicateInstance]);
-
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // External
-
-      const response = await app.handle(
-        new Request(`http://localhost/calendar/events?start=${start}&end=${end}`)
-      );
-
-      const data = await response.json();
-      expect(data).toHaveLength(1);
-      expect(data[0].id).toBe('rec-dup');
-      expect(data[0].instanceDate).toBe('2024-01-15');
+    it('dates tomorrow-morning tasks by their due date, not by the UTC day', async () => {
+      tables.set(tasks, [task('tomorrow', '2026-12-25T00:00:00+09:00')]);
+      const [event] = await eventsFor('2026-12-24', '&includeUpcoming=true');
+      expect(event.id).toBe('tomorrow');
+      expect(event.instanceDate).toBeUndefined();
+      expect(event.dueDate).toBe('2026-12-24T15:00:00.000Z');
     });
 
-    it('should exclude completed-column tasks from upcoming non-recurring results', async () => {
-      const completedUpcomingTask = {
-        id: 'up-1',
-        title: 'Completed upcoming',
-        dueDate: new Date((end + 86400) * 1000),
-        userId: 'user-1',
-        columnName: 'Completed',
-        space: 'work'
-      };
-
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([completedUpcomingTask])); // Upcoming Non-Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Upcoming Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // External
-
-      const response = await app.handle(
-        new Request(
-          `http://localhost/calendar/events?start=${start}&end=${end}&includeUpcoming=true`
-        )
-      );
-
-      const data = await response.json();
-      expect(data).toHaveLength(0);
+    it('leaves completed tasks out of overdue and upcoming', async () => {
+      tables.set(tasks, [
+        task('past-done', '2026-12-20T09:00:00+09:00', { columnName: 'Completed' }),
+        task('future-done', '2026-12-26T09:00:00+09:00', { columnName: 'Done' }),
+        task('past-open', '2026-12-20T09:00:00+09:00')
+      ]);
+      const events = await eventsFor('2026-12-24', '&includeOverdue=true&includeUpcoming=true');
+      expect(summarize(events)).toEqual(['past-open - open']);
     });
 
-    it('should include overdue tasks if requested', async () => {
-      const overdueTask = {
-        id: 'ov-1',
-        title: 'Overdue',
-        dueDate: new Date(1000 * 1000), // Past
-        userId: 'user-1',
-        columnName: 'To Do',
-        space: 'work'
-      };
-
-      // Sequence: Main -> Recurring -> [SKIP Subtasks] -> Completions -> Overdue -> External
-      // Subtasks skipped because Main & Recurring are empty
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      // Subtasks SKIPPED
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([overdueTask])); // Overdue
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // External
-
-      const response = await app.handle(
-        new Request(
-          `http://localhost/calendar/events?start=${start}&end=${end}&includeOverdue=true`
-        )
-      );
-
-      const data = await response.json();
-      expect(data).toHaveLength(1);
-      expect(data[0].id).toBe('ov-1');
+    it('does not call a task overdue before its day has passed', async () => {
+      tables.set(tasks, [
+        task('yesterday', '2026-12-23T20:00:00+09:00'),
+        task('live-on-the-28th', '2026-12-28T18:00:00+09:00')
+      ]);
+      const events = await eventsFor('2026-12-31', '&includeOverdue=true');
+      expect(summarize(events)).toEqual(['yesterday - open']);
     });
 
-    it('should include no-due-date tasks if requested', async () => {
-      const nodateTask = { id: 'nd-1', title: 'No Date', dueDate: null, userId: 'user-1' };
-
-      // Sequence: Main -> Recurring -> NoDueDate -> Subtasks -> Completions -> External
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([nodateTask])); // No Due Date
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Subtasks
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // External
-
-      const response = await app.handle(
-        new Request(
-          `http://localhost/calendar/events?start=${start}&end=${end}&includeNoDueDate=true`
-        )
-      );
-
-      const data = await response.json();
-      expect(data).toHaveLength(1);
-      expect(data[0].id).toBe('nd-1');
+    it('includes tasks without a date on request', async () => {
+      tables.set(tasks, [task('someday', null)]);
+      expect(summarize(await eventsFor('2026-12-24', '&includeNoDueDate=true'))).toEqual([
+        'someday - open'
+      ]);
     });
 
-    it('should fetch external calendar events', async () => {
-      const mockExtCal = {
-        id: 'ext-1',
-        icalUrl: 'http://example.com/cal.ics',
-        userId: 'user-1',
-        enabled: true
-      };
-      const mockEvent = { id: 'ext-evt-1', title: 'External Event', dueDate: new Date() };
-
-      // Sequence: Main -> Recurring -> [SKIP Subtasks] -> Completions -> External (Found!)
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      // Subtasks SKIPPED because tasks array is empty
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([mockExtCal])); // External query returns calendar config
-
-      // Mock parser result using top-level mocks
-      asMock(fetchAndParseIcal).mockResolvedValue({});
-      asMock(convertIcalToEvents).mockReturnValue([mockEvent]);
-
-      const response = await app.handle(
-        new Request(`http://localhost/calendar/events?start=${start}&end=${end}`)
-      );
-
-      const data = await response.json();
-      expect(data).toHaveLength(1);
-      expect(data[0].title).toBe('External Event');
+    it('caps missed instances of one series at the three latest', async () => {
+      tables.set(tasks, [
+        task('daily', '2026-12-01T09:00:00+09:00', { recurringPattern: 'daily' })
+      ]);
+      tables.set(taskCompletions, [{ taskId: 'daily', completedDate: '2026-12-22' }]);
+      const events = await eventsFor('2026-12-24', '&includeOverdue=true');
+      expect(summarize(events)).toEqual([
+        'daily 2026-12-20 open',
+        'daily 2026-12-21 open',
+        'daily 2026-12-23 open',
+        'daily 2026-12-24 open'
+      ]);
     });
 
-    it('should handle external calendar errors gracefully', async () => {
-      const mockExtCal = {
-        id: 'ext-err',
-        icalUrl: 'http://fail.com',
-        userId: 'user-1',
-        enabled: true
-      };
-
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([mockExtCal])); // External
-
-      // Mock failure
-      asMock(fetchAndParseIcal).mockRejectedValue(new Error('Network Fail'));
-
-      const response = await app.handle(
-        new Request(`http://localhost/calendar/events?start=${start}&end=${end}`)
-      );
-
-      const data = await response.json();
-      expect(response.status).toBe(200);
-      expect(data).toHaveLength(0); // Should return empty list, not crash
+    it('offers the next open instance when the upcoming one is already done', async () => {
+      tables.set(tasks, [
+        task('rent', '2026-12-18T09:00:00+09:00', { recurringPattern: 'weekly' })
+      ]);
+      tables.set(taskCompletions, [{ taskId: 'rent', completedDate: '2026-12-25' }]);
+      expect(summarize(await eventsFor('2026-12-24', '&includeUpcoming=true'))).toEqual([
+        'rent 2027-01-01 open'
+      ]);
     });
 
-    it('should include overdue recurring tasks', async () => {
-      const recurringTask = {
-        id: 'rec-overdue',
-        title: 'Daily Standup',
-        recurringPattern: 'daily',
-        userId: 'user-1'
-      };
-      // Past instance
-      const expandedInstance = {
-        id: 'rec-overdue',
-        title: 'Daily Standup',
-        dueDate: new Date((start - 86400) * 1000), // 1 day before start
-        type: 'task',
-        completed: false
-      };
-
-      // Sequence calls...
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Main
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([recurringTask])); // Overdue
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Overdue Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // External
-
-      // Mock expansion
-      asMock(expandRecurringTasks).mockReturnValueOnce([]); // Main
-      asMock(expandRecurringTasks).mockReturnValueOnce([expandedInstance]); // Overdue
-
-      const response = await app.handle(
-        new Request(
-          `http://localhost/calendar/events?start=${start}&end=${end}&includeOverdue=true`
-        )
-      );
-
-      const data = await response.json();
-      expect(data).toHaveLength(1);
+    it('shows a moved instance as done once its original date is completed', async () => {
+      tables.set(tasks, [
+        task('radio', '2026-12-01T18:00:00+09:00', { recurringPattern: 'weekly' })
+      ]);
+      tables.set(taskRecurrenceExceptions, [
+        {
+          taskId: 'radio',
+          instanceDate: '2026-12-15',
+          kind: 'move',
+          movedTo: new Date('2026-12-24T18:00:00+09:00')
+        }
+      ]);
+      tables.set(taskCompletions, [{ taskId: 'radio', completedDate: '2026-12-15' }]);
+      expect(summarize(await eventsFor('2026-12-24'))).toEqual(['radio 2026-12-15 done']);
     });
 
-    it('should sort events by date', async () => {
-      const task1 = { id: 't1', dueDate: new Date('2024-01-02') };
-      const task2 = { id: 't2', dueDate: new Date('2024-01-01') };
-
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([task1, task2])); // Main returns unordered
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Recurring
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Subtasks
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // Completions
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([])); // External
-
-      const response = await app.handle(
-        new Request(`http://localhost/calendar/events?start=${start}&end=${end}`)
-      );
-
-      const data = await response.json();
-      expect(data[0].id).toBe('t2'); // 01-01
-      expect(data[1].id).toBe('t1'); // 01-02
+    it('adds external events and survives a failing calendar', async () => {
+      tables.set(externalCalendars, [
+        { id: 'ok', name: 'Work', icalUrl: 'https://example.com/ok.ics', color: 'blue' },
+        { id: 'bad', name: 'Broken', icalUrl: 'https://example.com/bad.ics', color: 'red' }
+      ]);
+      vi.mocked(fetchAndParseIcal).mockImplementation(async (url) => {
+        if (url.includes('bad')) throw new Error('Network Fail');
+        return {};
+      });
+      vi.mocked(convertIcalToEvents).mockReturnValue([
+        { id: 'meet', title: 'Meeting', type: 'external', dueDate: new Date() }
+      ]);
+      expect((await eventsFor('2026-12-24')).map((event) => event.title)).toEqual(['Meeting']);
     });
   });
 
-  describe('iCal Generation Details', () => {
-    it('should render JST midnight deadlines as all-day events', async () => {
-      const { createHash } = await import('crypto');
-      const token = createHash('sha256').update(`user-1-test-secret`).digest('hex');
+  describe('POST /calendar/reschedule', () => {
+    const post = (body: unknown) =>
+      request('/calendar/reschedule', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+    const item = {
+      taskId: '032def85-bdcf-441a-b19f-fc5225bade55',
+      instanceDate: '2026-12-21',
+      dueDate: '2026-12-24T14:59:59.000Z'
+    };
 
-      const midnightDeadlineTask = {
-        id: 'deadline-1',
-        title: 'Date-only deadline',
-        dueDate: '2026-03-09T15:00:00.000Z', // 2026-03-10 00:00:00 JST
-        userId: 'user-1',
-        recurringPattern: null
-      };
+    it('passes the items on for the signed-in user', async () => {
+      const response = await post({ items: [item], mergeMissed: true });
+      expect(await response.json()).toEqual({ success: true, moved: 1 });
+      expect(rescheduleItems).toHaveBeenCalledWith(expect.anything(), 'user-1', [item], true);
+    });
 
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([midnightDeadlineTask]));
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([]));
+    it('rejects a date it cannot read', async () => {
+      const response = await post({ items: [{ ...item, dueDate: 'soon' }] });
+      expect(response.status).toBe(400);
+      expect(rescheduleItems).not.toHaveBeenCalled();
+    });
+  });
 
-      const response = await app.handle(
-        new Request(`http://localhost/api/calendar/ical/user-1/${token}`)
-      );
-      const text = await response.text();
+  describe('iCal feed', () => {
+    const feed = async () => {
+      const response = await request(`/api/calendar/ical/user-1/${token}`);
+      expect(response.status).toBe(200);
+      return (await response.text()).replaceAll('\r\n ', '');
+    };
 
-      expect(text).toContain('SUMMARY:[work] Date-only deadline');
+    it('rejects a wrong token', async () => {
+      expect((await request('/api/calendar/ical/user-1/bad-token')).status).toBe(401);
+    });
+
+    it('returns the subscription URL', async () => {
+      const data = await (await request('/calendar/feed-url')).json();
+      expect(data.url).toContain(`/api/calendar/ical/user-1/${token}`);
+    });
+
+    it('writes timed tasks in JST with a timezone definition', async () => {
+      tables.set(tasks, [task('t1', '2026-12-24T18:00:00+09:00')]);
+      const text = await feed();
+      expect(text).toContain('SUMMARY:[personal] t1');
+      expect(text).toContain('BEGIN:VTIMEZONE\r\nTZID:Asia/Tokyo');
+      expect(text).toContain('DTSTART;TZID=Asia/Tokyo:20261224T180000');
+      expect(text).toContain('DTEND;TZID=Asia/Tokyo:20261224T190000');
+    });
+
+    it('writes JST midnight deadlines as all-day events', async () => {
+      tables.set(tasks, [task('deadline', '2026-03-10T00:00:00+09:00')]);
+      const text = await feed();
       expect(text).toContain('DTSTART;VALUE=DATE:20260310');
+      expect(text).toContain('DTEND;VALUE=DATE:20260311');
     });
 
-    it('should set STATUS:CANCELLED for Completed column tasks', async () => {
-      const { createHash } = await import('crypto');
-      const token = createHash('sha256').update(`user-1-test-secret`).digest('hex');
-
-      const completedTask = {
-        id: 'completed-1',
-        title: 'Completed task',
-        dueDate: new Date('2026-03-10T03:00:00.000Z'),
-        userId: 'user-1',
-        recurringPattern: null,
-        columnName: 'Completed'
-      };
-
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([completedTask]));
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([]));
-
-      const response = await app.handle(
-        new Request(`http://localhost/api/calendar/ical/user-1/${token}`)
-      );
-      const text = await response.text();
-
-      expect(text).toContain('SUMMARY:[work] Completed task');
-      expect(text).toContain('STATUS:CANCELLED');
+    it('cancels completed and declined tasks', async () => {
+      const due = '2026-12-24T18:00:00+09:00';
+      tables.set(tasks, [task('done', due, { columnName: 'Completed' })]);
+      expect(await feed()).toContain('STATUS:CANCELLED');
+      tables.set(tasks, [task('declined', due, { labels: ['event', 'status:not_going'] })]);
+      expect(await feed()).toContain('STATUS:CANCELLED');
+      tables.set(tasks, [task('going', due, { labels: ['event', 'status:secured'] })]);
+      expect(await feed()).toContain('STATUS:CONFIRMED');
     });
 
-    it('should handle all recurring patterns', async () => {
-      const { createHash } = await import('crypto');
-      const token = createHash('sha256').update(`user-1-test-secret`).digest('hex');
+    it.each([
+      ['daily', '2026-12-24', 'RRULE:FREQ=DAILY'],
+      ['weekly', '2026-12-24', 'RRULE:FREQ=WEEKLY'],
+      ['biweekly', '2026-12-24', 'RRULE:FREQ=WEEKLY;INTERVAL=2'],
+      ['monthly', '2026-12-24', 'RRULE:FREQ=MONTHLY'],
+      ['monthly', '2026-10-31', 'RRULE:FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1'],
+      ['end_of_month', '2026-12-31', 'RRULE:FREQ=MONTHLY;BYMONTHDAY=-1'],
+      ['yearly', '2026-12-24', 'RRULE:FREQ=YEARLY']
+    ])('repeats %s tasks from %s', async (recurringPattern, date, rule) => {
+      tables.set(tasks, [task('series', `${date}T08:00:00+09:00`, { recurringPattern })]);
+      const text = await feed();
+      expect(text).toContain(`DTSTART;TZID=Asia/Tokyo:${date.replaceAll('-', '')}T080000`);
+      expect(text).toContain(`${rule}\r\n`);
+    });
 
-      const tasksPatterns = [
+    it('ends a series after its last JST day', async () => {
+      tables.set(tasks, [
+        task('series', '2026-12-01T18:00:00+09:00', {
+          recurringPattern: 'weekly',
+          recurringEndDate: new Date('2026-12-22T23:59:59+09:00')
+        })
+      ]);
+      expect(await feed()).toContain('RRULE:FREQ=WEEKLY;UNTIL=20261222T145959Z');
+    });
+
+    it('replaces skipped, moved and renamed instances', async () => {
+      tables.set(tasks, [
+        task('radio', '2026-12-01T18:00:00+09:00', { recurringPattern: 'weekly' })
+      ]);
+      tables.set(taskRecurrenceExceptions, [
+        { taskId: 'radio', instanceDate: '2026-12-08', kind: 'skip' },
         {
-          id: 'p1',
-          title: 'Daily',
-          recurringPattern: 'daily',
-          dueDate: new Date().toISOString(),
-          userId: 'user-1'
+          taskId: 'radio',
+          instanceDate: '2026-12-29',
+          kind: 'move',
+          movedTo: new Date('2026-12-31T18:00:00+09:00')
         },
         {
-          id: 'p2',
-          title: 'Monthly',
-          recurringPattern: 'monthly',
-          dueDate: new Date().toISOString(),
-          userId: 'user-1'
-        },
-        {
-          id: 'p3',
-          title: 'Yearly',
-          recurringPattern: 'yearly',
-          dueDate: new Date().toISOString(),
-          userId: 'user-1'
+          taskId: 'radio',
+          instanceDate: '2026-12-22',
+          kind: 'override',
+          titleOverride: 'Radio with a guest'
         }
-      ];
-
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder(tasksPatterns));
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([]));
-
-      const response = await app.handle(
-        new Request(`http://localhost/api/calendar/ical/user-1/${token}`)
+      ]);
+      const text = await feed();
+      expect(text).toContain(
+        'EXDATE;TZID=Asia/Tokyo:20261208T180000,20261229T180000,20261222T180000'
       );
-      const text = await response.text();
-
-      expect(text).toContain('RRULE:FREQ=DAILY');
-      expect(text).toContain('RRULE:FREQ=MONTHLY');
-      expect(text).toContain('RRULE:FREQ=YEARLY');
+      expect(text).toContain('DTSTART;TZID=Asia/Tokyo:20261231T180000');
+      expect(text).toContain('SUMMARY:[personal] Radio with a guest');
+      expect(text.match(/BEGIN:VEVENT/g)).toHaveLength(3);
     });
 
-    it('should handle biweekly and end_of_month patterns', async () => {
-      const { createHash } = await import('crypto');
-      const token = createHash('sha256').update(`user-1-test-secret`).digest('hex');
-
-      const tasksPatterns = [
+    it('repeats an early weekly habit on its own weekday', async () => {
+      tables.set(habits, [
         {
-          id: 'p4',
-          title: 'Biweekly',
-          recurringPattern: 'biweekly',
-          dueDate: new Date().toISOString(),
-          userId: 'user-1'
-        },
-        {
-          id: 'p5',
-          title: 'EndOfMonth',
-          recurringPattern: 'end_of_month',
-          dueDate: new Date().toISOString(),
-          userId: 'user-1'
+          id: 'h1',
+          name: 'Run',
+          frequency: 'weekly',
+          targetDays: [1],
+          reminderTime: '07:00',
+          createdAt: new Date('2026-12-24T10:00:00+09:00')
         }
-      ];
-
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder(tasksPatterns));
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([]));
-
-      const response = await app.handle(
-        new Request(`http://localhost/api/calendar/ical/user-1/${token}`)
-      );
-      const text = await response.text();
-
-      // Biweekly -> FREQ=WEEKLY;INTERVAL=2
-      expect(text).toContain('RRULE:FREQ=WEEKLY;INTERVAL=2');
-      // End of Month -> FREQ=MONTHLY;BYMONTHDAY=-1
-      expect(text).toContain('RRULE:FREQ=MONTHLY;BYMONTHDAY=-1');
-    });
-    it('should valid RRULE for recurring tasks', async () => {
-      const { createHash } = await import('crypto');
-      const validToken = createHash('sha256').update(`user-1-test-secret`).digest('hex');
-
-      const mockTask = {
-        id: 't1',
-        title: 'Recurring Task',
-        dueDate: new Date().toISOString(),
-        userId: 'user-1',
-        recurringPattern: 'weekly',
-        recurringEndDate: new Date('2025-01-01').toISOString()
-      };
-
-      // 1. Tasks
-      // 2. Habits
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([mockTask]));
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([]));
-
-      const response = await app.handle(
-        new Request(`http://localhost/api/calendar/ical/user-1/${validToken}`)
-      );
-
-      const text = await response.text();
-      expect(text).toContain('RRULE:FREQ=WEEKLY');
-      expect(text).toContain('UNTIL=20250101');
-    });
-
-    it('should include habits with RRULE', async () => {
-      const { createHash } = await import('crypto');
-      const validToken = createHash('sha256').update(`user-1-test-secret`).digest('hex');
-
-      const mockHabit = {
-        id: 'h1',
-        name: 'My Habit',
-        frequency: 'daily',
-        active: true,
-        createdAt: new Date().toISOString()
-      };
-
-      // 1. Tasks (empty)
-      // 2. Habits (found)
-      const mockSelect = asMock(db.select);
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([]));
-      mockSelect.mockReturnValueOnce(createMockQueryBuilder([mockHabit]));
-
-      const response = await app.handle(
-        new Request(`http://localhost/api/calendar/ical/user-1/${validToken}`)
-      );
-
-      const text = await response.text();
-      expect(text).toContain('SUMMARY:My Habit');
-      expect(text).toContain('RRULE:FREQ=DAILY');
+      ]);
+      const text = await feed();
+      expect(text).toContain('DTSTART;TZID=Asia/Tokyo:20261228T070000');
+      expect(text).toContain('RRULE:FREQ=WEEKLY;BYDAY=MO');
+      expect(text).toContain('date=2026-12-28');
     });
   });
 });
