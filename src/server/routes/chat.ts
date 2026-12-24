@@ -3,8 +3,8 @@ import { chatAssistant } from '../../mastra/agents/chatAssistant';
 import { withAuth } from '../auth/withAuth';
 import {
   buildChatPrompt,
-  loadChatEvents,
   loadOpenTasks,
+  loadPlans,
   readChatAnswer,
   type ChatTurn
 } from '../services/chat-context';
@@ -45,14 +45,14 @@ export const chatRoutes = new Elysia({ prefix: '/chat' }).use(withAuth()).post(
   async ({ body, db, user, set }) => {
     const { message, space, history = [] } = body;
     const userBoards = await loadCommandBoards(db, user.id, space);
-    const [openTasks, events] = await Promise.all([
+    const [openTasks, plans] = await Promise.all([
       loadOpenTasks(db, user.id, userBoards),
-      loadChatEvents(db, user.id, space)
+      loadPlans(db, user.id, space)
     ]);
 
     const answer = await askAssistant([
       ...fromFirstQuestion(history),
-      { role: 'user', content: buildChatPrompt(message, space, userBoards, openTasks, events) }
+      { role: 'user', content: buildChatPrompt(message, space, userBoards, openTasks, plans) }
     ]);
     if (!answer) {
       set.status = 502;

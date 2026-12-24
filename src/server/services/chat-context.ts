@@ -13,8 +13,9 @@ import {
 import type { Database } from '../db';
 import { stripCodeFence } from '../utils/model-json';
 import { isColumnDone } from '../utils/taskCompletion';
-import { loadExternalEvents, sortByDueDate } from './agenda-events';
+import { loadExternalEvents, loadTaskEvents, sortByDueDate } from './agenda-events';
 import {
+  DAY_NAMES,
   describeBoards,
   describeTime,
   formatJst,
@@ -24,8 +25,8 @@ import {
 import { selectMatches, type TaskMatch } from './command-tasks';
 
 export const OPEN_TASK_LIMIT = 30;
-const EVENT_DAYS = 14;
-const EVENT_LIMIT = 40;
+const PLAN_DAYS = 14;
+const WHITESPACE = /[\s\u0085]+/g;
 
 export type ChatTurn = { role: 'user'; content: string } | { role: 'assistant'; content: string };
 
@@ -47,41 +48,66 @@ export async function loadOpenTasks(
     .limit(OPEN_TASK_LIMIT);
 }
 
-export async function loadChatEvents(
+export async function loadPlans(
   db: Database,
   userId: string,
   space: Space
 ): Promise<CalendarEvent[]> {
   const today = toJstDateKey(new Date());
-  const events = await loadExternalEvents(db, {
+  const range = {
     userId,
     space,
     start: getJstDayStart(today),
-    end: getJstDayEnd(shiftDateKey(today, EVENT_DAYS))
-  });
-  return sortByDueDate(events).slice(0, EVENT_LIMIT);
+    end: getJstDayEnd(shiftDateKey(today, PLAN_DAYS))
+  };
+  const [taskEvents, externalEvents] = await Promise.all([
+    loadTaskEvents(db, { ...range, includeOverdue: true }),
+    loadExternalEvents(db, range)
+  ]);
+  return sortByDueDate([...taskEvents, ...externalEvents]).filter(
+    ({ completed, dueDate }) => !completed && dueDate
+  );
 }
 
-function describeWeek(now: Date): string {
+const quote = (name = '') => JSON.stringify(name.replace(WHITESPACE, ' '));
+
+function describePlan({ title, dueDate, type, boardName, externalCalendarName }: CalendarEvent) {
+  const date = new Date(dueDate!);
+  const [day, time] = formatJst(date).split('T');
+  const weekday = DAY_NAMES[getJstDateComponents(date).dayOfWeek];
+  const start = time.startsWith('00:00') ? '' : ` ${time.slice(0, 5)}`;
+  const source =
+    type === 'external'
+      ? `event in ${quote(externalCalendarName)}`
+      : `task due, board ${quote(boardName)}`;
+  return `- ${day} (${weekday})${start} | ${quote(title)} | ${source}`;
+}
+
+function describePlans(plans: CalendarEvent[], now: Date): string {
   const today = toJstDateKey(now);
   const monday = shiftDateKey(today, -((getJstDateComponents(now).dayOfWeek + 6) % 7));
-  return `## Weeks
-- This week: ${monday} to ${shiftDateKey(monday, 6)}
-- Next week: ${shiftDateKey(monday, 7)} to ${shiftDateKey(monday, 13)}`;
-}
+  const periods = [
+    ['Today', today, today],
+    ['Tomorrow', shiftDateKey(today, 1), shiftDateKey(today, 1)],
+    ['This week, from today', today, shiftDateKey(monday, 6)],
+    ['Next week', shiftDateKey(monday, 7), shiftDateKey(monday, 13)],
+    [`Next ${PLAN_DAYS} days`, today, shiftDateKey(today, PLAN_DAYS)]
+  ];
+  const section = (name: string, matches: (day: string) => boolean) => {
+    const lines = plans.filter(({ dueDate }) => matches(toJstDateKey(dueDate!))).map(describePlan);
+    return `### ${name}\n${lines.join('\n') || 'Nothing is planned.'}`;
+  };
 
-function describeEvents(events: CalendarEvent[]): string {
-  const heading = `## Calendar Events (next ${EVENT_DAYS} days)`;
-  if (events.length === 0) return `${heading}\nThere are no calendar events.`;
-
-  const lines = events.map(({ title, dueDate, externalCalendarName }) =>
-    JSON.stringify({
-      title,
-      start: dueDate ? formatJst(new Date(dueDate)) : undefined,
-      calendar: externalCalendarName
-    })
-  );
-  return `${heading}\n${lines.join('\n')}`;
+  return [
+    '## Plans, sorted by period',
+    section('Overdue', (day) => day < today),
+    ...periods.map(([name, first, last]) =>
+      section(
+        `${name}: ${first === last ? first : `${first} to ${last}`}`,
+        (day) => day >= first && day <= last
+      )
+    )
+  ].join('\n\n');
 }
 
 function describeOpenTasks(openTasks: TaskMatch[]): string {
@@ -91,7 +117,7 @@ function describeOpenTasks(openTasks: TaskMatch[]): string {
     const due = task.dueDate ? formatJst(task.dueDate) : undefined;
     return JSON.stringify({
       id: task.id,
-      title: task.title,
+      title: task.title.replace(WHITESPACE, ' '),
       board: boardName,
       column: columnName,
       priority: task.priority ?? undefined,
@@ -111,15 +137,14 @@ export const buildChatPrompt = (
   space: Space,
   userBoards: CommandBoard[],
   openTasks: TaskMatch[],
-  events: CalendarEvent[]
+  plans: CalendarEvent[]
 ) =>
   [
     describeTime(new Date()),
-    describeWeek(new Date()),
     `## Space\nThe owner is in the ${space} space. The boards and tasks below belong to it.`,
     describeBoards(userBoards, space),
     describeOpenTasks(openTasks),
-    describeEvents(events),
+    describePlans(plans, new Date()),
     `## Message from the owner\n${message}`
   ]
     .filter(Boolean)
