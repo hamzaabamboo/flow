@@ -91,12 +91,12 @@ export function SuggestionPanel({
       </VStack>
 
       <VStack gap="2" alignItems="stretch">
-        <HStack gap="2" justify="space-between">
+        <HStack gap="2" justify="space-between" flexWrap="wrap">
           <Button variant="outline" onClick={onReject} disabled={isSaving}>
             <X width="16" height="16" />
             Cancel
           </Button>
-          <HStack gap="2">
+          <HStack gap="2" flexWrap="wrap">
             {isTask && (
               <Button variant="outline" onClick={onSendToInbox} disabled={isSaving}>
                 <Inbox width="16" height="16" />

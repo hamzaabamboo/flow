@@ -99,7 +99,7 @@ export function SuggestionRow({
           const currentBoardId = editedSuggestion.details.suggestedBoardId;
           const currentBoard = boards.find((b) => b.id === currentBoardId);
           return (
-            <HStack gap="2">
+            <HStack gap="2" flexWrap="wrap">
               <Select.Root
                 lazyMount
                 unmountOnExit
@@ -319,7 +319,7 @@ export function SuggestionRow({
         />
 
         {/* Content */}
-        <VStack gap="2" alignItems="stretch" flex="1">
+        <VStack gap="2" alignItems="stretch" flex="1" minW="0">
           {/* Header: Task Title + Type Badge */}
           <HStack gap="3" alignItems="center" justifyContent="space-between">
             <HStack gap="2" alignItems="center">

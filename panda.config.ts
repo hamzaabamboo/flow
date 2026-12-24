@@ -225,12 +225,11 @@ export default defineConfig({
             },
             table: { borderSpacing: { base: '0', md: '1' }, m: { base: '0', md: '-1' } },
             tableCellTrigger: {
-              mdDown: {
-                display: 'inline-flex',
-                justifyContent: 'center',
-                alignItems: 'center',
-                minH: PHONE_TARGET
-              }
+              // Inline cells overlap the row below, so a click could pick the wrong day
+              display: 'inline-flex',
+              justifyContent: 'center',
+              alignItems: 'center',
+              minH: { base: PHONE_TARGET, md: '0' }
             }
           }
         },
