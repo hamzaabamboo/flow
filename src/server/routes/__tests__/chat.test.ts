@@ -156,16 +156,16 @@ describe('Chat Routes', () => {
       userId: 'user-1',
       space: 'personal',
       start: new Date('2026-12-23T15:00:00.000Z'),
-      end: new Date('2027-01-07T14:59:59.000Z')
+      end: new Date('2027-01-24T14:59:59.000Z')
     };
     expect(loadExternalEvents).toHaveBeenCalledWith(db, range);
     expect(loadTaskEvents).toHaveBeenCalledWith(db, { ...range, includeOverdue: true });
 
-    const radio = '09:00 "Radio" (task due, board "Tickets")';
-    const screening = '18:00 "Screening" (event in "Eventernote")';
-    const meeting = '"Fan meeting" (event in "Eventernote")';
-    const tickets = '23:59 "Buy tickets" (task due, board "Tickets")';
-    const concert = '10:45 "Concert" (event in "Eventernote")';
+    const radio = '09:00 Radio [task]';
+    const screening = '18:00 Screening [event]';
+    const meeting = 'Fan meeting [event]';
+    const tickets = '23:59 Buy tickets [task]';
+    const concert = '10:45 Concert [event]';
     expect(sentMessages().at(-1)!.content).toContain(
       [
         `### Overdue\n- 2026-12-23 (Wednesday) ${radio}`,
@@ -174,7 +174,7 @@ describe('Chat Routes', () => {
         `### This week, from today: 2026-12-24 to 2026-12-27\n- 2026-12-25 (Friday) ${screening}\n- 2026-12-27 (Sunday) ${meeting}`,
         `### Next week: 2026-12-28 to 2027-01-03\n- 2026-12-30 (Wednesday) ${tickets}\n- 2026-12-31 (Thursday) ${concert}`,
         [
-          '### Day by day, the next 14 days',
+          '### Day by day, the next 31 days',
           '- 2026-12-24 (Thursday): nothing',
           `- 2026-12-25 (Friday)\n  - ${screening}`,
           '- 2026-12-26 (Saturday): nothing',
@@ -187,7 +187,9 @@ describe('Chat Routes', () => {
         ].join('\n')
       ].join('\n\n')
     );
-    expect(sentMessages().at(-1)!.content).toContain('- 2027-01-07 (Thursday): nothing\n\n');
+    expect(sentMessages().at(-1)!.content).toContain(
+      '- 2027-01-24 (Sunday): nothing\n- later than 2027-01-24: not listed here, so unknown\n\n'
+    );
   });
 
   it.each(['\n', '\r', '\r\n', '\u2028', '\u2029', '\u0085'])(
@@ -320,6 +322,37 @@ describe('Chat Routes', () => {
     expect(await response.json()).toEqual({
       error: 'The assistant did not answer. Please try again'
     });
+  });
+
+  it.each([
+    [
+      'quotation marks',
+      '{"reply": "Tomorrow: "Concert" at 10:00"}',
+      'Tomorrow: "Concert" at 10:00'
+    ],
+    ['an empty action', '{"reply": "It is "Fix login"", "action": null}', 'It is "Fix login"'],
+    ['line breaks', '{"reply": "Plans:\\n- "A"\n- \\"B\\""}', 'Plans:\n- "A"\n- "B"'],
+    ['no closing bracket', '{"reply": "Nothing is planned."', 'Nothing is planned.']
+  ])('should rescue a reply with %s that broke the format', async (_case, text, reply) => {
+    mockAnswer(text);
+
+    const response = await post({ message: 'What is planned?', space: 'work' });
+
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ reply, suggestion: null });
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('should ask once more when a broken answer held an action', async () => {
+    const answer = (text: string) => ({ text }) as Awaited<ReturnType<typeof generate>>;
+    generate
+      .mockResolvedValueOnce(answer('{"reply": "Do "it"?", "action": {"action": "complete_task"}}'))
+      .mockResolvedValueOnce(answer('{"reply": "Which task?"}'));
+
+    const response = await post({ message: 'I finished it', space: 'work' });
+
+    expect(await response.json()).toEqual({ reply: 'Which task?', suggestion: null });
+    expect(generate).toHaveBeenCalledTimes(2);
   });
 
   it.each([

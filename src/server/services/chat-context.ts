@@ -25,8 +25,10 @@ import {
 import { selectMatches, type TaskMatch } from './command-tasks';
 
 export const OPEN_TASK_LIMIT = 30;
-const PLAN_DAYS = 14;
+const PLAN_DAYS = 31;
 const WHITESPACE = /[\s\u0085]+/g;
+
+const plain = (name: string) => name.replace(WHITESPACE, ' ').replace(/["\\]/g, '”');
 
 export type ChatTurn = { role: 'user'; content: string } | { role: 'assistant'; content: string };
 
@@ -69,18 +71,12 @@ export async function loadPlans(
   );
 }
 
-const quote = (name = '') => JSON.stringify(name.replace(WHITESPACE, ' '));
-
 const describeDay = (day: string) =>
   `${day} (${DAY_NAMES[getJstDateComponents(getJstDayStart(day)).dayOfWeek]})`;
 
-function describePlan({ title, dueDate, type, boardName, externalCalendarName }: CalendarEvent) {
+function describePlan({ title, dueDate, type }: CalendarEvent) {
   const time = formatJst(new Date(dueDate!)).slice(11, 16);
-  const source =
-    type === 'external'
-      ? `event in ${quote(externalCalendarName)}`
-      : `task due, board ${quote(boardName)}`;
-  return `${time === '00:00' ? '' : `${time} `}${quote(title)} (${source})`;
+  return `${time === '00:00' ? '' : `${time} `}${plain(title)} [${type === 'external' ? 'event' : 'task'}]`;
 }
 
 function describePlans(plans: CalendarEvent[], now: Date): string {
@@ -112,7 +108,7 @@ function describePlans(plans: CalendarEvent[], now: Date): string {
     range('Tomorrow', tomorrow, tomorrow),
     range('This week, from today', today, shiftDateKey(monday, 6)),
     range('Next week', shiftDateKey(monday, 7), shiftDateKey(monday, 13)),
-    `### Day by day, the next ${PLAN_DAYS} days\n${dayByDay.join('\n')}`
+    `### Day by day, the next ${PLAN_DAYS} days\n${dayByDay.join('\n')}\n- later than ${shiftDateKey(today, PLAN_DAYS)}: not listed here, so unknown`
   ].join('\n\n');
 }
 
@@ -123,7 +119,7 @@ function describeOpenTasks(openTasks: TaskMatch[]): string {
     const due = task.dueDate ? formatJst(task.dueDate) : undefined;
     return JSON.stringify({
       id: task.id,
-      title: task.title.replace(WHITESPACE, ' '),
+      title: plain(task.title),
       board: boardName,
       column: columnName,
       priority: task.priority ?? undefined,
@@ -156,8 +152,30 @@ export const buildChatPrompt = (
     .filter(Boolean)
     .join('\n\n');
 
+const ACTION_START = /"action"\s*:\s*\{/;
+const REPLY_TEXT = /"reply"\s*:\s*"([\s\S]*)"\s*(?:,\s*"action"\s*:\s*null\s*)?,?\s*\}?\s*$/;
+
+// The model sometimes forgets to escape quotation marks inside its reply
+function rescueReply(text: string): string | undefined {
+  const reply = ACTION_START.test(text) ? undefined : REPLY_TEXT.exec(text)?.[1];
+  return reply
+    ?.replace(/\\n/g, '\n')
+    .replace(/\\(["\\/])/g, '$1')
+    .trim();
+}
+
+function parseAnswer(text: string): unknown {
+  try {
+    return JSON.parse(text, (_key, value) => value ?? undefined);
+  } catch (error) {
+    const reply = rescueReply(text);
+    if (!reply) throw error;
+    return { reply };
+  }
+}
+
 export function readChatAnswer(text: string): ChatAnswer {
-  const answer: unknown = JSON.parse(stripCodeFence(text), (_key, value) => value ?? undefined);
+  const answer = parseAnswer(stripCodeFence(text));
   const parsed = ChatAnswerSchema.safeParse(answer);
   if (parsed.success) return parsed.data;
   return ChatAnswerSchema.omit({ action: true }).parse(answer);

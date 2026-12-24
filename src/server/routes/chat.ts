@@ -27,16 +27,21 @@ const fromFirstQuestion = (history: ChatTurn[]) => {
   return start === -1 ? [] : history.slice(start);
 };
 
-async function askAssistant(messages: ChatTurn[]) {
+async function askAssistant(
+  messages: ChatTurn[],
+  abortSignal = AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+  attemptsLeft = 2
+): Promise<ReturnType<typeof readChatAnswer> | null> {
   try {
     const { text } = await chatAssistant.generate(messages, {
-      abortSignal: AbortSignal.timeout(ANSWER_TIMEOUT_MS),
+      abortSignal,
       providerOptions: { google: { structuredOutputs: true } }
     });
     return readChatAnswer(text);
   } catch (error) {
     console.error('Chat answer failed:', error);
-    return null;
+    if (attemptsLeft === 1 || abortSignal.aborted) return null;
+    return askAssistant(messages, abortSignal, attemptsLeft - 1);
   }
 }
 
