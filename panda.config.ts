@@ -225,11 +225,14 @@ export default defineConfig({
             },
             table: { borderSpacing: { base: '0', md: '1' }, m: { base: '0', md: '-1' } },
             tableCellTrigger: {
-              // Inline cells overlap the row below, so a click could pick the wrong day
-              display: 'inline-flex',
-              justifyContent: 'center',
-              alignItems: 'center',
-              minH: { base: PHONE_TARGET, md: '0' }
+              mdDown: {
+                display: 'inline-flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                minH: PHONE_TARGET
+              },
+              // The mark under today lies on the day below and must not take its clicks
+              _today: { _before: { pointerEvents: 'none' } }
             }
           }
         },
