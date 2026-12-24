@@ -1,6 +1,8 @@
 import {
   boards,
+  discard,
   keep,
+  newItem,
   orderedColumns,
   resend,
   send,
@@ -60,23 +62,17 @@ function item() {
   const title = $('title').value.trim();
   const space = $('space').value;
   if (kind() === 'inbox') {
-    return {
-      path: '/inbox',
-      body: { content: [title, page.url].filter(Boolean).join(' '), space }
-    };
+    return newItem('/inbox', { content: [title, page.url].filter(Boolean).join(' '), space });
   }
   const due = $('due').value;
-  return {
-    path: '/tasks',
-    body: {
-      title,
-      columnId: $('column').value,
-      ...($('notes').value.trim() && { description: $('notes').value.trim() }),
-      ...(page.url && { link: page.url }),
-      ...(due && { dueDate: new Date(due).toISOString() }),
-      ...($('priority').value && { priority: $('priority').value })
-    }
-  };
+  return newItem('/tasks', {
+    title,
+    columnId: $('column').value,
+    ...($('notes').value.trim() && { description: $('notes').value.trim() }),
+    ...(page.url && { link: page.url }),
+    ...(due && { dueDate: new Date(due).toISOString() }),
+    ...($('priority').value && { priority: $('priority').value })
+  });
 }
 
 async function submit(event) {
@@ -99,16 +95,38 @@ async function submit(event) {
     );
     setTimeout(() => window.close(), 900);
   } catch (error) {
-    await keep(outgoing);
+    if (error.refused) {
+      say(error.message, true);
+      $('submit').disabled = false;
+      return;
+    }
+    await keep(outgoing, error);
     say(`${error.message} It is kept here so you can send it again.`, true);
     await showQueue();
   }
 }
 
+function refusedRow({ id, body, refused }) {
+  const row = document.createElement('li');
+  const text = document.createElement('span');
+  const button = document.createElement('button');
+  row.className = 'notice';
+  text.textContent = `${body.title ?? body.content}: ${refused}`;
+  button.type = 'button';
+  button.textContent = 'Discard';
+  button.addEventListener('click', async () => {
+    await discard(id);
+    await showQueue();
+  });
+  row.append(text, button);
+  return row;
+}
+
 async function showQueue() {
-  const count = (await unsent()).length;
-  $('queue').hidden = !count;
-  $('queue-text').textContent = `${count} not sent yet`;
+  const queue = await unsent();
+  $('queue').hidden = !queue.length;
+  $('queue-text').textContent = `${queue.length} not sent yet`;
+  $('refused').replaceChildren(...queue.filter((item) => item.refused).map(refusedRow));
 }
 
 async function readPage() {

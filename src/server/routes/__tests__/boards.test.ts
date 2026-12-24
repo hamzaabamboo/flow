@@ -134,7 +134,14 @@ describe('Board Routes', () => {
           listedBoard('renamed', '2026-12-20T00:00:00Z'),
           listedBoard('busy', '2026-01-01T00:00:00Z')
         ],
-        [{ id: 'busy-todo', boardId: 'busy', name: 'To Do' }],
+        [
+          {
+            id: 'busy-todo',
+            boardId: 'busy',
+            name: 'To Do',
+            updatedAt: new Date('2026-01-01T00:00:00Z')
+          }
+        ],
         [{ columnId: 'busy-todo', taskCount: 2, changedAt: new Date('2026-12-24T00:00:00Z') }]
       );
 
@@ -143,12 +150,29 @@ describe('Board Routes', () => {
       expect(data[1].lastActivityAt).toBe('2026-12-24T00:00:00.000Z');
     });
 
+    it('should keep the last activity when the newest task is deleted', async () => {
+      const [data] = await listBoards(
+        [listedBoard('b1', '2026-01-01T00:00:00Z')],
+        [
+          {
+            id: 'todo',
+            boardId: 'b1',
+            name: 'To Do',
+            updatedAt: new Date('2026-12-24T00:00:00Z')
+          }
+        ]
+      );
+
+      expect(data.lastActivityAt).toBe('2026-12-24T00:00:00.000Z');
+      expect(data.updatedAt).toBe('2026-01-01T00:00:00.000Z');
+    });
+
     it('should return columns in board order with the number of open tasks', async () => {
       const [data] = await listBoards(
         [listedBoard('b1', '2026-12-20T00:00:00Z', ['todo', 'done'])],
         [
-          { id: 'done', boardId: 'b1', name: 'Done' },
-          { id: 'todo', boardId: 'b1', name: 'To Do' }
+          { id: 'done', boardId: 'b1', name: 'Done', updatedAt: new Date('2026-01-01T00:00:00Z') },
+          { id: 'todo', boardId: 'b1', name: 'To Do', updatedAt: new Date('2026-01-01T00:00:00Z') }
         ],
         [
           { columnId: 'done', taskCount: 40, changedAt: null },

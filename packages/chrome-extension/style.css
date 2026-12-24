@@ -159,6 +159,14 @@ button:disabled {
   border: 1px solid var(--line);
   border-radius: 8px;
 }
+#refused {
+  margin: 0;
+  padding: 0;
+}
+#refused span {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 #message {
   min-height: 21px;
   color: var(--muted);

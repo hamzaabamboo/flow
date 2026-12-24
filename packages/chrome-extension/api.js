@@ -1,5 +1,6 @@
 export const DEFAULT_SERVER = 'https://flow.ham-san.net';
 const TIMEOUT_MS = 15000;
+const TRY_LATER = new Set([408, 425, 429]);
 
 export async function settings() {
   const saved = await chrome.storage.local.get({ server: DEFAULT_SERVER, token: '', target: {} });
@@ -26,7 +27,11 @@ export async function call(path, body, override) {
   }
   if (response.status === 401)
     throw new Error('HamFlow refused the token. Create a new one in Settings.');
-  if (!response.ok) throw new Error(`HamFlow answered ${response.status}. Nothing was saved.`);
+  if (!response.ok) {
+    const error = new Error(`HamFlow answered ${response.status}. Nothing was saved.`);
+    error.refused = response.status < 500 && !TRY_LATER.has(response.status);
+    throw error;
+  }
   return response.json();
 }
 
@@ -47,32 +52,45 @@ export function startColumn(columns, saved) {
   );
 }
 
-export const send = (item) => call(item.path, item.body);
+// The server saves an ID only once, so an item can be sent again after a lost answer
+export const newItem = (path, body) => ({ id: crypto.randomUUID(), path, body });
+
+export const send = ({ id, path, body }) => call(path, { ...body, id });
 
 export async function unsent() {
   const { queue = [] } = await chrome.storage.local.get('queue');
   return queue;
 }
 
-export async function keep(item) {
-  await chrome.storage.local.set({
-    queue: [...(await unsent()), { ...item, id: crypto.randomUUID() }]
-  });
-}
+// The popup and the background worker share the queue, so every change waits for the one before
+const changeQueue = (change) =>
+  navigator.locks.request('queue', async () =>
+    chrome.storage.local.set({ queue: change(await unsent()) })
+  );
 
-const forget = async (id) =>
-  chrome.storage.local.set({ queue: (await unsent()).filter((item) => item.id !== id) });
+const refusal = (error) => (error.refused ? { refused: error.message } : {});
 
-export async function resend() {
-  let sent = 0;
-  for (const item of await unsent()) {
-    try {
-      await send(item);
-      await forget(item.id);
-      sent += 1;
-    } catch {
-      // Stays in the queue
+export const keep = (item, error) =>
+  changeQueue((queue) => [...queue, { ...item, ...refusal(error) }]);
+
+export const discard = (id) => changeQueue((queue) => queue.filter((item) => item.id !== id));
+
+const markRefused = (id, error) =>
+  changeQueue((queue) =>
+    queue.map((item) => (item.id === id ? { ...item, ...refusal(error) } : item))
+  );
+
+export const resend = () =>
+  navigator.locks.request('resend', async () => {
+    let sent = 0;
+    for (const item of await unsent()) {
+      try {
+        await send(item);
+        await discard(item.id);
+        sent += 1;
+      } catch (error) {
+        await markRefused(item.id, error);
+      }
     }
-  }
-  return { sent, left: (await unsent()).length };
-}
+    return { sent, left: (await unsent()).length };
+  });

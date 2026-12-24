@@ -64,8 +64,11 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
 
       return userBoards.map((board) => {
         const boardColumns = allColumns.filter((column) => column.boardId === board.id);
-        const changes = boardColumns.flatMap(
-          (column) => activityByColumn.get(column.id)?.changedAt?.getTime() ?? []
+        const changes = boardColumns.map((column) =>
+          Math.max(
+            column.updatedAt.getTime(),
+            activityByColumn.get(column.id)?.changedAt?.getTime() ?? 0
+          )
         );
 
         return {
