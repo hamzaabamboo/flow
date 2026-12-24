@@ -2,10 +2,15 @@ import { Elysia, t } from 'elysia';
 import { chatAssistant } from '../../mastra/agents/chatAssistant';
 import { withAuth } from '../auth/withAuth';
 import {
+  askFirst,
   buildChatPrompt,
+  findFault,
   loadOpenTasks,
   loadPlans,
+  nameLastDay,
   readChatAnswer,
+  readQuestion,
+  type ChatQuestion,
   type ChatTurn
 } from '../services/chat-context';
 import { loadCommandBoards } from '../services/command-context';
@@ -29,20 +34,28 @@ const fromFirstQuestion = (history: ChatTurn[]) => {
 
 async function askAssistant(
   messages: ChatTurn[],
+  question: ChatQuestion,
   abortSignal = AbortSignal.timeout(ANSWER_TIMEOUT_MS),
   attemptsLeft = 2
 ): Promise<ReturnType<typeof readChatAnswer> | null> {
+  let answer: ReturnType<typeof readChatAnswer> | null = null;
+  let fault = '';
   try {
     const { text } = await chatAssistant.generate(messages, {
       abortSignal,
       providerOptions: { google: { structuredOutputs: true } }
     });
-    return readChatAnswer(text);
+    answer = readChatAnswer(text);
+    fault = findFault(answer.reply, question);
+    if (!fault) return answer;
   } catch (error) {
     console.error('Chat answer failed:', error);
-    if (attemptsLeft === 1 || abortSignal.aborted) return null;
-    return askAssistant(messages, abortSignal, attemptsLeft - 1);
   }
+  if (attemptsLeft === 1 || abortSignal.aborted) return answer;
+
+  const content = `${messages.at(-1)!.content} ${fault}`.trim();
+  const again: ChatTurn[] = [...messages.slice(0, -1), { role: 'user', content }];
+  return (await askAssistant(again, question, abortSignal, attemptsLeft - 1)) ?? answer;
 }
 
 export const chatRoutes = new Elysia({ prefix: '/chat' }).use(withAuth()).post(
@@ -55,17 +68,18 @@ export const chatRoutes = new Elysia({ prefix: '/chat' }).use(withAuth()).post(
       loadPlans(db, user.id, space)
     ]);
 
-    const answer = await askAssistant([
-      ...fromFirstQuestion(history),
-      { role: 'user', content: buildChatPrompt(message, space, userBoards, openTasks, plans) }
-    ]);
+    const question = readQuestion(message, history, openTasks, plans);
+    const prompt = buildChatPrompt(message, space, userBoards, openTasks, plans, question);
+    const turns = [...fromFirstQuestion(history), { role: 'user' as const, content: prompt }];
+    const answer = await askAssistant(turns, question);
     if (!answer) {
       set.status = 502;
       return errorResponse('The assistant did not answer. Please try again');
     }
 
     const { reply, action } = answer;
-    if (!action) return { reply, suggestion: null } satisfies ChatReply;
+    const unasked = { reply: nameLastDay(answer, question), suggestion: null };
+    if (!action) return unasked satisfies ChatReply;
 
     const suggested = await suggestAction(action, {
       db,
@@ -75,13 +89,16 @@ export const chatRoutes = new Elysia({ prefix: '/chat' }).use(withAuth()).post(
       space,
       knownTask: openTasks.find(({ task }) => task.id === action.taskId)
     });
-    if (suggested && 'problem' in suggested) {
+    if (!suggested) return unasked satisfies ChatReply;
+    if ('problem' in suggested) {
       return {
-        reply: `${suggested.problem}. Which one do you mean?`,
+        reply: question.isJapanese
+          ? '当てはまるタスクまたは列が見つかりません。どれのことですか？'
+          : `${suggested.problem}. Which one do you mean?`,
         suggestion: null
       } satisfies ChatReply;
     }
-    return { reply, suggestion: suggested } satisfies ChatReply;
+    return { reply: askFirst(reply, question), suggestion: suggested } satisfies ChatReply;
   },
   {
     beforeHandle: limitAiUse,
