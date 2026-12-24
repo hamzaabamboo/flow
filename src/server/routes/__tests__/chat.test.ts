@@ -333,6 +333,7 @@ describe('Chat Routes', () => {
     ['an empty action', '{"reply": "It is "Fix login"", "action": null}', 'It is "Fix login"'],
     ['line breaks', '{"reply": "Plans:\\n- "A"\n- \\"B\\""}', 'Plans:\n- "A"\n- "B"'],
     ['no closing bracket', '{"reply": "Nothing is planned."', 'Nothing is planned.'],
+    ['every escape', '{"reply": "Use "it" \\b\\f\\n\\r\\t\\/\\u3042."}', 'Use "it" \b\f\n\r\t/あ.'],
     ['a path', '{"reply": "Use "C:\\\\new" tomorrow"}', 'Use "C:\\new" tomorrow']
   ])('should rescue a reply with %s that broke the format', async (_case, text, reply) => {
     mockAnswer(text);

@@ -155,7 +155,7 @@ export const buildChatPrompt = (
 const REPLY_START = /^\{\s*"reply"\s*:\s*"/;
 const ACTION_START = /"action"\s*:\s*\{/;
 const EMPTY_ACTION = /^"action"\s*:\s*null$/;
-const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
+const ESCAPES: Record<string, string> = { b: '\b', f: '\f', n: '\n', r: '\r', t: '\t' };
 
 const withoutEnd = (text: string, end: string) =>
   text.endsWith(end) ? text.slice(0, -end.length).trimEnd() : text;
