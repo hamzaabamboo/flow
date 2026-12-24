@@ -30,7 +30,9 @@ interface DueFieldProps {
 export function DueField({ value, onChange }: DueFieldProps) {
   return (
     <VStack gap="1.5" alignItems="stretch">
-      <FieldLabel id="quick-add-due">Due</FieldLabel>
+      <FieldLabel as="span" id="quick-add-due">
+        Due
+      </FieldLabel>
       <HStack role="group" aria-labelledby="quick-add-due" gap="1.5" flexWrap="wrap">
         {DUE_CHOICES.map(({ value: choice, label }) => {
           const isChosen = value.choice === choice;

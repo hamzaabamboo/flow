@@ -20,8 +20,12 @@ export function ToastContent({ toaster }: { toaster: CreateToasterReturn }) {
                 </Button>
               </Toast.ActionTrigger>
             )}
-            <Toast.CloseTrigger asChild>
-              <IconButton size="sm" variant="link" aria-label="Close message">
+            <Toast.CloseTrigger
+              asChild
+              top={{ base: '0', lg: '0.5' }}
+              right={{ base: '0', lg: '0.5' }}
+            >
+              <IconButton size="sm" variant="ghost" aria-label="Close message">
                 <X />
               </IconButton>
             </Toast.CloseTrigger>

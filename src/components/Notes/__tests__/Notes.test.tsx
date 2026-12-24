@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { fireEvent, render, screen } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { NotesSection } from '../NotesSection';
 import { NoteSearchDialog } from '../NoteSearchDialog';
@@ -74,6 +74,21 @@ describe('Notes', () => {
       expect(screen.getByText(/Configure Outline in Settings/i)).toBeInTheDocument();
     });
 
+    it.each([
+      ['notes integration', 'useNotesEnabled'],
+      ['linked note', 'useTaskNote']
+    ] as const)('should say that the %s failed to load', async (name, hook) => {
+      const refetch = vi.fn();
+      mockedHooks[hook].mockReturnValue({ isLoadingError: true, refetch } as never);
+      renderWithProviders(<NotesSection taskId="t1" taskTitle="Test Task" />);
+
+      expect(screen.getByRole('alert')).toHaveTextContent(`Could not load the ${name}.`);
+      expect(screen.queryByText(/Configure Outline/)).not.toBeInTheDocument();
+      expect(screen.queryByRole('button', { name: /Create Note/ })).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(refetch).toHaveBeenCalled();
+    });
+
     it('should render create and link buttons when no note linked', () => {
       renderWithProviders(<NotesSection taskTitle="Test Task" />);
       expect(screen.getByRole('button', { name: /Create Note/i })).toBeInTheDocument();
@@ -86,7 +101,7 @@ describe('Notes', () => {
 
       await user.click(screen.getByRole('button', { name: /Create Note/i }));
 
-      expect(screen.getByText('Note Title')).toBeInTheDocument();
+      expect(screen.getByLabelText('Note Title')).toBeInTheDocument();
       expect(screen.getByPlaceholderText(/Notes for: Test Task/i)).toBeInTheDocument();
     });
 
@@ -168,6 +183,20 @@ describe('Notes', () => {
       await user.click(screen.getByRole('button', { name: /Search/i }));
 
       expect(mutate).toHaveBeenCalledWith({ query: 'query' });
+    });
+
+    it('should not search with the Enter that confirms Japanese input', () => {
+      const mutate = vi.fn();
+      mockedHooks.useSearchNotes.mockReturnValue({ mutate } as never);
+      renderWithProviders(<NoteSearchDialog open={true} onOpenChange={vi.fn()} taskId="t1" />);
+
+      const input = screen.getByLabelText('Search notes');
+      fireEvent.change(input, { target: { value: '会議' } });
+      fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+      expect(mutate).not.toHaveBeenCalled();
+
+      fireEvent.keyDown(input, { key: 'Enter' });
+      expect(mutate).toHaveBeenCalledWith({ query: '会議' });
     });
 
     it('should display search results', async () => {

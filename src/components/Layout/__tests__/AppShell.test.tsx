@@ -103,6 +103,31 @@ describe('AppShell', () => {
     expect(await screen.findByText('Timer controls')).toBeInTheDocument();
   });
 
+  it('should give the focus back to More after closing the timer it opened', async () => {
+    const more = within(bottomBar()).getByRole('button', { name: 'More' });
+    fireEvent.click(more);
+    const sheet = within(await screen.findByRole('dialog', { name: 'More' }));
+    fireEvent.click(sheet.getByRole('button', { name: 'Timer 24:10' }));
+
+    const timer = within(await screen.findByRole('dialog', { name: 'Focus timer' }));
+    await waitFor(() => expect(timer.getByRole('button', { name: 'Close' })).toHaveFocus());
+    fireEvent.click(timer.getByRole('button', { name: 'Close' }));
+
+    await waitFor(() => expect(more).toHaveFocus());
+  });
+
+  it('should give the focus back to the running time that opened the timer', async () => {
+    const running = screen.getByRole('button', { name: 'Timer, 24:10 left' });
+    running.focus();
+    fireEvent.click(running);
+
+    const timer = within(await screen.findByRole('dialog', { name: 'Focus timer' }));
+    await waitFor(() => expect(timer.getByRole('button', { name: 'Close' })).toHaveFocus());
+    fireEvent.click(timer.getByRole('button', { name: 'Close' }));
+
+    await waitFor(() => expect(running).toHaveFocus());
+  });
+
   it('should put the space on the document so that dialogs keep its color', () => {
     expect(document.documentElement.dataset.space).toBe('work');
 

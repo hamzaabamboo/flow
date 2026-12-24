@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { format } from 'date-fns';
 import { ArrowRight } from 'lucide-react';
 import { Portal } from '@ark-ui/react/portal';
-import { VStack, HStack, Box } from 'styled-system/jsx';
+import { VStack, HStack } from 'styled-system/jsx';
 import { Button } from '../ui/button';
 import { Text } from '../ui/text';
 import { Select, createListCollection } from '../ui/select';
@@ -89,19 +89,19 @@ export function CarryOverControls({
 
               {/* Body */}
               <VStack gap="4" alignItems="stretch">
-                <Box>
-                  <Text mb="2" fontSize="sm" fontWeight="medium">
-                    Target Date
-                  </Text>
-                  <Select.Root
-                    collection={carryOverOptions}
-                    value={[target]}
-                    onValueChange={(details) => setTarget(details.value[0] as CarryOverTarget)}
-                    size="md"
-                  >
-                    <Select.Trigger>
-                      <Select.ValueText placeholder="Select target date" />
-                    </Select.Trigger>
+                <Select.Root
+                  lazyMount
+                  unmountOnExit
+                  collection={carryOverOptions}
+                  value={[target]}
+                  onValueChange={(details) => setTarget(details.value[0] as CarryOverTarget)}
+                  size="md"
+                >
+                  <Select.Label>Target Date</Select.Label>
+                  <Select.Trigger>
+                    <Select.ValueText placeholder="Select target date" />
+                  </Select.Trigger>
+                  <Portal>
                     <Select.Positioner>
                       <Select.Content>
                         {carryOverOptions.items.map((item) => (
@@ -111,20 +111,16 @@ export function CarryOverControls({
                         ))}
                       </Select.Content>
                     </Select.Positioner>
-                  </Select.Root>
-                </Box>
+                  </Portal>
+                </Select.Root>
 
                 {target === 'custom' && (
-                  <Box>
-                    <Text mb="2" fontSize="sm" fontWeight="medium">
-                      Custom Date
-                    </Text>
-                    <SimpleDatePicker
-                      value={customDate}
-                      onChange={(value) => value && setCustomDate(value)}
-                      size="md"
-                    />
-                  </Box>
+                  <SimpleDatePicker
+                    label="Custom Date"
+                    value={customDate}
+                    onChange={(value) => value && setCustomDate(value)}
+                    size="md"
+                  />
                 )}
 
                 <Text color="fg.muted" fontSize="sm">

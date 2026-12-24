@@ -68,11 +68,12 @@ export function NoteSearchDialog({
               {/* Search Input */}
               <HStack gap="2">
                 <Input
+                  aria-label="Search notes"
                   placeholder="Search notes..."
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
                       handleSearch();
                     }
                   }}
@@ -137,6 +138,7 @@ export function NoteSearchDialog({
                               variant="ghost"
                               size="sm"
                               onClick={() => window.open(note.url, '_blank')}
+                              aria-label={`Open note ${note.title}`}
                             >
                               <ExternalLink width="16" height="16" />
                             </Button>
@@ -156,7 +158,7 @@ export function NoteSearchDialog({
 
                 {searchNotes.isError && (
                   <VStack gap="2" py="8" alignItems="center">
-                    <Text color="red.fg">Search failed</Text>
+                    <Text color="red.11">Search failed</Text>
                     <Text fontSize="sm" color="fg.muted">
                       {searchNotes.error instanceof Error
                         ? searchNotes.error.message

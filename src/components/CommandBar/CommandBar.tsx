@@ -28,9 +28,10 @@ const COMMAND_FAILED = 'Command processing failed. Please try again';
 interface CommandBarProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  finalFocusEl?: () => HTMLElement | null;
 }
 
-export function CommandBar({ open, onOpenChange }: CommandBarProps) {
+export function CommandBar({ open, onOpenChange, finalFocusEl }: CommandBarProps) {
   const [command, setCommand] = useState('');
   const [isProcessing, setIsProcessing] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -47,7 +48,11 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
   const { cancel: cancelVoice, isListening } = voice;
   const { rewind } = history;
 
-  const { data: boards = [] } = useQuery<BoardWithColumns[]>({
+  const {
+    data: boards = [],
+    isLoadingError: boardsFailed,
+    refetch: refetchBoards
+  } = useQuery<BoardWithColumns[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
       const { data, error } = await api.api.boards.get({ query: { space: currentSpace } });
@@ -221,7 +226,11 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
   };
 
   return (
-    <Dialog.Root open={open} onOpenChange={(details) => onOpenChange(details.open)}>
+    <Dialog.Root
+      open={open}
+      onOpenChange={(details) => onOpenChange(details.open)}
+      finalFocusEl={finalFocusEl}
+    >
       <Dialog.Backdrop />
       <Dialog.Positioner>
         <Dialog.Content maxW="2xl" p="0">
@@ -231,6 +240,7 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
               <Input
                 ref={inputRef}
                 type="text"
+                aria-label="Command"
                 value={command}
                 onChange={(e) => setCommand(e.target.value)}
                 onKeyDown={handleKeyDown}
@@ -280,6 +290,8 @@ export function CommandBar({ open, onOpenChange }: CommandBarProps) {
                 suggestion={suggestion}
                 sessionCommands={sessionCommands}
                 boards={boards}
+                boardsFailed={boardsFailed}
+                onRetryBoards={() => void refetchBoards()}
                 destination={destination}
                 isSaving={isSaving}
                 onDestinationChange={setDestination}

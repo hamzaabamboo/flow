@@ -219,6 +219,32 @@ describe('QuickAddDialog', () => {
     expect(title).toHaveValue('hmm');
   });
 
+  it('should say why the assistant stopped answering', async () => {
+    const reason = 'The assistant answers 30 requests per minute. Try again in 20 seconds.';
+    mockCommand.mockResolvedValue({ data: null, error: { status: 429, value: { error: reason } } });
+    const { user, title } = await setup();
+
+    await user.type(title, 'hmm');
+    await user.click(screen.getByRole('button', { name: 'Fill from text' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(reason);
+    expect(screen.getByRole('button', { name: 'Fill from text' })).toBeEnabled();
+  });
+
+  it('should not call a failed load an account without boards', async () => {
+    mockBoards.mockResolvedValue({ data: null, error: { status: 500, value: {} } });
+    render(
+      <QueryClientProvider
+        client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}
+      >
+        <Harness />
+      </QueryClientProvider>
+    );
+
+    expect(await screen.findByText('Boards could not be loaded')).toBeInTheDocument();
+    expect(screen.queryByText('No board yet')).not.toBeInTheDocument();
+  });
+
   it('should carry the entered values into all options and save from there', async () => {
     const { user, title } = await setup();
 

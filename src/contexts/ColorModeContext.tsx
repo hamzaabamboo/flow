@@ -7,6 +7,7 @@ import React, {
   type ReactNode
 } from 'react';
 import { useLocalStorage } from '../hooks/useLocalStorage';
+import { THEME_COLORS } from './themeColors';
 
 type ColorMode = 'light' | 'dark';
 
@@ -44,6 +45,9 @@ export function ColorModeProvider({ children }: ColorModeProviderProps) {
       document.documentElement.classList.add('light');
       document.documentElement.classList.remove('dark');
     }
+    document
+      .querySelectorAll('meta[name="theme-color"]')
+      .forEach((meta) => meta.setAttribute('content', THEME_COLORS[mode]));
 
     if (colorMode === undefined) {
       setColorMode(mode);
@@ -77,6 +81,11 @@ export function ColorModeProvider({ children }: ColorModeProviderProps) {
             } else {
               document.documentElement.classList.add('light');
             }
+            document.querySelectorAll('meta[name="theme-color"]').forEach((meta) => {
+              meta.content = document.documentElement.classList.contains('dark')
+                ? '${THEME_COLORS.dark}'
+                : '${THEME_COLORS.light}';
+            });
           `
         }}
       />

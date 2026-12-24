@@ -52,7 +52,7 @@ export default function InboxPage() {
 
   const selectedIds = items.filter(({ id }) => selectedItems.has(id)).map(({ id }) => id);
 
-  const { data: boards } = useQuery<BoardWithColumns[]>({
+  const { data: boards, refetch: refetchBoards } = useQuery<BoardWithColumns[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
       const { data, error } = await api.api.boards.get({ query: { space: currentSpace } });
@@ -94,6 +94,12 @@ export default function InboxPage() {
   });
 
   const openDestinationModal = (itemId?: string) => {
+    if (!boards) {
+      toast?.('Your boards are not loaded yet. Try again', { type: 'error' });
+      void refetchBoards();
+      return;
+    }
+
     const itemsToConvert = itemId ? [itemId] : selectedIds;
 
     const defaultColumn = destinations.flatMap(

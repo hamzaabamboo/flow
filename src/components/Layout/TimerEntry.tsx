@@ -67,13 +67,15 @@ export function RunningTimerButton({ onClick }: { onClick: () => void }) {
 interface TimerSheetProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  finalFocusEl?: () => HTMLElement | null;
 }
 
-export function TimerSheet({ open, onOpenChange }: TimerSheetProps) {
+export function TimerSheet({ open, onOpenChange, finalFocusEl }: TimerSheetProps) {
   return (
     <Dialog.Root
       open={open}
       onOpenChange={(details) => onOpenChange(details.open)}
+      finalFocusEl={finalFocusEl}
       lazyMount
       unmountOnExit
     >

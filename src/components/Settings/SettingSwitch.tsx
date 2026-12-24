@@ -18,11 +18,16 @@ export function SettingSwitch({
   onChange
 }: SettingSwitchProps) {
   const titleId = useId();
+  const inputId = useId();
 
   return (
-    <SettingRow title={title} titleId={titleId} description={description}>
+    <SettingRow
+      title={<label htmlFor={inputId}>{title}</label>}
+      titleId={titleId}
+      description={description}
+    >
       <Switch
-        ids={{ label: titleId }}
+        ids={{ label: titleId, hiddenInput: inputId }}
         minH="11"
         pl="2"
         checked={checked}

@@ -67,14 +67,7 @@ interface ToolRowsProps {
 export function ToolRows({ onOpenCommandBar, timer, onNavigate }: ToolRowsProps) {
   return (
     <VStack gap="0.5" alignItems="stretch" w="full">
-      <button
-        type="button"
-        className={navRow}
-        onClick={() => {
-          onNavigate?.();
-          onOpenCommandBar();
-        }}
-      >
+      <button type="button" className={navRow} onClick={onOpenCommandBar}>
         <Command aria-hidden />
         Command
         <RowNote>⌘K</RowNote>

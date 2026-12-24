@@ -304,6 +304,49 @@ describe('TaskDialog', () => {
       expect(saved?.columnId).toBe('c3');
     });
 
+    it('should name every field and choice', async () => {
+      openDialog({ task: { ...plainTask, recurringPattern: 'weekly', subtasks: [] } });
+
+      for (const name of ['Board', 'Column', 'Recurring']) {
+        // oxlint-disable-next-line no-await-in-loop
+        expect(await screen.findByRole('combobox', { name })).toBeInTheDocument();
+      }
+      for (const name of ['Title', 'Description', 'Link', 'Date', 'Time', 'Labels', 'Subtasks']) {
+        expect(screen.getByLabelText(name, { selector: 'input, textarea' })).toBeInTheDocument();
+      }
+      expect(screen.getByRole('radiogroup', { name: 'Priority' })).toBeInTheDocument();
+      expect(screen.getByRole('checkbox', { name: 'Remind 1hr before' })).toBeInTheDocument();
+    });
+
+    it('should tick a subtask by its text', async () => {
+      const subtask = { id: 's1', taskId: 't1', title: 'Pack', completed: false, order: 0 };
+      openDialog({ task: { ...plainTask, subtasks: [subtask] } });
+
+      await user.click(screen.getByText('Pack'));
+      await save();
+
+      expect(saved?.subtasks).toEqual([{ id: 's1', title: 'Pack', completed: true }]);
+    });
+
+    it('should open its lists outside the dialog, which would cut them off', async () => {
+      openDialog({ task: plainTask });
+      await user.click(await screen.findByRole('combobox', { name: 'Board' }));
+
+      const option = await screen.findByRole('option', { name: 'Trips' });
+      expect(screen.getByRole('dialog')).not.toContainElement(option);
+    });
+
+    it('should say that the boards failed to load and try again', async () => {
+      mockGetBoards.mockResolvedValueOnce({ data: null, error: { status: 500 } });
+      openDialog({ task: plainTask });
+
+      expect(await screen.findByText('Could not load your boards.')).toBeInTheDocument();
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+
+      expect(await screen.findByRole('combobox', { name: 'Board' })).toBeInTheDocument();
+      expect(saved).toBeUndefined();
+    });
+
     it('should not send subtasks that were never loaded', async () => {
       openDialog({ task: plainTask });
       await save();

@@ -1,6 +1,5 @@
+import { Portal } from '@ark-ui/react/portal';
 import { Select, createListCollection } from '../ui/select';
-import { Text } from '../ui/text';
-import { Box } from 'styled-system/jsx';
 import type { Column } from '../../shared/types';
 import { pickCaptureColumn } from '../../shared/utils/captureColumn';
 
@@ -22,20 +21,21 @@ function SelectField({ label, placeholder, options, value, onChange }: SelectFie
   const items = options.map((option) => ({ label: option.name, value: option.id }));
 
   return (
-    <Box>
-      <Text mb="1" fontSize="sm" fontWeight="medium">
-        {label}
-      </Text>
-      <Select.Root
-        collection={createListCollection({ items })}
-        value={value ? [value] : []}
-        onValueChange={(details) => onChange(details.value[0])}
-      >
-        <Select.Control>
-          <Select.Trigger w="full">
-            <Select.ValueText placeholder={placeholder} />
-          </Select.Trigger>
-        </Select.Control>
+    <Select.Root
+      lazyMount
+      unmountOnExit
+      collection={createListCollection({ items })}
+      value={value ? [value] : []}
+      onValueChange={(details) => onChange(details.value[0])}
+      gap="1"
+    >
+      <Select.Label>{label}</Select.Label>
+      <Select.Control>
+        <Select.Trigger w="full">
+          <Select.ValueText placeholder={placeholder} />
+        </Select.Trigger>
+      </Select.Control>
+      <Portal>
         <Select.Positioner>
           <Select.Content>
             {items.map((item) => (
@@ -45,8 +45,8 @@ function SelectField({ label, placeholder, options, value, onChange }: SelectFie
             ))}
           </Select.Content>
         </Select.Positioner>
-      </Select.Root>
-    </Box>
+      </Portal>
+    </Select.Root>
   );
 }
 

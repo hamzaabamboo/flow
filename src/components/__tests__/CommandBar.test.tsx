@@ -418,4 +418,19 @@ describe('CommandBar', () => {
       expect(screen.queryByText('Buy milk')).toBeNull();
     });
   });
+
+  it('should say that the boards of a new task failed to load', async () => {
+    mockGetBoards.mockResolvedValue({ data: null, error: { status: 500 } });
+    mockPost.mockResolvedValue({
+      data: { action: 'create_task', data: { title: 'Milk' } },
+      error: null
+    });
+    render(<CommandBar open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
+
+    const input = screen.getByRole('textbox', { name: 'Command' });
+    fireEvent.change(input, { target: { value: 'milk' } });
+    fireEvent.keyDown(input, { key: 'Enter' });
+
+    expect(await screen.findByText('Could not load your boards.')).toBeInTheDocument();
+  });
 });

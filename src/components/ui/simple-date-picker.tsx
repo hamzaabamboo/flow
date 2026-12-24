@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, CalendarIcon } from 'lucide-react';
 import { parseDate } from '@internationalized/date';
 import { Portal } from '@ark-ui/react/portal';
@@ -9,6 +10,8 @@ import { Button } from './button';
 interface SimpleDatePickerProps {
   value: string; // ISO date string (YYYY-MM-DD)
   onChange: (value: string) => void;
+  label: ReactNode;
+  isLabelHidden?: boolean;
   placeholder?: string;
   size?: 'sm' | 'md' | 'lg';
 }
@@ -20,6 +23,8 @@ interface SimpleDatePickerProps {
 export function SimpleDatePicker({
   value,
   onChange,
+  label,
+  isLabelHidden = false,
   placeholder,
   size = 'md'
 }: SimpleDatePickerProps) {
@@ -27,6 +32,8 @@ export function SimpleDatePicker({
 
   return (
     <DatePicker.Root
+      lazyMount
+      unmountOnExit
       value={dateValue ? [dateValue] : []}
       onValueChange={(details) => {
         if (details.value[0]) {
@@ -40,6 +47,7 @@ export function SimpleDatePicker({
       }}
       positioning={{ sameWidth: true }}
     >
+      <DatePicker.Label srOnly={isLabelHidden}>{label}</DatePicker.Label>
       <DatePicker.Control>
         <DatePicker.Input asChild>
           <Input size={size} placeholder={placeholder} />

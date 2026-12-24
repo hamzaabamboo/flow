@@ -2,6 +2,7 @@ import React from 'react';
 import { Check, X, Inbox } from 'lucide-react';
 import { HStack, VStack, Box } from 'styled-system/jsx';
 import type { BoardWithColumns } from '../../shared/types';
+import { SectionLoadError } from '../Settings/SectionNote';
 import { Button } from '../ui/button';
 import { Text } from '../ui/text';
 import { getCommandAction, type CommandSuggestion } from './commandActions';
@@ -11,8 +12,10 @@ interface SuggestionPanelProps {
   suggestion: CommandSuggestion;
   sessionCommands: string[];
   boards: BoardWithColumns[];
+  boardsFailed: boolean;
   destination: Destination;
   isSaving: boolean;
+  onRetryBoards: () => void;
   onDestinationChange: (destination: Destination) => void;
   onAccept: () => void;
   onReject: () => void;
@@ -23,8 +26,10 @@ export function SuggestionPanel({
   suggestion,
   sessionCommands,
   boards,
+  boardsFailed,
   destination,
   isSaving,
+  onRetryBoards,
   onDestinationChange,
   onAccept,
   onReject,
@@ -79,6 +84,9 @@ export function SuggestionPanel({
 
         {isTask && boards.length > 0 && (
           <DestinationPicker boards={boards} value={destination} onChange={onDestinationChange} />
+        )}
+        {isTask && boardsFailed && (
+          <SectionLoadError message="Could not load your boards." onRetry={onRetryBoards} px="0" />
         )}
       </VStack>
 

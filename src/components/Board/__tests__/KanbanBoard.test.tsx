@@ -304,6 +304,23 @@ describe('KanbanBoard', () => {
       });
     });
 
+    it.each([
+      ['a', 'Move Down', 'Move Up'],
+      ['b', 'Move Up', 'Move Down']
+    ])('should change the order of card %s with %s', async (name, action, missing) => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const card = within(screen.getByRole('group', { name }));
+      await user.click(card.getByLabelText('Task actions'));
+      const item = await screen.findByRole('menuitem', { name: action });
+      expect(screen.queryByRole('menuitem', { name: missing })).not.toBeInTheDocument();
+      await user.click(item);
+
+      expect(reorderTasks()).toHaveBeenCalledExactlyOnceWith({
+        columnId: 'todo',
+        taskIds: ['b', 'a']
+      });
+    });
+
     it('should move a column one place from its menu', async () => {
       const user = userEvent.setup({ pointerEventsCheck: 0 });
       const column = within(screen.getByRole('region', { name: 'To Do' }));
@@ -339,6 +356,30 @@ describe('KanbanBoard', () => {
       await user.keyboard('{Enter}');
       expect(await screen.findByDisplayValue('b')).toBeInTheDocument();
     });
+  });
+
+  it('should give the focus back to the card menu after closing the dialog it opened', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderWithProviders(<KanbanBoard board={mockBoard} tasks={mockTasks} />);
+
+    const menu = screen.getByLabelText('Task actions');
+    await user.click(menu);
+    await user.click(await screen.findByRole('menuitem', { name: 'Edit' }));
+    await screen.findByDisplayValue('Task 1');
+    await user.click(screen.getByRole('button', { name: 'Cancel' }));
+
+    await waitFor(() => expect(menu).toHaveFocus());
+  });
+
+  it('should not offer an order for finished cards, which are sorted by date', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const columns = [{ ...mockBoard.columns[0], name: 'Done' }];
+    const tasks = [mockTasks[0], { ...mockTasks[0], id: 'task-2', title: 'Task 2' }];
+    renderWithProviders(<KanbanBoard board={{ ...mockBoard, columns }} tasks={tasks} />);
+
+    await user.click(screen.getAllByLabelText('Task actions')[0]);
+    await screen.findByRole('menuitem', { name: 'Edit' });
+    expect(screen.queryByRole('menuitem', { name: /Move (Up|Down)/ })).not.toBeInTheDocument();
   });
 
   it('should show a column that is missing from the saved order', () => {

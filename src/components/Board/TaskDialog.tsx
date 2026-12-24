@@ -17,6 +17,7 @@ import { QuickDateTimePicker } from '../ui/quick-date-time-picker';
 import * as Dialog from '../ui/styled/dialog';
 import { Box, VStack, HStack, Grid } from 'styled-system/jsx';
 import { NotesSection } from '../Notes/NotesSection';
+import { SectionLoadError } from '../Settings/SectionNote';
 import { api } from '../../api/client';
 import { TaskAdvancedFields } from './TaskAdvancedFields';
 import { TaskLocationFields, type BoardOption } from './TaskLocationFields';
@@ -63,7 +64,11 @@ export function TaskDialog({
   const [chosenLocation, setChosenLocation] = useState<{ boardId: string; columnId: string }>();
   const [dueDate, setDueDate] = useState<Date | null>(null);
 
-  const { data: boards = [] } = useQuery<BoardOption[]>({
+  const {
+    data: boards = [],
+    isLoadingError: boardsFailed,
+    refetch: refetchBoards
+  } = useQuery<BoardOption[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
       const { data, error } = await api.api.boards.get({ query: { space: currentSpace } });
@@ -204,6 +209,14 @@ export function TaskDialog({
                   </Box>
 
                   <Grid gap="4" w="full" columns={{ base: 1, md: 2 }}>
+                    {boardsFailed && (
+                      <SectionLoadError
+                        message="Could not load your boards."
+                        onRetry={() => void refetchBoards()}
+                        gridColumn="1 / -1"
+                        px="0"
+                      />
+                    )}
                     <TaskLocationFields
                       boards={columns ? undefined : boards}
                       columns={boardColumns}
@@ -213,14 +226,14 @@ export function TaskDialog({
                     />
 
                     <Box>
-                      <Text mb="2" fontSize="sm" fontWeight="medium">
-                        Priority
-                      </Text>
                       <RadioButtonGroup.Root
                         name="priority"
                         size="sm"
                         defaultValue={task ? (task.priority ?? NO_PRIORITY) : 'medium'}
                       >
+                        <RadioButtonGroup.Label w="full" fontSize="sm" fontWeight="medium">
+                          Priority
+                        </RadioButtonGroup.Label>
                         {PRIORITIES.map(({ value, label, colorPalette }) => (
                           <RadioButtonGroup.Item
                             key={value}
@@ -235,9 +248,9 @@ export function TaskDialog({
                       </RadioButtonGroup.Root>
                     </Box>
 
-                    <Box>
+                    <Box role="group" aria-labelledby={`${formId}-due`}>
                       <HStack justifyContent="space-between" mb="2">
-                        <Text fontSize="sm" fontWeight="medium">
+                        <Text id={`${formId}-due`} fontSize="sm" fontWeight="medium">
                           <Calendar size={14} style={{ display: 'inline', marginRight: '4px' }} />
                           Due Date
                         </Text>

@@ -11,6 +11,7 @@ import { Checkbox } from '../ui/checkbox';
 import { createListCollection, Select } from '../ui/select';
 import { SimpleDatePicker } from '../ui/simple-date-picker';
 import { PriorityBadge } from '../PriorityBadge';
+import { SectionLoadError } from '../Settings/SectionNote';
 import type { AutoOrganizeSuggestion } from '../../shared/types/autoOrganize';
 import type { BoardWithColumns } from '../../shared/types';
 import { pickCaptureColumn } from '../../shared/utils/captureColumn';
@@ -33,7 +34,11 @@ export function SuggestionRow({
   const [editedSuggestion, setEditedSuggestion] = useState(suggestion);
 
   // Fetch boards for column move editing
-  const { data: boards = [] } = useQuery<BoardWithColumns[]>({
+  const {
+    data: boards = [],
+    isLoadingError: boardsFailed,
+    refetch: refetchBoards
+  } = useQuery<BoardWithColumns[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
       const { data, error } = await api.api.boards.get({ query: { space: currentSpace } });
@@ -82,11 +87,22 @@ export function SuggestionRow({
     if (isEditing) {
       switch (editedSuggestion.details.type) {
         case 'column_move': {
+          if (boardsFailed) {
+            return (
+              <SectionLoadError
+                message="Could not load your boards."
+                onRetry={() => void refetchBoards()}
+                px="0"
+              />
+            );
+          }
           const currentBoardId = editedSuggestion.details.suggestedBoardId;
           const currentBoard = boards.find((b) => b.id === currentBoardId);
           return (
             <HStack gap="2">
               <Select.Root
+                lazyMount
+                unmountOnExit
                 collection={createListCollection({
                   items: boards.map((b) => ({ label: b.name, value: b.id }))
                 })}
@@ -114,6 +130,7 @@ export function SuggestionRow({
                 }}
                 size="sm"
               >
+                <Select.Label srOnly>Board</Select.Label>
                 <Select.Trigger minW="150px">
                   <Select.ValueText placeholder="Board" />
                 </Select.Trigger>
@@ -131,6 +148,8 @@ export function SuggestionRow({
               </Select.Root>
               <Text>→</Text>
               <Select.Root
+                lazyMount
+                unmountOnExit
                 collection={createListCollection({
                   items: currentBoard?.columns.map((c) => ({ label: c.name, value: c.id })) || []
                 })}
@@ -157,6 +176,7 @@ export function SuggestionRow({
                 }}
                 size="sm"
               >
+                <Select.Label srOnly>Column</Select.Label>
                 <Select.Trigger minW="150px">
                   <Select.ValueText placeholder="Column" />
                 </Select.Trigger>
@@ -181,6 +201,8 @@ export function SuggestionRow({
         case 'priority_change':
           return (
             <Select.Root
+              lazyMount
+              unmountOnExit
               collection={createListCollection({
                 items: [
                   { label: 'Low', value: 'low' },
@@ -204,6 +226,7 @@ export function SuggestionRow({
               }}
               size="sm"
             >
+              <Select.Label srOnly>Priority</Select.Label>
               <Select.Trigger minW="120px">
                 <Select.ValueText placeholder="Priority" />
               </Select.Trigger>
@@ -222,6 +245,8 @@ export function SuggestionRow({
         case 'due_date_adjust':
           return (
             <SimpleDatePicker
+              label="Due Date"
+              isLabelHidden
               value={toJstDateKey(editedSuggestion.details.suggestedDueDate)}
               onChange={(dateString) => {
                 if (dateString && editedSuggestion.details.type === 'due_date_adjust') {
@@ -277,20 +302,20 @@ export function SuggestionRow({
       data-included={suggestion.included}
       className={css({
         bg: 'bg.subtle',
-        opacity: 0.6,
         transition: 'all 0.2s',
-        '&[data-included=true]': {
-          bg: 'bg.default',
-          opacity: 1
-        }
+        '&[data-included=true]': { bg: 'bg.default' }
       })}
     >
-      <HStack gap="4" alignItems="flex-start">
+      <HStack gap={{ base: '1', md: '4' }} alignItems="flex-start">
         {/* Checkbox */}
         <Checkbox
           checked={suggestion.included}
           onCheckedChange={() => onToggleIncluded(suggestion.taskId)}
-          mt="1"
+          aria-label={`Include change for ${suggestion.taskTitle}`}
+          justifyContent="center"
+          minW={{ base: '11', md: '0' }}
+          mt={{ base: '0', md: '1' }}
+          ml={{ base: '-3', md: '0' }}
         />
 
         {/* Content */}
@@ -348,16 +373,10 @@ export function SuggestionRow({
               fontWeight="medium"
               data-confidence={confidenceLevel}
               className={css({
-                bg: 'gray.subtle',
-                color: 'gray.fg',
-                '&[data-confidence=high]': {
-                  bg: 'green.subtle',
-                  color: 'green.fg'
-                },
-                '&[data-confidence=medium]': {
-                  bg: 'yellow.subtle',
-                  color: 'yellow.fg'
-                }
+                bg: 'bg.muted',
+                color: 'fg.muted',
+                '&[data-confidence=high]': { bg: 'green.3', color: 'green.12' },
+                '&[data-confidence=medium]': { bg: 'yellow.3', color: 'yellow.12' }
               })}
             >
               {suggestion.confidence}%

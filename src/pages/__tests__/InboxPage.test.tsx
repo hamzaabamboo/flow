@@ -23,9 +23,10 @@ vi.mock('../../contexts/SpaceContext', () => ({
 }));
 
 // Mock ToasterContext
+const mockToast = vi.fn();
 vi.mock('../../contexts/ToasterContext', () => ({
   useToaster: () => ({
-    toast: vi.fn()
+    toast: (...args: unknown[]) => mockToast(...args)
   })
 }));
 
@@ -266,6 +267,18 @@ describe('InboxPage Integration', () => {
     await waitFor(() => {
       expect(mockConvertPost).toHaveBeenCalledWith({ itemId: 'i1', columnId: 'c1' });
       expect(mockNavigate).toHaveBeenCalledWith('/board/b1');
+    });
+  });
+
+  it('should not ask for a new board when the boards failed to load', async () => {
+    mockInboxGet.mockResolvedValue(listed('i1'));
+    mockBoardsGet.mockResolvedValue({ data: null, error: { status: 500 } });
+    render(<InboxPage />, { wrapper });
+
+    await userEvent.click(await screen.findByRole('button', { name: 'Move to board' }));
+
+    expect(mockToast).toHaveBeenCalledExactlyOnceWith('Your boards are not loaded yet. Try again', {
+      type: 'error'
     });
   });
 });

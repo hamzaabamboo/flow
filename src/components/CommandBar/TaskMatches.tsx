@@ -31,7 +31,7 @@ export function TaskMatches({ text, onOpen }: TaskMatchesProps) {
     return () => clearTimeout(timer);
   }, [text]);
 
-  const { data: matches = [] } = useQuery<TaskMatch[]>({
+  const { data: matches = [], isLoadingError } = useQuery<TaskMatch[]>({
     queryKey: ['tasks', 'search', search],
     queryFn: async () => {
       const { data, error } = await api.api.tasks.get({ query: { search, completed: 'false' } });
@@ -41,6 +41,13 @@ export function TaskMatches({ text, onOpen }: TaskMatchesProps) {
     enabled: search.length >= MIN_LENGTH
   });
 
+  if (isLoadingError) {
+    return (
+      <Text role="alert" px="6" pb="4" color="fg.muted" fontSize="sm">
+        Could not search your open tasks.
+      </Text>
+    );
+  }
   if (matches.length === 0) return null;
 
   return (

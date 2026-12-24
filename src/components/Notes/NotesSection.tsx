@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
 import { FileText, ExternalLink, Plus, Link as LinkIcon, X } from 'lucide-react';
 import { Box, VStack, HStack } from 'styled-system/jsx';
 import { Button } from '../ui/button';
@@ -7,6 +7,7 @@ import { Input } from '../ui/input';
 import { Textarea } from '../ui/textarea';
 import { useNotesEnabled, useTaskNote, useCreateNote, useUnlinkNote } from '../../hooks/useNotes';
 import { useToaster } from '../../contexts/ToasterContext';
+import { SectionLoadError } from '../Settings/SectionNote';
 import { NoteSearchDialog } from './NoteSearchDialog';
 
 interface NotesSectionProps {
@@ -15,16 +16,35 @@ interface NotesSectionProps {
 }
 
 export function NotesSection({ taskId, taskTitle }: NotesSectionProps) {
+  const id = useId();
   const { toast } = useToaster();
   const [showCreateForm, setShowCreateForm] = useState(false);
   const [showSearchDialog, setShowSearchDialog] = useState(false);
   const [noteTitle, setNoteTitle] = useState('');
   const [noteText, setNoteText] = useState('');
 
-  const { data: notesStatus } = useNotesEnabled();
-  const { data: taskNote, refetch: refetchNote } = useTaskNote(taskId, !!taskId);
+  const {
+    data: notesStatus,
+    isLoadingError: statusFailed,
+    refetch: refetchStatus
+  } = useNotesEnabled();
+  const {
+    data: taskNote,
+    isLoadingError: noteFailed,
+    refetch: refetchNote
+  } = useTaskNote(taskId, !!taskId);
   const createNote = useCreateNote();
   const unlinkNote = useUnlinkNote();
+
+  if (statusFailed) {
+    return (
+      <SectionLoadError
+        message="Could not load the notes integration."
+        onRetry={() => void refetchStatus()}
+        px="0"
+      />
+    );
+  }
 
   if (!notesStatus?.enabled) {
     return (
@@ -102,7 +122,7 @@ export function NotesSection({ taskId, taskTitle }: NotesSectionProps) {
             <FileText width="16" height="16" />
             <Text fontWeight="medium">Notes</Text>
           </HStack>
-          {!taskNote && !showCreateForm && (
+          {!taskNote && !noteFailed && !showCreateForm && (
             <HStack gap="2">
               <Button variant="ghost" size="sm" onClick={() => setShowCreateForm(true)}>
                 <Plus width="16" height="16" />
@@ -115,6 +135,14 @@ export function NotesSection({ taskId, taskTitle }: NotesSectionProps) {
             </HStack>
           )}
         </HStack>
+
+        {noteFailed && (
+          <SectionLoadError
+            message="Could not load the linked note."
+            onRetry={() => void refetchNote()}
+            px="0"
+          />
+        )}
 
         {/* Linked Note Display */}
         {taskNote && (
@@ -172,9 +200,10 @@ export function NotesSection({ taskId, taskTitle }: NotesSectionProps) {
             <VStack gap="3" alignItems="stretch">
               <Box>
                 <Text fontSize="sm" fontWeight="medium" mb="1">
-                  Note Title
+                  <label htmlFor={`${id}-title`}>Note Title</label>
                 </Text>
                 <Input
+                  id={`${id}-title`}
                   placeholder={`Notes for: ${taskTitle}`}
                   value={noteTitle}
                   onChange={(e) => setNoteTitle(e.target.value)}
@@ -183,9 +212,10 @@ export function NotesSection({ taskId, taskTitle }: NotesSectionProps) {
 
               <Box>
                 <Text fontSize="sm" fontWeight="medium" mb="1">
-                  Initial Content (Optional)
+                  <label htmlFor={`${id}-text`}>Initial Content (Optional)</label>
                 </Text>
                 <Textarea
+                  id={`${id}-text`}
                   placeholder="Add initial note content..."
                   value={noteText}
                   onChange={(e) => setNoteText(e.target.value)}

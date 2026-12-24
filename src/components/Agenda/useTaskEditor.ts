@@ -99,6 +99,7 @@ export function useTaskEditor(actions: ReturnType<typeof useAgendaMutations>) {
       isSaving:
         actions.createTask.isPending ||
         actions.updateTask.isPending ||
+        actions.changeOneDate.isPending ||
         actions.changeLaterDates.isPending,
       onSubmit: submit
     },
