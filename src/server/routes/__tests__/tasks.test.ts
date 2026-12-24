@@ -327,6 +327,7 @@ describe('Task Routes', () => {
 
       const mockChain = {
         values: vi.fn().mockReturnThis(),
+        onConflictDoNothing: vi.fn().mockReturnThis(),
         returning: vi.fn().mockResolvedValue([createdTask])
       };
       vi.mocked(db.insert).mockReturnValue(
@@ -354,6 +355,7 @@ describe('Task Routes', () => {
     it('should put a task without a column on the first open column of the space', async () => {
       const mockInsertChain = {
         values: vi.fn().mockReturnThis(),
+        onConflictDoNothing: vi.fn().mockReturnThis(),
         returning: vi.fn().mockResolvedValue([{ id: 't1', columnId: 'todo' }])
       };
       vi.mocked(db.select)
@@ -389,6 +391,7 @@ describe('Task Routes', () => {
       vi.mocked(apiMock.select).mockReturnValue(createMockQueryBuilder([{ id: 'col-1' }]));
       const mockInsertChain = {
         values: vi.fn().mockReturnThis(),
+        onConflictDoNothing: vi.fn().mockReturnThis(),
         returning: vi
           .fn()
           .mockResolvedValue([{ id: 't1', title: 'T', columnId: 'col-1', labels: ['L1'] }])
@@ -414,6 +417,70 @@ describe('Task Routes', () => {
       expect(mockInsertChain.values).toHaveBeenCalledWith([
         { taskId: 't1', title: 'Sub 1', completed: false, order: 0 }
       ]);
+    });
+
+    describe('with an ID made by the client', () => {
+      const id = '3f0b6f0e-52a4-4b57-9d0c-6f1f6f6c2a11';
+      const createAgain = (saved: unknown[]) => {
+        vi.mocked(db.insert).mockReturnValue({
+          values: vi.fn().mockReturnThis(),
+          onConflictDoNothing: vi.fn().mockReturnThis(),
+          returning: vi.fn().mockResolvedValue([])
+        } as unknown as ReturnType<PostgresJsDatabase['insert']>);
+        vi.mocked(db.select).mockReturnValue(createMockQueryBuilder(saved));
+        return app.handle(
+          new Request('http://localhost/tasks', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              id,
+              title: 'Once',
+              columnId: 'col-1',
+              subtasks: [{ title: 'A' }]
+            })
+          })
+        );
+      };
+
+      it('should return the saved task when the request is repeated', async () => {
+        const response = await createAgain([{ id, title: 'Once', columnId: 'col-1' }]);
+
+        expect(response.status).toBe(200);
+        expect((await response.json()).id).toBe(id);
+        expect(db.insert).toHaveBeenCalledTimes(1);
+        expect(syncReminders).not.toHaveBeenCalled();
+        expect(wsManager.broadcastToUser).not.toHaveBeenCalled();
+      });
+
+      it('should not reveal a task of another user', async () => {
+        const response = await createAgain([]);
+
+        expect(response.ok).toBe(false);
+        expect(await response.text()).not.toContain('Once');
+      });
+    });
+  });
+
+  describe('DELETE /tasks/:id', () => {
+    it('should mark the column as changed so the board keeps its last activity', async () => {
+      const task = { id: 'task-1', columnId: 'col-1' };
+      const updates: { table: unknown; set: ReturnType<typeof vi.fn> }[] = [];
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([task]));
+      vi.mocked(db.delete).mockReturnValue(createMockDeleteBuilder([task]));
+      vi.mocked(db.update).mockImplementation((table) => {
+        const builder = createMockUpdateBuilder([]);
+        updates.push({ table, set: builder.set as unknown as ReturnType<typeof vi.fn> });
+        return builder;
+      });
+
+      const response = await app.handle(
+        new Request('http://localhost/tasks/task-1', { method: 'DELETE' })
+      );
+
+      expect(response.status).toBe(200);
+      const column = updates.find(({ table }) => table === schema.columns);
+      expect(column?.set).toHaveBeenCalledWith({ updatedAt: expect.any(Date) });
+      expect(updates.some(({ table }) => table === schema.boards)).toBe(false);
     });
   });
 

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useId, useState } from 'react';
 import { format, addDays, addWeeks, setHours, setMinutes, startOfDay } from 'date-fns';
 import { parseDate } from '@internationalized/date';
 import { ChevronLeft, ChevronRight, CalendarIcon } from 'lucide-react';
@@ -27,6 +27,7 @@ function parseLocalDate(dateStr: string): Date {
  * Works with Date objects and provides common presets like "Today 9 AM", "Tonight 8 PM", etc.
  */
 export function QuickDateTimePicker({ value, onChange, size = 'md' }: QuickDateTimePickerProps) {
+  const id = useId();
   const toLocalDateString = (date: Date) => format(date, 'yyyy-MM-dd');
 
   const [selectedPreset, setSelectedPreset] = useState<PresetOption>('custom');
@@ -102,16 +103,17 @@ export function QuickDateTimePicker({ value, onChange, size = 'md' }: QuickDateT
     <VStack gap="3" alignItems="stretch">
       {/* Preset Buttons */}
       <Box>
-        <Text mb="2" fontSize="sm" fontWeight="medium">
+        <Text id={`${id}-presets`} mb="2" fontSize="sm" fontWeight="medium">
           Quick Select
         </Text>
-        <HStack gap="2" flexWrap="wrap">
+        <HStack role="group" aria-labelledby={`${id}-presets`} gap="2" flexWrap="wrap">
           {presets.map((preset) => (
             <Button
               key={preset.value}
               type="button"
               size={size}
               variant={selectedPreset === preset.value ? 'solid' : 'outline'}
+              aria-pressed={selectedPreset === preset.value}
               onClick={() => handlePresetClick(preset.value)}
             >
               {preset.label}
@@ -124,9 +126,6 @@ export function QuickDateTimePicker({ value, onChange, size = 'md' }: QuickDateT
       {selectedPreset === 'custom' && (
         <VStack gap="3" alignItems="stretch">
           <Box>
-            <Text mb="2" fontSize="sm" fontWeight="medium">
-              Date
-            </Text>
             <DatePicker.Root
               value={customDate ? [parseDate(customDate)] : []}
               onValueChange={(details) => {
@@ -141,6 +140,7 @@ export function QuickDateTimePicker({ value, onChange, size = 'md' }: QuickDateT
               positioning={{ sameWidth: true }}
               closeOnSelect={false}
             >
+              <DatePicker.Label>Date</DatePicker.Label>
               <DatePicker.Control>
                 <DatePicker.Input asChild>
                   <Input size={size} placeholder="Select date" />
@@ -323,9 +323,10 @@ export function QuickDateTimePicker({ value, onChange, size = 'md' }: QuickDateT
           </Box>
           <Box>
             <Text mb="1" fontSize="sm" fontWeight="medium">
-              Time
+              <label htmlFor={`${id}-time`}>Time</label>
             </Text>
             <Input
+              id={`${id}-time`}
               type="time"
               value={customTime}
               onChange={(e) => handleCustomTimeChange(e.target.value)}

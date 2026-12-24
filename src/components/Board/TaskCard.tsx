@@ -1,7 +1,15 @@
 import type { KeyboardEvent } from 'react';
 import { useSortable } from '@dnd-kit/sortable';
 import { CSS } from '@dnd-kit/utilities';
-import { Calendar, ExternalLink, GripVertical, MoveRight, Ticket } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Calendar,
+  ExternalLink,
+  GripVertical,
+  MoveRight,
+  Ticket
+} from 'lucide-react';
 import { css } from 'styled-system/css';
 import { Box, Flex, HStack } from 'styled-system/jsx';
 import type { CalendarEvent, Column, Task } from '../../shared/types';
@@ -67,6 +75,8 @@ interface TaskCardProps {
   onDuplicate?: (task: Task) => void;
   onMove?: (task: Task) => void;
   onMoveToColumn?: (task: Task, columnId: string) => void;
+  onMoveUp?: () => void;
+  onMoveDown?: () => void;
 }
 
 export function TaskCard({
@@ -78,7 +88,9 @@ export function TaskCard({
   onDelete,
   onDuplicate,
   onMove,
-  onMoveToColumn
+  onMoveToColumn,
+  onMoveUp,
+  onMoveDown
 }: TaskCardProps) {
   const { listeners, setNodeRef, transform, transition, isDragging } = useSortable({
     id: task.id
@@ -98,12 +110,34 @@ export function TaskCard({
   );
   const DateIcon = isEventTask(task) ? Ticket : Calendar;
 
-  const moveActions = moveTargets.map((target) => ({
-    value: `move-to-${target.id}`,
-    label: `Move to ${target.name}`,
-    icon: <MoveRight width="16" height="16" />,
-    onClick: () => onMoveToColumn?.(task, target.id)
-  }));
+  const moveActions = [
+    ...(onMoveUp
+      ? [
+          {
+            value: 'move-up',
+            label: 'Move Up',
+            icon: <ArrowUp width="16" height="16" />,
+            onClick: onMoveUp
+          }
+        ]
+      : []),
+    ...(onMoveDown
+      ? [
+          {
+            value: 'move-down',
+            label: 'Move Down',
+            icon: <ArrowDown width="16" height="16" />,
+            onClick: onMoveDown
+          }
+        ]
+      : []),
+    ...moveTargets.map((target) => ({
+      value: `move-to-${target.id}`,
+      label: `Move to ${target.name}`,
+      icon: <MoveRight width="16" height="16" />,
+      onClick: () => onMoveToColumn?.(task, target.id)
+    }))
+  ];
 
   const handleKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.target !== e.currentTarget) return;

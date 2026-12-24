@@ -1,4 +1,4 @@
-import { keep, send, settings } from './api.js';
+import { keep, newItem, send, settings } from './api.js';
 
 const MENUS = [
   { id: 'page', title: 'Send page to HamFlow inbox', contexts: ['page'] },
@@ -26,15 +26,15 @@ async function badge(text, color) {
 
 chrome.contextMenus.onClicked.addListener(async (info, tab) => {
   const { target } = await settings();
-  const item = {
-    path: '/inbox',
-    body: { content: contentOf(info, tab), space: target.space ?? 'personal' }
-  };
+  const item = newItem('/inbox', {
+    content: contentOf(info, tab),
+    space: target.space ?? 'personal'
+  });
   try {
     await send(item);
     await badge('OK', '#15803d');
-  } catch {
-    await keep(item);
+  } catch (error) {
+    await keep(item, error);
     await badge('!', '#b91c1c');
   }
 });

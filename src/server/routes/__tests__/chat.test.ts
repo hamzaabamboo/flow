@@ -41,6 +41,7 @@ vi.mock('../../services/agenda-events', async (importOriginal) => ({
   loadExternalEvents: vi.fn(),
   loadTaskEvents: vi.fn()
 }));
+vi.mock('../../utils/ai-limit', () => ({ limitAiUse: () => undefined }));
 vi.mock('../../websocket', () => ({ wsManager: { broadcastToUser: vi.fn() } }));
 vi.mock('../../services/reminder-sync', () => ({ ReminderSyncService: vi.fn() }));
 vi.mock('../../../mastra/agents/chatAssistant', async (importOriginal) => ({
@@ -161,11 +162,11 @@ describe('Chat Routes', () => {
     expect(loadExternalEvents).toHaveBeenCalledWith(db, range);
     expect(loadTaskEvents).toHaveBeenCalledWith(db, { ...range, includeOverdue: true });
 
-    const radio = '09:00 Radio [task]';
-    const screening = '18:00 Screening [event]';
-    const meeting = 'Fan meeting [event]';
-    const tickets = '23:59 Buy tickets [task]';
-    const concert = '10:45 Concert [event]';
+    const radio = '09:00 Radio ⟦task⟧';
+    const screening = '18:00 Screening ⟦event⟧';
+    const meeting = 'Fan meeting ⟦event⟧';
+    const tickets = '23:59 Buy tickets ⟦task⟧';
+    const concert = '10:45 Concert ⟦event⟧';
     expect(sentMessages().at(-1)!.content).toContain(
       [
         `### Overdue\n- 2026-12-23 (Wednesday) ${radio}`,
@@ -369,6 +370,150 @@ describe('Chat Routes', () => {
     expect(await response.json()).toEqual({ reply: 'Which task?', suggestion: null });
     expect(generate).toHaveBeenCalledTimes(2);
   });
+
+  const complete = { action: 'complete_task', taskId: 'task-1', taskRef: 'Fix login' };
+  const ASK = 'Shall I do this? Nothing changes until you confirm it.';
+  const ASK_JAPANESE = 'この操作を実行しますか？確定するまで何も変わりません。';
+  const LIMIT = '\nI can only see plans up to 2027-01-25. Anything later is unknown to me.';
+  const LIMIT_JAPANESE = '\n確認できる予定は2027-01-25までです。それより後の予定は分かりません。';
+
+  const ask = async (message: string, answer: unknown, history: unknown[] = []) => {
+    mockAnswer(answer);
+    return (await post({ message, space: 'work', history })).json();
+  };
+
+  it.each([
+    ['a later day', 'In March?', 'Nothing.', '2027-03-31', LIMIT],
+    ['a later day in Japanese', '3月は？', 'ありません。', '2027-03-31', LIMIT_JAPANESE],
+    ['a later day it already limits', 'In March?', 'I see up to 2027-01-25.', '2027-03-31', ''],
+    ['the last day', 'On January 25?', 'Nothing.', '2027-01-25', ''],
+    ['no day', 'What is open?', 'Nothing.', undefined, ''],
+    ['an unreadable day', 'In March?', 'Nothing.', 'next month', '']
+  ])('should add the last visible day for %s', async (_case, message, reply, askedUntil, note) => {
+    expect((await ask(message, { reply, askedUntil })).reply).toBe(`${reply}${note}`);
+  });
+
+  it.each([
+    '{"reply": "No "Concert" then", "askedUntil": "2027-03-31"}',
+    '{"reply": "No "Concert" then", "action": null, "askedUntil": "2027-03-31"}',
+    '{"reply": "No "Concert" then", "askedUntil": "2027-03-31", "action": null}'
+  ])('should read the asked day from the broken answer %s', async (text) => {
+    expect((await ask('In March?', text)).reply).toBe(`No "Concert" then${LIMIT}`);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it('should keep an action next to an unreadable day', async () => {
+    const answer = { reply: 'Shall I complete it?', action: complete, askedUntil: 'soon' };
+
+    expect((await ask('I finished it', answer)).suggestion.action).toBe('complete_task');
+  });
+
+  it('should remove its own marks and keep the brackets of a title', async () => {
+    builders.queue[2] = [openTask({ title: 'Fix [task] ⟦event⟧ parser' })];
+    const reply = '- 10:00 Fix [task] event parser ⟦task⟧\n- ⟦event⟧ Concert';
+
+    expect((await ask('What is on?', { reply })).reply).toBe(
+      '- 10:00 Fix [task] event parser\n- Concert'
+    );
+    expect(sentMessages().at(-1)!.content).toContain('"title":"Fix [task] event parser"');
+  });
+
+  it.each([
+    ['Fix loginはいつ？', 'Japanese'],
+    ['明日予定？', 'Japanese'],
+    ['When is 買い物?', 'the language of the message from the owner'],
+    ['¿Qué tengo mañana?', 'the language of the message from the owner'],
+    ['OK', 'Japanese'],
+    ['fix login?', 'Japanese'],
+    ['Add 牛乳を買う to my shopping list', 'the language of the message from the owner'],
+    ['Remind me to call 田中さん tomorrow', 'the language of the message from the owner'],
+    ['MacBook Pro M5 Maxの発売日は？', 'Japanese']
+  ])('should name the language for %j after a Japanese question', async (message, language) => {
+    builders.queue[2] = [openTask({}), openTask({ id: 'task-2', title: '買い物' })];
+
+    await ask(message, { reply: '...' }, [{ role: 'user', content: '今日の予定は？' }]);
+
+    expect(sentMessages().at(-1)!.content).toContain(`Write the reply in ${language}. Keep`);
+  });
+
+  it.each([
+    ['English to a Japanese question', '期限はいつ？', 'Fix login is due soon.', '明日です。'],
+    ['Japanese to an English question', 'When is it due?', '明日が期限です。', 'Tomorrow.'],
+    ['a change without a button', 'I finished it', 'I have completed it.', 'Which task?'],
+    ['a change in Japanese', '終わった', '完了しました。', 'どのタスクですか？']
+  ])('should ask once more after %s', async (_case, message, first, second) => {
+    const answer = (reply: string) =>
+      ({ text: JSON.stringify({ reply }) }) as Awaited<ReturnType<typeof generate>>;
+    generate.mockResolvedValueOnce(answer(first)).mockResolvedValueOnce(answer(second));
+
+    expect((await (await post({ message, space: 'work' })).json()).reply).toBe(second);
+    const [signal, nextSignal] = generate.mock.calls.map(([, options]) => options?.abortSignal);
+    expect(signal).toBeInstanceOf(AbortSignal);
+    expect(nextSignal).toBe(signal);
+
+    builders.queue = [[board], boardColumns, [openTask({})]];
+    generate.mockResolvedValueOnce(answer(first)).mockRejectedValueOnce(new Error('timeout'));
+
+    expect((await (await post({ message, space: 'work' })).json()).reply).toBe(first);
+    expect(generate).toHaveBeenCalledTimes(4);
+  });
+
+  it.each([
+    ['今日の予定は？', '- 2026-12-25 10:00 Fix login'],
+    ['What can I add?', 'Which task should I add?'],
+    ['Is it done?', 'Fix login is not done yet. I have no other tasks.'],
+    ['ライブはいつ？', 'ライブは18:00に開始します。'],
+    ['When is the concert?', 'The concert will be starting at 18:00.'],
+    ['What is done?', 'Completed tasks are not listed here.']
+  ])('should accept the answer to %j at once', async (message, reply) => {
+    expect((await ask(message, { reply })).reply).toBe(reply);
+    expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['I finished it', 'Shall I mark Fix login as done?', undefined],
+    ['終わった', 'Fix loginを完了にしますか。', undefined],
+    ['I finished it', 'I have completed Fix login.', ASK],
+    ['I finished it', 'I’ll complete it now, ok?', ASK],
+    ['I finished it', 'I completed Fix login. Anything else?', ASK],
+    ['I finished it', 'Done! Anything else?', ASK],
+    ['I finished it', 'It has been moved, ok?', ASK],
+    ['I finished it', 'Marked Fix login as done. Anything else?', ASK],
+    ['I finished it', 'Task completed. Anything else?', ASK],
+    ['終わった', '完了いたしました。他にありますか？', ASK_JAPANESE],
+    ['I finished it', 'Fix login is off your list.', ASK],
+    ['終わった', 'Fix loginを完了しました。', ASK_JAPANESE],
+    ['終わった', '完了しましたが、他にありますか？', ASK_JAPANESE],
+    ['終わった', 'Shall I complete it?', ASK_JAPANESE]
+  ])('should only ask next to a button: %j, %j', async (message, reply, question = reply) => {
+    expect(await ask(message, { reply, action: complete })).toMatchObject({
+      reply: question,
+      suggestion: { action: 'complete_task' }
+    });
+  });
+
+  it('should ask in Japanese when no task fits', async () => {
+    builders.queue.push([]);
+    const action = { action: 'complete_task', taskId: 'invented', taskRef: '税金' };
+
+    expect((await ask('税金は終わった', { reply: '完了しますか？', action })).reply).toBe(
+      '当てはまるタスクまたは列が見つかりません。どれのことですか？'
+    );
+  });
+
+  it.each(['a', 'あ', ' ', 'I ', 'I have ', '完了し', ' ⟦task', ', "askedUntil": '])(
+    'should read 4,000 characters of %j quickly',
+    async (part) => {
+      const text = `x${part.repeat(4000)}`.slice(0, 4000);
+      const startedAt = performance.now();
+
+      await ask(text, { reply: text, action: complete });
+      builders.queue = [[board], boardColumns, [openTask({})]];
+      await ask(text, `{"reply": "${text}`);
+
+      expect(performance.now() - startedAt).toBeLessThan(1000);
+    }
+  );
 
   it.each([
     ['no message', { space: 'work' }],

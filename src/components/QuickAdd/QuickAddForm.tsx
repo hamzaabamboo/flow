@@ -12,14 +12,13 @@ import { Input } from '../ui/input';
 import { Text } from '../ui/text';
 import { DueField } from './DueField';
 import { chooseDue, dueOn, readDue, toDueDate } from './dueChoices';
-import { fillFromText } from './fillFromText';
+import { FillError, fillFromText, NOT_READ } from './fillFromText';
 import { refreshAfterCapture } from './refreshAfterCapture';
 import { SelectField } from './SelectField';
 
 const TITLE_LIMIT = 500;
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
 const NOT_SAVED = 'The task was not saved. Check your connection and try again.';
-const NOT_READ = 'The text could not be read. Nothing was changed.';
 
 type Extras = Pick<Task, 'description' | 'labels' | 'link'>;
 
@@ -52,7 +51,11 @@ export function QuickAddForm({ titleRef, dueDay, onClose, onMoreOptions }: Quick
   const [problem, setProblem] = useState('');
   const isSubmitting = useRef(false);
 
-  const { data: boards = [] } = useQuery<BoardWithColumns[]>({
+  const {
+    data: boards = [],
+    isPending: boardsLoading,
+    isLoadingError: boardsFailed
+  } = useQuery<BoardWithColumns[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
       const { data, error } = await api.api.boards.get({ query: { space: currentSpace } });
@@ -63,6 +66,11 @@ export function QuickAddForm({ titleRef, dueDay, onClose, onMoreOptions }: Quick
 
   const defaultColumnId = pickCaptureColumn(boards[0]?.columns ?? [])?.id ?? '';
   const columnId = chosenColumnId || defaultColumnId;
+  const noBoards = boardsFailed
+    ? 'Boards could not be loaded'
+    : boardsLoading
+      ? 'Loading boards...'
+      : 'No board yet';
   const text = title.trim();
   const filledExtras = describeExtras(extras);
 
@@ -108,23 +116,23 @@ export function QuickAddForm({ titleRef, dueDay, onClose, onMoreOptions }: Quick
     setBusy('filling');
     setProblem('');
 
-    const filled = await fillFromText(text, currentSpace).catch(() => null);
-    setBusy(null);
-    if (!filled) {
-      setProblem(NOT_READ);
-      return;
+    try {
+      const filled = await fillFromText(text, currentSpace);
+      const { description, labels, link } = filled;
+      setTitle(filled.title ?? text);
+      setExtras({
+        ...(description && { description }),
+        ...(labels?.length && { labels }),
+        ...(link && { link })
+      });
+      if (filled.deadline) setDue(readDue(filled.deadline));
+      if (filled.columnId) setChosenColumnId(filled.columnId);
+      if (filled.priority) setPriority(filled.priority);
+    } catch (error) {
+      setProblem(error instanceof FillError ? error.message : NOT_READ);
+    } finally {
+      setBusy(null);
     }
-
-    const { description, labels, link } = filled;
-    setTitle(filled.title ?? text);
-    setExtras({
-      ...(description && { description }),
-      ...(labels?.length && { labels }),
-      ...(link && { link })
-    });
-    if (filled.deadline) setDue(readDue(filled.deadline));
-    if (filled.columnId) setChosenColumnId(filled.columnId);
-    if (filled.priority) setPriority(filled.priority);
   };
 
   const handleMoreOptions = () =>
@@ -174,7 +182,7 @@ export function QuickAddForm({ titleRef, dueDay, onClose, onMoreOptions }: Quick
             disabled={boards.length === 0}
             onChange={setChosenColumnId}
           >
-            {boards.length === 0 && <option value="">No board yet</option>}
+            {boards.length === 0 && <option value="">{noBoards}</option>}
             {boards.map((board) => (
               <optgroup key={board.id} label={board.name}>
                 {sortColumns(board.columns, board.columnOrder).map((column) => (
@@ -263,7 +271,7 @@ export function QuickAddForm({ titleRef, dueDay, onClose, onMoreOptions }: Quick
             h={{ base: '11', md: '8' }}
           >
             Add task
-            <Box as="span" aria-hidden opacity="0.8">
+            <Box as="span" aria-hidden>
               ↵
             </Box>
           </Button>

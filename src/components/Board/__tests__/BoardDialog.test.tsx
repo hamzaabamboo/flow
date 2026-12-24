@@ -226,4 +226,20 @@ describe('BoardDialog', () => {
       expect.any(Object)
     );
   });
+
+  it('should create one board when Enter is pressed twice', async () => {
+    const { post } = getMockRoute(mockApi.api.boards);
+    post.mockReturnValue(new Promise(() => {}));
+    renderWithProviders(<BoardDialog open={true} onOpenChange={onOpenChange} />);
+
+    const input = screen.getByLabelText('Board Name');
+    fireEvent.change(input, { target: { value: 'Trips' } });
+    fireEvent.submit(input.closest('form')!);
+    await waitFor(() =>
+      expect(screen.getByRole('button', { name: /Create Board/ })).toBeDisabled()
+    );
+    fireEvent.submit(input.closest('form')!);
+
+    expect(post).toHaveBeenCalledTimes(1);
+  });
 });

@@ -576,4 +576,28 @@ describe('SettingsPage', () => {
       )
     );
   });
+
+  it('should not call a failed load an Outline without collections', async () => {
+    asMock(api.api.notes.collections.get).mockResolvedValue({
+      data: null,
+      error: { status: 500 }
+    });
+    renderWithProviders(<SettingsPage />);
+
+    expect(await screen.findByText('Could not load your collections.')).toBeInTheDocument();
+    expect(screen.queryByText(/No collections found/)).not.toBeInTheDocument();
+  });
+
+  it('should switch a setting by its title', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderWithProviders(<SettingsPage />);
+
+    await user.click(await screen.findByText('Morning summary'));
+
+    await waitFor(() =>
+      expect(api.api.settings.patch).toHaveBeenCalledWith({
+        notifications: { ...mockSettings.notifications, morningSummary: false }
+      })
+    );
+  });
 });

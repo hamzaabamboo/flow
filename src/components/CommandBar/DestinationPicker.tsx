@@ -1,3 +1,4 @@
+import { Portal } from '@ark-ui/react/portal';
 import { HStack, VStack, Box } from 'styled-system/jsx';
 import type { BoardWithColumns } from '../../shared/types';
 import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
@@ -18,35 +19,41 @@ interface DestinationPickerProps {
 }
 
 interface PickerProps {
+  label: string;
   options: Array<{ id: string; name: string }>;
   placeholder: string;
   value: string;
   onChange: (id: string) => void;
 }
 
-function Picker({ options, placeholder, value, onChange }: PickerProps) {
+function Picker({ label, options, placeholder, value, onChange }: PickerProps) {
   const items = options.map(({ id, name }) => ({ label: name, value: id }));
 
   return (
     <Box flex="1" minW={{ base: 'full', md: '0' }}>
       <Select.Root
+        lazyMount
+        unmountOnExit
         collection={createListCollection({ items })}
         value={value ? [value] : []}
         onValueChange={(details) => onChange(details.value[0])}
         size="sm"
       >
+        <Select.Label srOnly>{label}</Select.Label>
         <Select.Trigger>
           <Select.ValueText placeholder={placeholder} />
         </Select.Trigger>
-        <Select.Positioner>
-          <Select.Content maxW="300px">
-            {items.map((item) => (
-              <Select.Item key={item.value} item={item}>
-                {item.label}
-              </Select.Item>
-            ))}
-          </Select.Content>
-        </Select.Positioner>
+        <Portal>
+          <Select.Positioner>
+            <Select.Content maxW="300px">
+              {items.map((item) => (
+                <Select.Item key={item.value} item={item}>
+                  {item.label}
+                </Select.Item>
+              ))}
+            </Select.Content>
+          </Select.Positioner>
+        </Portal>
       </Select.Root>
     </Box>
   );
@@ -62,6 +69,7 @@ export function DestinationPicker({ boards, value, onChange }: DestinationPicker
       </Text>
       <HStack gap="2" flexWrap={{ base: 'wrap', md: 'nowrap' }}>
         <Picker
+          label="Board"
           options={boards}
           placeholder="Inbox (select a board)"
           value={value.boardId}
@@ -72,6 +80,7 @@ export function DestinationPicker({ boards, value, onChange }: DestinationPicker
         />
         {board && (
           <Picker
+            label="Column"
             options={sortColumns(board.columns, board.columnOrder)}
             placeholder="Select column"
             value={value.columnId}

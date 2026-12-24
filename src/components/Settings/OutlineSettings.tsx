@@ -11,9 +11,10 @@ import { Spinner } from '../ui/spinner';
 import { Text } from '../ui/text';
 import { api } from '../../api/client';
 import { PageSection } from './PageSection';
-import { SectionNote } from './SectionNote';
+import { SectionLoadError, SectionNote } from './SectionNote';
 
 const CONTROL_HEIGHT = { base: '11', lg: '9' } as const;
+const COLLECTION_LABEL = 'Default Collection (Optional)';
 
 export interface OutlineConfig {
   outlineApiUrl?: string;
@@ -39,11 +40,16 @@ export function OutlineSettings({ saved, isSaving, onSave }: OutlineSettingsProp
   const collectionId = draft.outlineCollectionId ?? saved.outlineCollectionId ?? '';
   const isConfigured = Boolean(saved.outlineApiUrl && saved.outlineApiKey);
 
-  const { data: collections = [], isLoading } = useQuery<OutlineCollection[]>({
+  const {
+    data: collections = [],
+    isLoading,
+    isLoadingError,
+    refetch
+  } = useQuery<OutlineCollection[]>({
     queryKey: ['outline-collections', saved.outlineApiUrl, saved.outlineApiKey],
     queryFn: async () => {
       const { data, error } = await api.api.notes.collections.get();
-      if (error) return [];
+      if (error) throw new Error('Failed to fetch collections');
       const result = data as { data?: OutlineCollection[] } | undefined;
       return result?.data || [];
     },
@@ -92,13 +98,21 @@ export function OutlineSettings({ saved, isSaving, onSave }: OutlineSettingsProp
         </Box>
 
         <Box>
-          <Text id="outline-collection" mb="1.5" fontSize="sm" fontWeight="medium">
-            Default Collection (Optional)
-          </Text>
+          {collections.length === 0 && (
+            <Text mb="1.5" fontSize="sm" fontWeight="medium">
+              {COLLECTION_LABEL}
+            </Text>
+          )}
           {isLoading ? (
             <Center p="4">
               <Spinner size="sm" />
             </Center>
+          ) : isLoadingError ? (
+            <SectionLoadError
+              message="Could not load your collections."
+              onRetry={() => void refetch()}
+              px="0"
+            />
           ) : collections.length > 0 ? (
             <Select.Root
               positioning={{ sameWidth: true }}
@@ -106,8 +120,9 @@ export function OutlineSettings({ saved, isSaving, onSave }: OutlineSettingsProp
               value={collectionId ? [collectionId] : []}
               onValueChange={(e) => setDraft({ ...draft, outlineCollectionId: e.value[0] || '' })}
             >
+              <Select.Label>{COLLECTION_LABEL}</Select.Label>
               <Select.Control>
-                <Select.Trigger h={CONTROL_HEIGHT} aria-labelledby="outline-collection">
+                <Select.Trigger h={CONTROL_HEIGHT}>
                   <Select.ValueText placeholder="Select a collection" />
                 </Select.Trigger>
               </Select.Control>
@@ -161,7 +176,7 @@ export function OutlineSettings({ saved, isSaving, onSave }: OutlineSettingsProp
           <Text
             borderRadius="l2"
             p="2.5"
-            color="green.11"
+            color="green.12"
             fontSize="sm"
             fontWeight="medium"
             bg="green.3"

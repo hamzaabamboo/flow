@@ -112,9 +112,11 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
     }
   });
 
+  const isPending = createBoard.isPending || updateBoard.isPending || deleteBoard.isPending;
+
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (name.trim()) {
+    if (name.trim() && !isPending) {
       if (isEditMode) {
         updateBoard.mutate();
       } else {
@@ -132,8 +134,6 @@ export function BoardDialog({ open, onOpenChange, onSuccess, board }: BoardDialo
     });
     if (confirmed) deleteBoard.mutate();
   };
-
-  const isPending = createBoard.isPending || updateBoard.isPending || deleteBoard.isPending;
 
   return (
     <Dialog.Root open={open} onOpenChange={(details) => onOpenChange(details.open)}>

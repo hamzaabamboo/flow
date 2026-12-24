@@ -7,6 +7,7 @@ import * as Dialog from './ui/styled/dialog';
 import type { Column, CalendarEvent, ExtendedTask, Task } from '@hamflow/shared';
 import { api } from '../api/client';
 import { TaskLocationFields } from './Board/TaskLocationFields';
+import { SectionLoadError } from './Settings/SectionNote';
 
 interface MoveTaskDialogProps {
   open: boolean;
@@ -30,7 +31,11 @@ export function MoveTaskDialog({
   const [location, setLocation] = useState({ boardId: '', columnId: '' });
 
   // Fetch boards for move options
-  const { data: boards = [] } = useQuery<Array<{ id: string; name: string; columns: Column[] }>>({
+  const {
+    data: boards = [],
+    isLoadingError,
+    refetch
+  } = useQuery<Array<{ id: string; name: string; columns: Column[] }>>({
     queryKey: ['boards', boardSpace],
     queryFn: async () => {
       const { data, error } = await api.api.boards.get({ query: { space: boardSpace } });
@@ -68,6 +73,13 @@ export function MoveTaskDialog({
             </VStack>
 
             <VStack gap="4" alignItems="stretch">
+              {isLoadingError && (
+                <SectionLoadError
+                  message="Could not load your boards."
+                  onRetry={() => void refetch()}
+                  px="0"
+                />
+              )}
               <TaskLocationFields
                 boards={boards}
                 columns={boards.find((board) => board.id === location.boardId)?.columns ?? []}

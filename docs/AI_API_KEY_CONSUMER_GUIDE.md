@@ -103,6 +103,8 @@ All routes below are under `/api` unless noted.
 - `DELETE /subtasks/:id`
 - `POST /subtasks/reorder`
 
+`POST /tasks` and `POST /inbox` accept an optional `id` (UUID) made by the client. Send the same `id` when a request is repeated after a timeout: the saved record is returned and nothing is created twice. An `id` that belongs to another user answers `409`.
+
 ### Agenda / Calendar
 - `GET /calendar/feed-url`
 - `GET /calendar/events`
@@ -112,11 +114,13 @@ All routes below are under `/api` unless noted.
 - Inbox: `GET /inbox`, `POST /inbox`, `POST /inbox/convert`, `POST /inbox/delete`
 - Habits: `GET /habits`, `POST /habits`, `PATCH /habits/:id`, `DELETE /habits/:id`, `POST /habits/:id/log`, `GET /habits/:id/stats`
 - Pomodoro: `GET /pomodoro`, `POST /pomodoro`, `GET /pomodoro/active`, `POST /pomodoro/active`, `DELETE /pomodoro/active`
+  - `GET /pomodoro/active` returns `timeLeft` (seconds) as it was last saved. Earlier versions subtracted the time that has passed. While `isRunning` is true, subtract the seconds since `startTime` yourself.
 - Reminders: `GET /reminders`, `GET /reminders/:id`, `POST /reminders`, `PATCH /reminders/:id`, `DELETE /reminders/:id`
 
 ### Search, Stats, Settings, Notes, Command
 - Search: `GET /search`
 - Stats: `GET /stats/test`, `GET /stats/badges`, `GET /stats/analytics/completions`
+  - `GET /stats/analytics/completions`: each entry in `tasks` has `completedAt`, the time of completion. Earlier versions returned `updatedAt`, which is no longer included.
 - Settings: `GET /settings`, `PATCH /settings`, `GET /settings/shortcuts`, `POST /settings/shortcuts`, `GET /settings/export`, `POST /settings/import`, `POST /settings/test-summary`
 - Notes: `GET /notes/enabled`, `GET /notes/collections`, `POST /notes/create`, `POST /notes/search`, `POST /notes/link`, `DELETE /notes/unlink/:taskId`, `GET /notes/:noteId`, `GET /notes/task/:taskId`
 - Command: `POST /command`, `POST /command/execute`

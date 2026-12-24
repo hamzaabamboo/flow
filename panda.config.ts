@@ -11,6 +11,13 @@ import pink from '@park-ui/panda-preset/colors/pink';
 import teal from '@park-ui/panda-preset/colors/teal';
 import cyan from '@park-ui/panda-preset/colors/cyan';
 
+const PHONE_TARGET = '11';
+
+const tapSize = (desktop: string) => ({
+  h: { base: PHONE_TARGET, md: desktop },
+  minW: { base: PHONE_TARGET, md: desktop }
+});
+
 export default defineConfig({
   preflight: true,
   presets: [
@@ -100,26 +107,38 @@ export default defineConfig({
         colors: {
           'space.work': { value: '{colors.work.500}' },
           'space.personal': { value: '{colors.personal.500}' },
-          // White text on blue.9 stays under 4.5:1
+          fg: {
+            subtle: { value: { _light: '{colors.gray.light.11}', _dark: '{colors.gray.dark.11}' } }
+          },
+          // White text on step 9 stays under 4.5:1, and so does step 11 on the tinted steps
           blue: {
             default: { value: '{colors.blue.light.11}' },
-            emphasized: { value: '#0b64b3' }
+            emphasized: { value: '#0b64b3' },
+            11: { value: { _light: '#0b64b3', _dark: '{colors.blue.dark.11}' } },
+            text: { value: { _light: '#0b64b3', _dark: '{colors.blue.dark.a11}' } }
           },
           // Add semantic tokens for colors
           red: {
-            ...red.semanticTokens
+            ...red.semanticTokens,
+            default: { value: '{colors.red.light.11}' },
+            emphasized: { value: '#b3262b' }
           },
           green: {
-            ...green.semanticTokens
+            ...green.semanticTokens,
+            default: { value: '{colors.green.light.11}' }
           },
           yellow: {
             ...yellow.semanticTokens
           },
           orange: {
-            ...orange.semanticTokens
+            ...orange.semanticTokens,
+            default: { value: '{colors.orange.light.11}' },
+            11: { value: { _light: '#b34400', _dark: '{colors.orange.dark.11}' } },
+            text: { value: { _light: '#b34400', _dark: '{colors.orange.dark.a11}' } }
           },
           purple: {
-            ...purple.semanticTokens
+            ...purple.semanticTokens,
+            emphasized: { value: '{colors.purple.light.10}' }
           },
           pink: {
             ...pink.semanticTokens
@@ -130,6 +149,14 @@ export default defineConfig({
           cyan: {
             ...cyan.semanticTokens
           }
+        }
+      },
+      recipes: {
+        button: {
+          variants: { size: { xs: tapSize('8'), sm: tapSize('9'), md: tapSize('10') } }
+        },
+        input: {
+          variants: { size: { sm: tapSize('9'), md: tapSize('10') } }
         }
       },
       slotRecipes: {
@@ -149,6 +176,64 @@ export default defineConfig({
         menu: {
           base: {
             content: { minW: '40', maxW: 'calc(100vw - 16px)', width: 'auto' }
+          },
+          variants: {
+            size: { md: { item: { h: { base: PHONE_TARGET, md: '10' } } } }
+          }
+        },
+        select: {
+          base: {
+            // Above dialogs, which the list leaves so that it is not cut off
+            content: {
+              zIndex: 'popover',
+              maxW: 'calc(100vw - 16px)',
+              maxH: 'var(--available-height)',
+              overflowY: 'auto'
+            },
+            item: { flexShrink: '0', py: '1', overflowWrap: 'anywhere' }
+          },
+          variants: {
+            size: {
+              sm: {
+                trigger: tapSize('9'),
+                item: { height: 'auto', minH: { base: PHONE_TARGET, md: '9' } }
+              },
+              md: {
+                trigger: tapSize('10'),
+                item: { height: 'auto', minH: { base: PHONE_TARGET, md: '10' } }
+              }
+            }
+          }
+        },
+        checkbox: {
+          base: {
+            root: { minH: { base: PHONE_TARGET, md: '0' } }
+          }
+        },
+        radioButtonGroup: {
+          variants: {
+            size: { sm: { item: tapSize('9') }, md: { item: tapSize('10') } }
+          }
+        },
+        datePicker: {
+          base: {
+            content: {
+              zIndex: 'popover',
+              width: { base: '324px', md: '344px' },
+              maxW: 'calc(100vw - 16px)',
+              p: { base: '2', md: '4' }
+            },
+            table: { borderSpacing: { base: '0', md: '1' }, m: { base: '0', md: '-1' } },
+            tableCellTrigger: {
+              mdDown: {
+                display: 'inline-flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                minH: PHONE_TARGET
+              },
+              // The mark under today lies on the day below and must not take its clicks
+              _today: { _before: { pointerEvents: 'none' } }
+            }
           }
         },
         dialog: {

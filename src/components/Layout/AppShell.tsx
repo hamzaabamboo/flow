@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState, type ReactNode } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ReactNode } from 'react';
 import { css } from 'styled-system/css';
 import { Box } from 'styled-system/jsx';
 import { useWebSocket } from '../../hooks/useWebSocket';
@@ -27,20 +27,42 @@ const shell = css({
 
 type Overlay = 'command' | 'quick-add' | 'more' | 'timer';
 
+interface Shown {
+  overlay: Overlay | null;
+  isFromMore: boolean;
+}
+
+const showOverlay = (current: Shown, overlay: Overlay): Shown =>
+  current.overlay === overlay
+    ? current
+    : {
+        overlay,
+        isFromMore: current.overlay === 'more' || (current.overlay !== null && current.isFromMore)
+      };
+
 export function AppShell({ children }: { children: ReactNode }) {
-  const [overlay, setOverlay] = useState<Overlay | null>(null);
+  const [{ overlay, isFromMore }, setShown] = useState<Shown>({
+    overlay: null,
+    isFromMore: false
+  });
+  const moreButtonRef = useRef<HTMLButtonElement>(null);
   const [dueDay, setDueDay] = useState<string>();
   useWebSocket();
   useSpaceColor();
 
   const toggle = (name: Overlay) => (isOpen: boolean) =>
-    setOverlay((current) => (isOpen ? name : current === name ? null : current));
-  const openCommandBar = () => setOverlay('command');
+    setShown((current) => {
+      if (isOpen) return showOverlay(current, name);
+      return current.overlay === name ? { ...current, overlay: null } : current;
+    });
+  const openCommandBar = () => toggle('command')(true);
   const openQuickAdd = (day?: string) => {
     setDueDay(day);
-    setOverlay('quick-add');
+    toggle('quick-add')(true);
   };
-  const openTimer = () => setOverlay('timer');
+  const openTimer = () => toggle('timer')(true);
+  // The row of More that opened an overlay is gone when that overlay closes
+  const finalFocusEl = () => (isFromMore ? moreButtonRef.current : null);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -52,7 +74,12 @@ export function AppShell({ children }: { children: ReactNode }) {
       e.stopPropagation();
       if (isQuickAdd) setDueDay(undefined);
       // Quick Add may hold typed text, so the command bar does not replace it
-      setOverlay((current) => (isQuickAdd || current === 'quick-add' ? 'quick-add' : 'command'));
+      setShown((current) =>
+        showOverlay(
+          current,
+          isQuickAdd || current.overlay === 'quick-add' ? 'quick-add' : 'command'
+        )
+      );
     };
 
     window.addEventListener('keydown', handleKeyDown, { capture: true });
@@ -85,8 +112,9 @@ export function AppShell({ children }: { children: ReactNode }) {
 
         <BottomBar
           isMoreOpen={overlay === 'more'}
+          moreButtonRef={moreButtonRef}
           onAdd={() => openQuickAdd()}
-          onOpenMore={() => setOverlay('more')}
+          onOpenMore={() => toggle('more')(true)}
         />
         <MoreSheet
           open={overlay === 'more'}
@@ -96,16 +124,25 @@ export function AppShell({ children }: { children: ReactNode }) {
         />
 
         <Suspense fallback={null}>
-          <CommandBar open={overlay === 'command'} onOpenChange={toggle('command')} />
+          <CommandBar
+            open={overlay === 'command'}
+            onOpenChange={toggle('command')}
+            finalFocusEl={finalFocusEl}
+          />
         </Suspense>
         <Suspense fallback={null}>
           <QuickAddDialog
             open={overlay === 'quick-add'}
             dueDay={dueDay}
             onOpenChange={toggle('quick-add')}
+            finalFocusEl={finalFocusEl}
           />
         </Suspense>
-        <TimerSheet open={overlay === 'timer'} onOpenChange={toggle('timer')} />
+        <TimerSheet
+          open={overlay === 'timer'}
+          onOpenChange={toggle('timer')}
+          finalFocusEl={finalFocusEl}
+        />
       </div>
     </TimerProvider>
   );

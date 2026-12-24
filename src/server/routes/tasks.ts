@@ -1,15 +1,7 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, desc, asc, inArray, ne } from 'drizzle-orm';
+import { eq, and, asc, inArray, ne } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
-import {
-  boards,
-  columns,
-  tasks,
-  subtasks,
-  pomodoroSessions,
-  pomodoroActiveState
-} from '../../../drizzle/schema';
-import type { Database } from '../db';
+import { boards, columns, tasks, subtasks } from '../../../drizzle/schema';
 import { logger } from '../logger';
 import { reconcileRecurringTasks } from '../services/recurrence-reconcile';
 import {
@@ -17,6 +9,13 @@ import {
   findCompletionColumnId,
   syncTaskReminders
 } from '../services/task-completion';
+import {
+  createTask,
+  deleteTask,
+  findDefaultColumnId,
+  toDate,
+  toSubtaskRows
+} from '../services/task-records';
 import { changeInstance, setInstanceCompletion, splitSeries } from '../services/task-recurrence';
 import {
   listTasks,
@@ -26,57 +25,11 @@ import {
   withSubtasks
 } from '../services/task-list';
 import { announceTaskChange, touchTask } from '../utils/task-activity';
-import { badRequest, HTTPError } from '../utils/errors';
+import { HTTPError } from '../utils/errors';
 import { verifyColumnOwnership, verifyTaskOwnership } from '../utils/ownership';
 import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
 import { isUuid } from '../utils/task-page';
-import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
-
-const subtasksSchema = t.Array(
-  t.Object({
-    title: t.String(),
-    completed: t.Optional(t.Boolean()),
-    order: t.Optional(t.Number())
-  })
-);
-
-const nullableString = t.Optional(t.Union([t.String(), t.Null()]));
-const nullableNumber = t.Optional(t.Union([t.Number(), t.Null()]));
-
-const toDate = (value?: string | null) => (value ? new Date(value) : null);
-
-const toSubtaskRows = (taskId: string, items: typeof subtasksSchema.static) =>
-  items.map((item, index) => ({
-    taskId,
-    title: item.title,
-    completed: item.completed ?? false,
-    order: item.order ?? index
-  }));
-
-async function findDefaultColumnId(db: Database, userId: string, space?: 'work' | 'personal') {
-  const [board] = await db
-    .select()
-    .from(boards)
-    .where(and(eq(boards.userId, userId), space ? eq(boards.space, space) : undefined))
-    .orderBy(desc(boards.updatedAt))
-    .limit(1);
-  if (!board) throw badRequest('Create a board first.');
-
-  const columnOrder = board.columnOrder as string[];
-  const boardColumns = await db.select().from(columns).where(eq(columns.boardId, board.id));
-  const column = pickCaptureColumn(sortColumns(boardColumns, columnOrder));
-  if (column) return column.id;
-
-  const [created] = await db
-    .insert(columns)
-    .values({ boardId: board.id, name: 'To Do', taskOrder: [] })
-    .returning();
-  await db
-    .update(boards)
-    .set({ columnOrder: [...columnOrder, created.id] })
-    .where(eq(boards.id, board.id));
-  return created.id;
-}
+import { instanceChangeBody, newTaskBody, taskChangesBody } from './task-bodies';
 
 export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   .use(withAuth())
@@ -133,8 +86,6 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   .post(
     '/',
     async ({ body, db, user, set }) => {
-      const metadata = body.link ? { link: body.link } : {};
-
       const columnId = body.columnId || (await findDefaultColumnId(db, user.id, body.space));
 
       if (body.columnId && !(await verifyColumnOwnership(db, body.columnId, user.id))) {
@@ -147,31 +98,8 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return { error: 'Parent task not found' };
       }
 
-      const newTask = await db.transaction(async (tx) => {
-        const [created] = await tx
-          .insert(tasks)
-          .values({
-            columnId,
-            userId: user.id,
-            title: body.title,
-            description: body.description,
-            priority: body.priority,
-            dueDate: toDate(body.dueDate),
-            labels: body.labels || [],
-            recurringPattern: body.recurringPattern || null,
-            recurringEndDate: normalizeRecurringEndDate(body.recurringEndDate),
-            parentTaskId: body.parentTaskId,
-            reminderMinutesBefore: body.reminderMinutesBefore,
-            metadata
-          })
-          .returning();
-
-        if (body.subtasks?.length) {
-          await tx.insert(subtasks).values(toSubtaskRows(created.id, body.subtasks));
-        }
-
-        return created;
-      });
+      const { task: newTask, repeated } = await createTask(db, user.id, columnId, body);
+      if (repeated) return { ...newTask, link: newTask.metadata?.link };
 
       await syncTaskReminders(db, newTask);
       announceTaskChange(user.id, newTask.id, 'created', newTask.columnId);
@@ -182,22 +110,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       };
     },
     {
-      body: t.Object({
-        columnId: t.Optional(t.String()),
-        space: t.Optional(t.Union([t.Literal('work'), t.Literal('personal')])),
-        title: t.String(),
-        description: t.Optional(t.String()),
-        dueDate: nullableString,
-        priority: nullableString,
-        completed: t.Optional(t.Boolean()),
-        labels: t.Optional(t.Array(t.String())),
-        subtasks: t.Optional(subtasksSchema),
-        recurringPattern: nullableString,
-        recurringEndDate: nullableString,
-        parentTaskId: t.Optional(t.String()),
-        reminderMinutesBefore: nullableNumber,
-        link: nullableString
-      })
+      body: newTaskBody
     }
   )
   .patch(
@@ -277,21 +190,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
     },
     {
       params: t.Object({ id: t.String() }),
-      body: t.Object({
-        columnId: t.Optional(t.String()),
-        title: t.Optional(t.String()),
-        description: t.Optional(t.String()),
-        dueDate: nullableString,
-        priority: nullableString,
-        completed: t.Optional(t.Boolean()),
-        labels: t.Optional(t.Array(t.String())),
-        subtasks: t.Optional(subtasksSchema),
-        recurringPattern: nullableString,
-        recurringEndDate: nullableString,
-        reminderMinutesBefore: nullableNumber,
-        instanceDate: t.Optional(t.String()),
-        link: nullableString
-      })
+      body: taskChangesBody
     }
   )
   .post(
@@ -360,24 +259,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return { error: 'Task not found' };
       }
 
-      const [deleted] = await db.transaction(async (tx) => {
-        await tx
-          .update(pomodoroSessions)
-          .set({ taskId: null })
-          .where(and(eq(pomodoroSessions.taskId, params.id), eq(pomodoroSessions.userId, user.id)));
-
-        await tx
-          .update(pomodoroActiveState)
-          .set({ taskId: null })
-          .where(
-            and(eq(pomodoroActiveState.taskId, params.id), eq(pomodoroActiveState.userId, user.id))
-          );
-
-        return tx
-          .delete(tasks)
-          .where(and(eq(tasks.id, params.id), eq(tasks.userId, user.id)))
-          .returning();
-      });
+      const deleted = await deleteTask(db, existing);
 
       announceTaskChange(user.id, deleted.id, 'deleted', deleted.columnId);
 
@@ -528,21 +410,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
     },
     {
       params: t.Object({ id: t.String(), date: t.String() }),
-      body: t.Object({
-        action: t.Union([
-          t.Literal('skip'),
-          t.Literal('move'),
-          t.Literal('override'),
-          t.Literal('restore'),
-          t.Literal('complete')
-        ]),
-        movedTo: t.Optional(t.String()),
-        titleOverride: t.Optional(t.Union([t.String(), t.Null()])),
-        descriptionOverride: t.Optional(t.Union([t.String(), t.Null()])),
-        linkOverride: t.Optional(t.Union([t.String(), t.Null()])),
-        note: t.Optional(t.Union([t.String(), t.Null()])),
-        completed: t.Optional(t.Boolean())
-      })
+      body: instanceChangeBody
     }
   )
   .post(

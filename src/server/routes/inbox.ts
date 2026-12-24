@@ -10,7 +10,7 @@ import {
   encodeCaptureDetails,
   splitCaptureText
 } from '../utils/capture';
-import { errorResponse, successResponse } from '../utils/errors';
+import { conflict, errorResponse, successResponse } from '../utils/errors';
 import { verifyColumnOwnership } from '../utils/ownership';
 
 const spaceSchema = t.Union([t.Literal('work'), t.Literal('personal')]);
@@ -55,12 +55,23 @@ export const inboxRoutes = new Elysia({ prefix: '/inbox' })
       const [newItem] = await db
         .insert(inboxItems)
         .values({
+          id: body.id,
           userId: user.id,
           space: body.space,
           title,
           description: encodeCaptureDetails(details)
         })
+        .onConflictDoNothing()
         .returning();
+
+      if (!newItem) {
+        const [saved] = await db
+          .select()
+          .from(inboxItems)
+          .where(and(eq(inboxItems.id, body.id!), eq(inboxItems.userId, user.id)));
+        if (!saved) throw conflict('This ID is already in use');
+        return successResponse(saved, 'Item was already added');
+      }
 
       // Broadcast inbox update
       wsManager.broadcastToUser(user.id, {
@@ -72,6 +83,7 @@ export const inboxRoutes = new Elysia({ prefix: '/inbox' })
     },
     {
       body: t.Object({
+        id: t.Optional(t.String({ format: 'uuid' })),
         content: t.String({ minLength: 1 }),
         space: spaceSchema
       })

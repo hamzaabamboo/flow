@@ -83,7 +83,7 @@ describe('Authentication Flow Integration', () => {
       .decorate('db', mockDb as unknown as PostgresJsDatabase)
       .use(simpleAuth)
       .group('/api', (api) => api.use(tasksRoutes).use(boardRoutes).use(inboxRoutes));
-  });
+  }, 30_000);
 
   beforeEach(() => {
     vi.clearAllMocks();

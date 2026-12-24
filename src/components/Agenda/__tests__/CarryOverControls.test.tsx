@@ -108,4 +108,14 @@ describe('CarryOverControls', () => {
     expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2027-01-15');
     expect(screen.getByText('Fri, Jan 15, 2027')).toBeInTheDocument();
   });
+
+  it('should name the list and open it outside the dialog', async () => {
+    const user = userEvent.setup();
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
+
+    await user.click(screen.getByRole('combobox', { name: 'Target Date' }));
+
+    const option = await screen.findByRole('option', { name: 'Tomorrow' });
+    expect(screen.getByRole('dialog')).not.toContainElement(option);
+  });
 });

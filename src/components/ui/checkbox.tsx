@@ -4,7 +4,7 @@ import * as StyledCheckbox from './styled/checkbox';
 export type CheckboxProps = StyledCheckbox.RootProps;
 
 export const Checkbox = forwardRef<HTMLLabelElement, CheckboxProps>((props, ref) => {
-  const { children, ...rootProps } = props;
+  const { children, 'aria-label': label, ...rootProps } = props;
 
   return (
     <StyledCheckbox.Root ref={ref} {...rootProps} color="white">
@@ -17,7 +17,7 @@ export const Checkbox = forwardRef<HTMLLabelElement, CheckboxProps>((props, ref)
         </StyledCheckbox.Indicator>
       </StyledCheckbox.Control>
       {children && <StyledCheckbox.Label>{children}</StyledCheckbox.Label>}
-      <StyledCheckbox.HiddenInput />
+      <StyledCheckbox.HiddenInput aria-label={label} />
     </StyledCheckbox.Root>
   );
 });

@@ -113,6 +113,20 @@ describe('MoveTaskDialog', () => {
     expect(onMove).toHaveBeenCalledWith('task-1', 'col-1');
   });
 
+  it('should say that the boards failed to load', async () => {
+    asMock(api.api.boards.get).mockResolvedValue({ data: null, error: { status: 500 } });
+    renderWithProviders(
+      <MoveTaskDialog
+        open={true}
+        onOpenChange={onOpenChange}
+        task={mockTask as unknown as Task}
+        onMove={onMove}
+      />
+    );
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Could not load your boards.');
+  });
+
   it('should offer an open column of the newly selected board', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderWithProviders(

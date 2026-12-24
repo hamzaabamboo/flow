@@ -70,6 +70,7 @@ interface KanbanColumnProps {
   onDuplicateTask?: (task: Task) => void;
   onMoveTask?: (task: Task) => void;
   onMoveTaskToColumn?: (task: Task, columnId: string) => void;
+  onReorderTask?: (task: Task, neighbourId: string) => void;
   onUpdateColumn?: (updates: Partial<ColumnValues>) => void;
   onDeleteColumn?: () => void;
   onMoveLeft?: () => void;
@@ -90,6 +91,7 @@ export function KanbanColumn({
   onDuplicateTask,
   onMoveTask,
   onMoveTaskToColumn,
+  onReorderTask,
   onUpdateColumn,
   onDeleteColumn,
   onMoveLeft,
@@ -104,8 +106,14 @@ export function KanbanColumn({
   });
 
   const isOverWipLimit = Boolean(column.wipLimit && tasks.length > column.wipLimit);
-  const visibleTasks = isColumnDone(column.name) ? tasks.slice(0, doneLimit) : tasks;
+  const isSortedByCompletion = isColumnDone(column.name);
+  const visibleTasks = isSortedByCompletion ? tasks.slice(0, doneLimit) : tasks;
   const hiddenCount = tasks.length - visibleTasks.length;
+
+  const swapWith = (task: Task, neighbour?: Task) =>
+    onReorderTask && neighbour && !isSortedByCompletion
+      ? () => onReorderTask(task, neighbour.id)
+      : undefined;
 
   const handleSaveColumn = ({ name, wipLimit }: ColumnValues) => {
     const updates = {
@@ -266,7 +274,7 @@ export function KanbanColumn({
 
       <SortableContext items={visibleTasks.map((t) => t.id)} strategy={verticalListSortingStrategy}>
         <VStack gap={{ base: '2.5', md: '2' }}>
-          {visibleTasks.map((task) => (
+          {visibleTasks.map((task, index) => (
             <TaskCard
               key={task.id}
               task={task}
@@ -278,6 +286,8 @@ export function KanbanColumn({
               onDuplicate={onDuplicateTask}
               onMove={onMoveTask}
               onMoveToColumn={onMoveTaskToColumn}
+              onMoveUp={swapWith(task, visibleTasks[index - 1])}
+              onMoveDown={swapWith(task, visibleTasks[index + 1])}
             />
           ))}
           {tasks.length === 0 && (

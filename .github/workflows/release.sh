@@ -69,6 +69,12 @@ start_image() {
     compose up -d --no-build hamflow >backups/last-start.log 2>&1 && wait_until_ready "$path"
 }
 
+# Only backups named by this script for a commit are counted and deleted, never one made by hand
+prune_backups() {
+  ls backups | grep -E '^hamflow-[0-9]{8}T[0-9]{6}Z-before-sha-[0-9a-f]+\.dump$' | sort -r | tail -n +21 |
+    while read -r name; do rm -f "backups/$name"; done
+}
+
 umask 077
 mkdir -p backups
 errors=backups/last-error.log
@@ -103,6 +109,7 @@ if start_image "$image:$tag"; then
     sha-*) docker rmi "$image:$tag" >/dev/null ;;
   esac
   docker image prune -f >/dev/null
+  prune_backups || echo "Old backups could not be deleted." >&2
   echo "Healthy: $tag"
   exit 0
 fi

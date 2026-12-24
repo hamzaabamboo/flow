@@ -174,6 +174,7 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
                   taskActions.handleMove({ ...task, boardId: board.id } as Task)
                 }
                 onMoveTaskToColumn={(task, columnId) => moveTask(task.id, columnId)}
+                onReorderTask={(task, neighbourId) => moveTask(task.id, neighbourId)}
                 onUpdateColumn={(updates) =>
                   mutations.updateColumn.mutate({ columnId: column.id, updates })
                 }

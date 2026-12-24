@@ -15,6 +15,7 @@ export function FilterSelect({ placeholder, options, value, onChange }: FilterSe
       value={[value]}
       onValueChange={(details) => onChange(details.value[0])}
     >
+      <Select.Label srOnly>{placeholder}</Select.Label>
       <Select.Control>
         <Select.Trigger h={{ base: '11', md: '9' }} fontSize="sm">
           <Select.ValueText

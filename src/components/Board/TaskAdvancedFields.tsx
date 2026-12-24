@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useId, useState } from 'react';
+import { Portal } from '@ark-ui/react/portal';
 import { X, Plus, Tag, RefreshCw, Calendar, CheckSquare } from 'lucide-react';
 import type { SimpleSubtask } from '../../shared/types';
 import { Input } from '../ui/input';
@@ -42,6 +43,7 @@ export function TaskAdvancedFields({
   subtasks,
   onSubtasksChange
 }: TaskAdvancedFieldsProps) {
+  const id = useId();
   const [newLabel, setNewLabel] = useState('');
   const [newSubtask, setNewSubtask] = useState('');
 
@@ -61,39 +63,46 @@ export function TaskAdvancedFields({
   return (
     <VStack gap="4" borderColor="border.default" borderTopWidth="1px" w="full" pt="4">
       <Box w="full">
-        <Text mb="1" fontSize="sm" fontWeight="medium">
-          <RefreshCw size={14} style={{ display: 'inline', marginRight: '4px' }} />
-          Recurring
-        </Text>
         <Select.Root
+          lazyMount
+          unmountOnExit
           collection={recurringOptions}
           value={[recurringPattern]}
           onValueChange={(details) => onRecurringPatternChange(details.value[0] || '')}
+          gap="1"
         >
+          <Select.Label>
+            <RefreshCw size={14} style={{ display: 'inline', marginRight: '4px' }} />
+            Recurring
+          </Select.Label>
           <Select.Control>
             <Select.Trigger w="full">
               <Select.ValueText placeholder="No recurrence" />
             </Select.Trigger>
           </Select.Control>
-          <Select.Positioner>
-            <Select.Content>
-              {recurringOptions.items.map((item) => (
-                <Select.Item key={item.value} item={item}>
-                  <Select.ItemText>{item.label}</Select.ItemText>
-                </Select.Item>
-              ))}
-            </Select.Content>
-          </Select.Positioner>
+          <Portal>
+            <Select.Positioner>
+              <Select.Content>
+                {recurringOptions.items.map((item) => (
+                  <Select.Item key={item.value} item={item}>
+                    <Select.ItemText>{item.label}</Select.ItemText>
+                  </Select.Item>
+                ))}
+              </Select.Content>
+            </Select.Positioner>
+          </Portal>
         </Select.Root>
       </Box>
 
       {recurringPattern && (
         <Box w="full">
-          <Text mb="1" fontSize="sm" fontWeight="medium">
-            <Calendar size={14} style={{ display: 'inline', marginRight: '4px' }} />
-            End Date (optional)
-          </Text>
           <SimpleDatePicker
+            label={
+              <>
+                <Calendar size={14} style={{ display: 'inline', marginRight: '4px' }} />
+                End Date (optional)
+              </>
+            }
             value={recurringEndDate}
             onChange={onRecurringEndDateChange}
             placeholder="Leave empty for indefinite"
@@ -107,7 +116,7 @@ export function TaskAdvancedFields({
       <Box w="full">
         <Text mb="1" fontSize="sm" fontWeight="medium">
           <Tag size={14} style={{ display: 'inline', marginRight: '4px' }} />
-          Labels
+          <label htmlFor={`${id}-label`}>Labels</label>
         </Text>
         <HStack gap="2" flexWrap="wrap">
           {labels.map((label) => (
@@ -133,6 +142,7 @@ export function TaskAdvancedFields({
             </HStack>
           ))}
           <Input
+            id={`${id}-label`}
             placeholder="Add label..."
             size="sm"
             value={newLabel}
@@ -152,14 +162,15 @@ export function TaskAdvancedFields({
         <Box w="full">
           <Text mb="1" fontSize="sm" fontWeight="medium">
             <CheckSquare size={14} style={{ display: 'inline', marginRight: '4px' }} />
-            Subtasks
+            <label htmlFor={`${id}-subtask`}>Subtasks</label>
           </Text>
           <VStack gap="2" alignItems="start">
             {subtasks.map((subtask, index) => (
               <HStack key={subtask.id || subtask.title} gap="2" w="full">
                 <Checkbox
                   size="sm"
-                  aria-label={subtask.title}
+                  flex="1"
+                  minW="0"
                   checked={subtask.completed}
                   onCheckedChange={() =>
                     onSubtasksChange(
@@ -168,15 +179,18 @@ export function TaskAdvancedFields({
                       )
                     )
                   }
-                />
-                <Text
-                  flex="1"
-                  color={subtask.completed ? 'fg.muted' : 'fg.default'}
-                  textDecoration={subtask.completed ? 'line-through' : 'none'}
-                  fontSize="sm"
                 >
-                  {subtask.title}
-                </Text>
+                  <Text
+                    as="span"
+                    color={subtask.completed ? 'fg.muted' : 'fg.default'}
+                    textDecoration={subtask.completed ? 'line-through' : 'none'}
+                    fontSize="sm"
+                    fontWeight="normal"
+                    overflowWrap="anywhere"
+                  >
+                    {subtask.title}
+                  </Text>
+                </Checkbox>
                 <IconButton
                   size="xs"
                   variant="ghost"
@@ -190,6 +204,7 @@ export function TaskAdvancedFields({
             ))}
             <HStack gap="2" w="full">
               <Input
+                id={`${id}-subtask`}
                 size="sm"
                 placeholder="Add subtask..."
                 value={newSubtask}

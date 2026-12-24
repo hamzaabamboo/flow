@@ -16,10 +16,12 @@ interface QuickAddDialogProps {
   open: boolean;
   dueDay?: string;
   onOpenChange: (open: boolean) => void;
+  finalFocusEl?: () => HTMLElement | null;
 }
 
-export function QuickAddDialog({ open, dueDay, onOpenChange }: QuickAddDialogProps) {
+export function QuickAddDialog({ open, dueDay, onOpenChange, finalFocusEl }: QuickAddDialogProps) {
   const [draft, setDraft] = useState<Task | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
   const titleRef = useRef<HTMLInputElement>(null);
   const isSubmitting = useRef(false);
   const { currentSpace } = useSpace();
@@ -35,6 +37,7 @@ export function QuickAddDialog({ open, dueDay, onOpenChange }: QuickAddDialogPro
     e.preventDefault();
     if (isSubmitting.current) return;
     isSubmitting.current = true;
+    setIsSaving(true);
 
     try {
       const values = readTaskForm(e.currentTarget);
@@ -49,6 +52,7 @@ export function QuickAddDialog({ open, dueDay, onOpenChange }: QuickAddDialogPro
       toast?.('The task was not saved. Try again', { type: 'error' });
     } finally {
       isSubmitting.current = false;
+      setIsSaving(false);
     }
   };
 
@@ -58,6 +62,7 @@ export function QuickAddDialog({ open, dueDay, onOpenChange }: QuickAddDialogPro
         open={open}
         onOpenChange={(details) => onOpenChange(details.open)}
         initialFocusEl={() => titleRef.current}
+        finalFocusEl={finalFocusEl}
         lazyMount
         unmountOnExit
       >
@@ -87,6 +92,7 @@ export function QuickAddDialog({ open, dueDay, onOpenChange }: QuickAddDialogPro
           task={draft}
           onSubmit={(e) => void handleTaskSubmit(e)}
           mode="create"
+          isSaving={isSaving}
           defaultColumnId={draft.columnId}
         />
       )}

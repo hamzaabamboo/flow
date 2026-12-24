@@ -106,7 +106,7 @@ export default function TasksPage() {
     enabled: searchTerm.trim().length > 1
   });
 
-  const { data: boards = [] } = useQuery({
+  const { data: boards = [], isLoadingError: boardsFailed } = useQuery({
     queryKey: ['boards', currentSpace],
     queryFn: () => getJson<Array<{ id: string; name: string }>>(`/api/boards?space=${currentSpace}`)
   });
@@ -224,7 +224,7 @@ export default function TasksPage() {
               <FilterSelect
                 placeholder="Board"
                 options={[
-                  { label: 'All Boards', value: 'all' },
+                  { label: boardsFailed ? 'Boards not loaded' : 'All Boards', value: 'all' },
                   ...boards.map((board) => ({ label: board.name, value: board.id }))
                 ]}
                 value={boardId}

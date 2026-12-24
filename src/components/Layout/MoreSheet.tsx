@@ -43,14 +43,7 @@ export function MoreSheet({ open, onOpenChange, onOpenCommandBar, onOpenTimer }:
             <Divider color="border.subtle" />
             <ToolRows
               onOpenCommandBar={onOpenCommandBar}
-              timer={
-                <TimerRow
-                  onClick={() => {
-                    close();
-                    onOpenTimer();
-                  }}
-                />
-              }
+              timer={<TimerRow onClick={onOpenTimer} />}
               onNavigate={close}
             />
             <Divider color="border.subtle" />

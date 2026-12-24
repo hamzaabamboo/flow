@@ -25,6 +25,7 @@ const createMockQueryBuilder = (resolvedValue: unknown) => {
     groupBy: () => builder,
     insert: () => builder,
     values: () => builder,
+    onConflictDoNothing: () => builder,
     returning: () => builder,
     update: () => builder,
     set: () => builder,
@@ -201,6 +202,7 @@ describe('Inbox Routes', () => {
       const values = vi.fn().mockReturnThis();
       vi.mocked(db.insert).mockReturnValue({
         values,
+        onConflictDoNothing: vi.fn().mockReturnThis(),
         returning: vi.fn().mockResolvedValue([{ id: 'i3' }])
       } as unknown as ReturnType<typeof db.insert>);
       const content = `Meeting notes\n${'x'.repeat(1500)}`;
@@ -220,6 +222,24 @@ describe('Inbox Routes', () => {
         title: 'Meeting notes',
         description: content
       });
+    });
+
+    it('should return the saved item when a request with the same ID is repeated', async () => {
+      const id = '3f0b6f0e-52a4-4b57-9d0c-6f1f6f6c2a11';
+      vi.mocked(db.insert).mockReturnValue(createMockQueryBuilder([]));
+      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([{ id, title: 'Once' }]));
+
+      const response = await app.handle(
+        new Request('http://localhost/inbox', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id, content: 'Once', space: 'work' })
+        })
+      );
+
+      expect(response.status).toBe(200);
+      expect((await response.json()).data.id).toBe(id);
+      expect(wsManager.broadcastToUser).not.toHaveBeenCalled();
     });
 
     it('should create an inbox item', async () => {

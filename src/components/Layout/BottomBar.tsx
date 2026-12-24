@@ -1,3 +1,4 @@
+import type { RefObject } from 'react';
 import { Menu, Plus } from 'lucide-react';
 import { usePageContext } from 'vike-react/usePageContext';
 import { css } from 'styled-system/css';
@@ -39,11 +40,12 @@ const inboxCount = css({
 
 interface BottomBarProps {
   isMoreOpen: boolean;
+  moreButtonRef?: RefObject<HTMLButtonElement | null>;
   onAdd: () => void;
   onOpenMore: () => void;
 }
 
-export function BottomBar({ isMoreOpen, onAdd, onOpenMore }: BottomBarProps) {
+export function BottomBar({ isMoreOpen, moreButtonRef, onAdd, onOpenMore }: BottomBarProps) {
   const { urlPathname = '/' } = usePageContext();
   const counts = useBadgeCounts();
 
@@ -93,6 +95,7 @@ export function BottomBar({ isMoreOpen, onAdd, onOpenMore }: BottomBarProps) {
       </button>
       {BOTTOM_BAR_ITEMS.right.map(renderTab)}
       <button
+        ref={moreButtonRef}
         type="button"
         className={tab}
         data-current={isMoreOpen || MORE_ITEMS.some((item) => isActiveRoute(item, urlPathname))}
