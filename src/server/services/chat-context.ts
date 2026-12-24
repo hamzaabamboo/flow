@@ -140,6 +140,8 @@ function describeOpenTasks(openTasks: TaskMatch[]): string {
 
 const JAPANESE = /[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}]/gu;
 const LETTER = /\p{L}/gu;
+const ENGLISH_WORD =
+  /\b(?:add|an?|the|to|me|my|is|are|in|on|for|when|what|which|move|mark|remind)\b/gi;
 const count = (text: string, letters: RegExp) => text.match(letters)?.length ?? 0;
 
 const withoutTitles = (text: string, titles: string[]) =>
@@ -160,7 +162,8 @@ export function readQuestion(
     .map((text) => withoutTitles(text, titles))
     .findLast((text) => count(text.replace(/\bok(?:ay)?\b/g, ''), LETTER) > 0);
 
-  const isJapanese = count(deciding ?? message, JAPANESE) > 0;
+  const text = deciding ?? message;
+  const isJapanese = count(text, JAPANESE) > 0 && count(text, ENGLISH_WORD) < 2;
   const language = isJapanese ? 'Japanese' : 'the language of the message from the owner';
   return { titles, isJapanese, language };
 }
@@ -231,9 +234,9 @@ export function readChatAnswer(text: string): ChatAnswer {
 }
 
 const ENGLISH_CLAIM =
-  /\b(?:I(?:['’]ve|['’]ll| have| will| just|(?= \w+ed\b))|(?:has|have|will) be(?:en)?|is now)(?: just| now)? (?:add|complet|creat|mark|mov|paus|set|start)|^done[.,!]/i;
+  /\b(?:I(?:['’]ve| have| just|(?= \w+ed\b))|(?:has|have) been|is now)(?: just| now)? (?:add|complet|creat|mark|mov|paus|set|start)|\bI(?:['’]ll| will) (?:add|complet|creat|mark|mov|paus|set)|^(?:done[.,!]|(?:task )?(?:added|completed|created|marked|moved)\b(?! tasks?\b))/im;
 const JAPANESE_CLAIM =
-  /(?:追加|完了|作成|移動|登録|設定|開始|停止)に?し(?:ておき)?(?:ました|ます)(?!か)/;
+  /(?:追加|完了|作成|移動|登録|設定|停止)に?し(?:ておき)?ます(?!か)|(?:追加|完了|作成|移動|登録|設定|開始|停止|セット)に?(?:いた)?し(?:ておき)?ました(?!か)/;
 
 export function findFault(reply: string, { titles, isJapanese, language }: ChatQuestion): string {
   const text = withoutTitles(reply, titles);

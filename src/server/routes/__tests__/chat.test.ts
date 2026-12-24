@@ -424,7 +424,10 @@ describe('Chat Routes', () => {
     ['When is 買い物?', 'the language of the message from the owner'],
     ['¿Qué tengo mañana?', 'the language of the message from the owner'],
     ['OK', 'Japanese'],
-    ['fix login?', 'Japanese']
+    ['fix login?', 'Japanese'],
+    ['Add 牛乳を買う to my shopping list', 'the language of the message from the owner'],
+    ['Remind me to call 田中さん tomorrow', 'the language of the message from the owner'],
+    ['MacBook Pro M5 Maxの発売日は？', 'Japanese']
   ])('should name the language for %j after a Japanese question', async (message, language) => {
     builders.queue[2] = [openTask({}), openTask({ id: 'task-2', title: '買い物' })];
 
@@ -458,7 +461,10 @@ describe('Chat Routes', () => {
   it.each([
     ['今日の予定は？', '- 2026-12-25 10:00 Fix login'],
     ['What can I add?', 'Which task should I add?'],
-    ['Is it done?', 'Fix login is not done yet. I have no other tasks.']
+    ['Is it done?', 'Fix login is not done yet. I have no other tasks.'],
+    ['ライブはいつ？', 'ライブは18:00に開始します。'],
+    ['When is the concert?', 'The concert will be starting at 18:00.'],
+    ['What is done?', 'Completed tasks are not listed here.']
   ])('should accept the answer to %j at once', async (message, reply) => {
     expect((await ask(message, { reply })).reply).toBe(reply);
     expect(generate).toHaveBeenCalledTimes(1);
@@ -472,6 +478,9 @@ describe('Chat Routes', () => {
     ['I finished it', 'I completed Fix login. Anything else?', ASK],
     ['I finished it', 'Done! Anything else?', ASK],
     ['I finished it', 'It has been moved, ok?', ASK],
+    ['I finished it', 'Marked Fix login as done. Anything else?', ASK],
+    ['I finished it', 'Task completed. Anything else?', ASK],
+    ['終わった', '完了いたしました。他にありますか？', ASK_JAPANESE],
     ['I finished it', 'Fix login is off your list.', ASK],
     ['終わった', 'Fix loginを完了しました。', ASK_JAPANESE],
     ['終わった', '完了しましたが、他にありますか？', ASK_JAPANESE],
