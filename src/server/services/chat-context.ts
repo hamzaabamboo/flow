@@ -26,6 +26,7 @@ import { selectMatches, type TaskMatch } from './command-tasks';
 
 export const OPEN_TASK_LIMIT = 30;
 const PLAN_DAYS = 14;
+const WHITESPACE = /[\s\u0085]+/g;
 
 export type ChatTurn = { role: 'user'; content: string } | { role: 'assistant'; content: string };
 
@@ -68,6 +69,8 @@ export async function loadPlans(
   );
 }
 
+const quote = (name = '') => JSON.stringify(name.replace(WHITESPACE, ' '));
+
 function describePlan({ title, dueDate, type, boardName, externalCalendarName }: CalendarEvent) {
   const date = new Date(dueDate!);
   const [day, time] = formatJst(date).split('T');
@@ -75,9 +78,9 @@ function describePlan({ title, dueDate, type, boardName, externalCalendarName }:
   const start = time.startsWith('00:00') ? '' : ` ${time.slice(0, 5)}`;
   const source =
     type === 'external'
-      ? `event in ${JSON.stringify(externalCalendarName)}`
-      : `task due, board ${JSON.stringify(boardName)}`;
-  return `- ${day} (${weekday})${start} | ${JSON.stringify(title)} | ${source}`;
+      ? `event in ${quote(externalCalendarName)}`
+      : `task due, board ${quote(boardName)}`;
+  return `- ${day} (${weekday})${start} | ${quote(title)} | ${source}`;
 }
 
 function describePlans(plans: CalendarEvent[], now: Date): string {
@@ -114,7 +117,7 @@ function describeOpenTasks(openTasks: TaskMatch[]): string {
     const due = task.dueDate ? formatJst(task.dueDate) : undefined;
     return JSON.stringify({
       id: task.id,
-      title: task.title,
+      title: task.title.replace(WHITESPACE, ' '),
       board: boardName,
       column: columnName,
       priority: task.priority ?? undefined,
