@@ -332,7 +332,8 @@ describe('Chat Routes', () => {
     ],
     ['an empty action', '{"reply": "It is "Fix login"", "action": null}', 'It is "Fix login"'],
     ['line breaks', '{"reply": "Plans:\\n- "A"\n- \\"B\\""}', 'Plans:\n- "A"\n- "B"'],
-    ['no closing bracket', '{"reply": "Nothing is planned."', 'Nothing is planned.']
+    ['no closing bracket', '{"reply": "Nothing is planned."', 'Nothing is planned.'],
+    ['a path', '{"reply": "Use "C:\\\\new" tomorrow"}', 'Use "C:\\new" tomorrow']
   ])('should rescue a reply with %s that broke the format', async (_case, text, reply) => {
     mockAnswer(text);
 
@@ -341,6 +342,19 @@ describe('Chat Routes', () => {
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ reply, suggestion: null });
     expect(generate).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    ['spaces', `{"reply":"a"${' '.repeat(200_000)}x`],
+    ['repeated keys', `{"reply":"${'"action" '.repeat(20_000)}x`]
+  ])('should give up quickly on a long broken answer with %s', async (_case, text) => {
+    mockAnswer(text);
+    const startedAt = performance.now();
+
+    const response = await post({ message: 'What is planned?', space: 'work' });
+
+    expect(response.status).toBe(502);
+    expect(performance.now() - startedAt).toBeLessThan(1000);
   });
 
   it('should ask once more when a broken answer held an action', async () => {

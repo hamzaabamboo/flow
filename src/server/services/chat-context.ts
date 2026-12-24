@@ -152,16 +152,31 @@ export const buildChatPrompt = (
     .filter(Boolean)
     .join('\n\n');
 
+const REPLY_START = /^\{\s*"reply"\s*:\s*"/;
 const ACTION_START = /"action"\s*:\s*\{/;
-const REPLY_TEXT = /"reply"\s*:\s*"([\s\S]*)"\s*(?:,\s*"action"\s*:\s*null\s*)?,?\s*\}?\s*$/;
+const EMPTY_ACTION = /^"action"\s*:\s*null$/;
+const ESCAPES: Record<string, string> = { n: '\n', r: '\r', t: '\t' };
+
+const withoutEnd = (text: string, end: string) =>
+  text.endsWith(end) ? text.slice(0, -end.length).trimEnd() : text;
+
+const unescapeJson = (text: string) =>
+  text.replace(/\\(?:u([\da-f]{4})|([\s\S]))/gi, (_match, code?: string, char = '') =>
+    code ? String.fromCharCode(parseInt(code, 16)) : (ESCAPES[char] ?? char)
+  );
 
 // The model sometimes forgets to escape quotation marks inside its reply
 function rescueReply(text: string): string | undefined {
-  const reply = ACTION_START.test(text) ? undefined : REPLY_TEXT.exec(text)?.[1];
-  return reply
-    ?.replace(/\\n/g, '\n')
-    .replace(/\\(["\\/])/g, '$1')
-    .trim();
+  const start = REPLY_START.exec(text);
+  if (!start || ACTION_START.test(text)) return undefined;
+
+  let reply = withoutEnd(text.slice(start[0].length).trimEnd(), '}');
+  const actionAt = reply.lastIndexOf('"action"');
+  if (actionAt !== -1 && EMPTY_ACTION.test(reply.slice(actionAt))) {
+    reply = reply.slice(0, actionAt).trimEnd();
+  }
+  reply = withoutEnd(reply, ',');
+  return reply.endsWith('"') ? unescapeJson(reply.slice(0, -1)).trim() : undefined;
 }
 
 function parseAnswer(text: string): unknown {
