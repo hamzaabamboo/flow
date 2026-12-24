@@ -71,42 +71,48 @@ export async function loadPlans(
 
 const quote = (name = '') => JSON.stringify(name.replace(WHITESPACE, ' '));
 
+const describeDay = (day: string) =>
+  `${day} (${DAY_NAMES[getJstDateComponents(getJstDayStart(day)).dayOfWeek]})`;
+
 function describePlan({ title, dueDate, type, boardName, externalCalendarName }: CalendarEvent) {
-  const date = new Date(dueDate!);
-  const [day, time] = formatJst(date).split('T');
-  const weekday = DAY_NAMES[getJstDateComponents(date).dayOfWeek];
-  const start = time.startsWith('00:00') ? '' : ` ${time.slice(0, 5)}`;
+  const time = formatJst(new Date(dueDate!)).slice(11, 16);
   const source =
     type === 'external'
       ? `event in ${quote(externalCalendarName)}`
       : `task due, board ${quote(boardName)}`;
-  return `- ${day} (${weekday})${start} | ${quote(title)} | ${source}`;
+  return `${time === '00:00' ? '' : `${time} `}${quote(title)} (${source})`;
 }
 
 function describePlans(plans: CalendarEvent[], now: Date): string {
   const today = toJstDateKey(now);
   const monday = shiftDateKey(today, -((getJstDateComponents(now).dayOfWeek + 6) % 7));
-  const periods = [
-    ['Today', today, today],
-    ['Tomorrow', shiftDateKey(today, 1), shiftDateKey(today, 1)],
-    ['This week, from today', today, shiftDateKey(monday, 6)],
-    ['Next week', shiftDateKey(monday, 7), shiftDateKey(monday, 13)],
-    [`Next ${PLAN_DAYS} days`, today, shiftDateKey(today, PLAN_DAYS)]
-  ];
-  const section = (name: string, matches: (day: string) => boolean) => {
-    const lines = plans.filter(({ dueDate }) => matches(toJstDateKey(dueDate!))).map(describePlan);
+  const dated = plans.map((plan) => ({
+    day: toJstDateKey(plan.dueDate!),
+    text: describePlan(plan)
+  }));
+  const section = (name: string, first: string, last: string) => {
+    const lines = dated
+      .filter(({ day }) => day >= first && day <= last)
+      .map(({ day, text }) => `- ${describeDay(day)} ${text}`);
     return `### ${name}\n${lines.join('\n') || 'Nothing is planned.'}`;
   };
+  const range = (name: string, first: string, last: string) =>
+    section(`${name}: ${first === last ? first : `${first} to ${last}`}`, first, last);
+  const tomorrow = shiftDateKey(today, 1);
+  const dayByDay = Array.from({ length: PLAN_DAYS + 1 }, (_, index) => {
+    const date = shiftDateKey(today, index);
+    const texts = dated.filter(({ day }) => day === date).map(({ text }) => `  - ${text}`);
+    return `- ${describeDay(date)}${texts.length ? `\n${texts.join('\n')}` : ': nothing'}`;
+  });
 
   return [
     '## Plans, sorted by period',
-    section('Overdue', (day) => day < today),
-    ...periods.map(([name, first, last]) =>
-      section(
-        `${name}: ${first === last ? first : `${first} to ${last}`}`,
-        (day) => day >= first && day <= last
-      )
-    )
+    section('Overdue', '', shiftDateKey(today, -1)),
+    range('Today', today, today),
+    range('Tomorrow', tomorrow, tomorrow),
+    range('This week, from today', today, shiftDateKey(monday, 6)),
+    range('Next week', shiftDateKey(monday, 7), shiftDateKey(monday, 13)),
+    `### Day by day, the next ${PLAN_DAYS} days\n${dayByDay.join('\n')}`
   ].join('\n\n');
 }
 
