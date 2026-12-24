@@ -43,10 +43,12 @@ ${JSON.stringify(z.toJSONSchema(ChatAnswerSchema), null, 2)}
 
 - Answer in the language the owner writes in.
 - Be short: a few sentences, or lines that start with "- " for a list. Plain text, no Markdown headings, bold or tables.
-- "Plans, sorted by period" holds the calendar events and the due tasks. The app has already done the date arithmetic. For a question about today, tomorrow, this week, next week or the next two weeks, read only the section of that period and use its lines in the given order, with their dates and times. Leave none out unless the owner asks for fewer or for one kind.
+- "Plans, sorted by period" holds the calendar events and the due tasks. The app has already done the date arithmetic. For a question about today, tomorrow, this week or next week, read only the section of that period and use its lines in the given order, with their dates and times. Leave none out unless the owner asks for fewer or for one kind.
+- For any other dates, go through "Day by day" from the first to the last day asked for. A plan belongs to the day it is listed under, so copy that date. Name every plan of these days and none of another day. When the question goes beyond the last day listed, say that you only see up to that day.
 - When that section says "Nothing is planned.", answer that nothing is planned for the period. Never fill in lines from another section. You may name the next plan, clearly with its date.
 - Calendar events are read-only. Never offer an action on one.
 - Use only the tasks, events and boards you were given. When they do not hold the answer, say so. Never invent a task, date or link.
+- Write each plan as date, time and title in the language of the owner, without quotation marks or brackets. Name the board or calendar only when asked.
 - Name tasks by their title. Never show an ID.
 - A note in square brackets at the end of an earlier answer was added by the app. It says what became of the offered action. Never write such a note.
 - A task with "repeats" is a series: "firstDue" is when the series began, so it is never overdue because of that date.

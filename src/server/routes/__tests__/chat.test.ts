@@ -161,21 +161,33 @@ describe('Chat Routes', () => {
     expect(loadExternalEvents).toHaveBeenCalledWith(db, range);
     expect(loadTaskEvents).toHaveBeenCalledWith(db, { ...range, includeOverdue: true });
 
-    const radio = '- 2026-12-23 (Wednesday) 09:00 | "Radio" | task due, board "Tickets"';
-    const screening = '- 2026-12-25 (Friday) 18:00 | "Screening" | event in "Eventernote"';
-    const meeting = '- 2026-12-27 (Sunday) | "Fan meeting" | event in "Eventernote"';
-    const tickets = '- 2026-12-30 (Wednesday) 23:59 | "Buy tickets" | task due, board "Tickets"';
-    const concert = '- 2026-12-31 (Thursday) 10:45 | "Concert" | event in "Eventernote"';
+    const radio = '09:00 "Radio" (task due, board "Tickets")';
+    const screening = '18:00 "Screening" (event in "Eventernote")';
+    const meeting = '"Fan meeting" (event in "Eventernote")';
+    const tickets = '23:59 "Buy tickets" (task due, board "Tickets")';
+    const concert = '10:45 "Concert" (event in "Eventernote")';
     expect(sentMessages().at(-1)!.content).toContain(
       [
-        `### Overdue\n${radio}`,
+        `### Overdue\n- 2026-12-23 (Wednesday) ${radio}`,
         '### Today: 2026-12-24\nNothing is planned.',
-        `### Tomorrow: 2026-12-25\n${screening}`,
-        `### This week, from today: 2026-12-24 to 2026-12-27\n${screening}\n${meeting}`,
-        `### Next week: 2026-12-28 to 2027-01-03\n${tickets}\n${concert}`,
-        `### Next 14 days: 2026-12-24 to 2027-01-07\n${screening}\n${meeting}\n${tickets}\n${concert}`
+        `### Tomorrow: 2026-12-25\n- 2026-12-25 (Friday) ${screening}`,
+        `### This week, from today: 2026-12-24 to 2026-12-27\n- 2026-12-25 (Friday) ${screening}\n- 2026-12-27 (Sunday) ${meeting}`,
+        `### Next week: 2026-12-28 to 2027-01-03\n- 2026-12-30 (Wednesday) ${tickets}\n- 2026-12-31 (Thursday) ${concert}`,
+        [
+          '### Day by day, the next 14 days',
+          '- 2026-12-24 (Thursday): nothing',
+          `- 2026-12-25 (Friday)\n  - ${screening}`,
+          '- 2026-12-26 (Saturday): nothing',
+          `- 2026-12-27 (Sunday)\n  - ${meeting}`,
+          '- 2026-12-28 (Monday): nothing',
+          '- 2026-12-29 (Tuesday): nothing',
+          `- 2026-12-30 (Wednesday)\n  - ${tickets}`,
+          `- 2026-12-31 (Thursday)\n  - ${concert}`,
+          '- 2027-01-01 (Friday): nothing'
+        ].join('\n')
       ].join('\n\n')
     );
+    expect(sentMessages().at(-1)!.content).toContain('- 2027-01-07 (Thursday): nothing\n\n');
   });
 
   it.each(['\n', '\r', '\r\n', '\u2028', '\u2029', '\u0085'])(
