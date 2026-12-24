@@ -22,6 +22,13 @@ docker run --rm -d --name "$database" -p 127.0.0.1:55432:5432 --tmpfs /var/lib/p
   -e POSTGRES_PASSWORD=throwaway "$image" >/dev/null
 trap cleanup EXIT
 
+attempt=0
+until docker exec "$database" pg_isready -q -h 127.0.0.1 -U postgres; do
+  attempt=$((attempt + 1))
+  [ "$attempt" -lt 30 ] || { echo "The throwaway database did not start" >&2; exit 1; }
+  sleep 1
+done
+
 export NODE_ENV=production JWT_SECRET=smoke-test-only
 export DATABASE_URL=postgres://postgres:throwaway@127.0.0.1:55432/postgres
 
