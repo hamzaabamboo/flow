@@ -74,8 +74,10 @@ function describePlan({ title, dueDate, type, boardName, externalCalendarName }:
   const weekday = DAY_NAMES[getJstDateComponents(date).dayOfWeek];
   const start = time.startsWith('00:00') ? '' : ` ${time.slice(0, 5)}`;
   const source =
-    type === 'external' ? `event in ${externalCalendarName}` : `task due, board ${boardName}`;
-  return `- ${day} (${weekday})${start} | ${title} | ${source}`;
+    type === 'external'
+      ? `event in ${JSON.stringify(externalCalendarName)}`
+      : `task due, board ${JSON.stringify(boardName)}`;
+  return `- ${day} (${weekday})${start} | ${JSON.stringify(title)} | ${source}`;
 }
 
 function describePlans(plans: CalendarEvent[], now: Date): string {
