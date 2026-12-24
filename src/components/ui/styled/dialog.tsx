@@ -36,8 +36,24 @@ export const RootProvider = withRootProvider<Assign<ArkDialogRootProviderProps, 
 );
 export type RootProviderProps = ComponentProps<typeof RootProvider>;
 
-export const Root = withRootProvider<Assign<ArkDialogRootProps, DialogVariantProps>>(DialogRoot);
-export type RootProps = ComponentProps<typeof Root>;
+const StyledRoot = withRootProvider<Assign<ArkDialogRootProps, DialogVariantProps>>(DialogRoot);
+export type RootProps = ComponentProps<typeof StyledRoot>;
+
+const POPUPS = ['select', 'date-picker', 'menu', 'combobox']
+  .map((scope) => `[data-scope="${scope}"]`)
+  .join();
+
+// A tap on a list outside the dialog closes the list first, and the dialog then takes it for a tap beside itself
+export const Root = ({ onInteractOutside, ...props }: RootProps) => (
+  <StyledRoot
+    {...props}
+    onInteractOutside={(event) => {
+      const { target } = event.detail;
+      if (target instanceof Element && target.closest(POPUPS)) event.preventDefault();
+      onInteractOutside?.(event);
+    }}
+  />
+);
 
 export const Backdrop = withContext<
   HTMLDivElement,

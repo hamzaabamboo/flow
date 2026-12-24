@@ -184,18 +184,23 @@ export default defineConfig({
         select: {
           base: {
             // Above dialogs, which the list leaves so that it is not cut off
-            content: { zIndex: 'popover', maxH: 'var(--available-height)', overflowY: 'auto' },
-            item: { flexShrink: '0' }
+            content: {
+              zIndex: 'popover',
+              maxW: 'calc(100vw - 16px)',
+              maxH: 'var(--available-height)',
+              overflowY: 'auto'
+            },
+            item: { flexShrink: '0', py: '1', overflowWrap: 'anywhere' }
           },
           variants: {
             size: {
               sm: {
                 trigger: tapSize('9'),
-                item: { height: { base: PHONE_TARGET, md: '9' } }
+                item: { height: 'auto', minH: { base: PHONE_TARGET, md: '9' } }
               },
               md: {
                 trigger: tapSize('10'),
-                item: { height: { base: PHONE_TARGET, md: '10' } }
+                item: { height: 'auto', minH: { base: PHONE_TARGET, md: '10' } }
               }
             }
           }
@@ -212,7 +217,12 @@ export default defineConfig({
         },
         datePicker: {
           base: {
-            content: { zIndex: 'popover', maxW: 'calc(100vw - 16px)' },
+            content: {
+              zIndex: 'popover',
+              width: { base: '324px', md: '344px' },
+              maxW: 'calc(100vw - 16px)',
+              p: { base: '2', md: '4' }
+            },
             table: { borderSpacing: { base: '0', md: '1' }, m: { base: '0', md: '-1' } },
             tableCellTrigger: {
               mdDown: {
