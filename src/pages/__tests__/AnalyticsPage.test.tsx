@@ -119,6 +119,47 @@ describe('AnalyticsPage', () => {
     expect(screen.getByText('Completions by Priority')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument(); // High priority
     expect(screen.getAllByText('1')).toHaveLength(3); // Medium, Low, Urgent
+    expect(screen.queryByText('Completion Rate')).not.toBeInTheDocument();
+  });
+
+  it('should list the newest day first when dates arrive as Date objects', async () => {
+    const statsRoute = getMockRoute(mockApi.api.stats);
+    getMockFn(
+      (statsRoute.analytics as { completions: { get: Mock } }).completions.get
+    ).mockResolvedValue({
+      data: {
+        completions: ['2026-12-22', '2026-12-23', '2026-12-24'].map((day) => ({
+          date: new Date(`${day}T00:00:00Z`),
+          count: 1,
+          tasks: [{ id: day, title: day, priority: null }]
+        }))
+      },
+      error: null
+    });
+
+    renderWithProviders(<AnalyticsPage />);
+    await screen.findByText('Daily Breakdown');
+
+    expect(screen.getAllByText(/^\w{3}, Dec 2\d, 2026$/).map((day) => day.textContent)).toEqual([
+      'Thu, Dec 24, 2026',
+      'Wed, Dec 23, 2026',
+      'Tue, Dec 22, 2026'
+    ]);
+  });
+
+  it('should average this month over the days that have passed', async () => {
+    vi.useFakeTimers({ now: new Date('2026-12-10T03:00:00Z'), toFake: ['Date'] });
+    renderWithProviders(<AnalyticsPage />);
+    await screen.findByText('Daily Breakdown');
+
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'This Month' }));
+    });
+    const days = (await screen.findByText('Days in Range')).parentElement;
+    vi.useRealTimers();
+
+    expect(days).toHaveTextContent('Days in Range10');
+    expect(screen.getByText('Average Per Day').parentElement).toHaveTextContent('0.5');
   });
 
   it('should display daily breakdown of completed tasks', async () => {
@@ -132,7 +173,7 @@ describe('AnalyticsPage', () => {
     expect(screen.getByText(/Jul 13, 2024/i)).toBeInTheDocument();
 
     expect(screen.getByText(/Jul 12, 2024/i)).toBeInTheDocument();
-    expect(screen.getByText('1 tasks')).toBeInTheDocument();
+    expect(screen.getByText('1 task')).toBeInTheDocument();
   });
 
   it('should switch date ranges and refetch data', async () => {
@@ -190,5 +231,34 @@ describe('AnalyticsPage', () => {
     // Check that the error message is displayed
     await screen.findByText(/Failed to load analytics data/i);
     expect(screen.getByText(/Failed to load analytics data/i)).toBeInTheDocument();
+  });
+
+  it('should load the numbers again after a failed load', async () => {
+    const statsRoute = getMockRoute(mockApi.api.stats);
+    getMockFn(
+      (statsRoute.analytics as { completions: { get: Mock } }).completions.get
+    ).mockResolvedValueOnce({ data: null, error: { status: 502 } });
+
+    renderWithProviders(<AnalyticsPage />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Total Completed')).toBeInTheDocument();
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+  });
+
+  it('should mark the chosen range', async () => {
+    renderWithProviders(<AnalyticsPage />);
+    const today = screen.getByRole('button', { name: 'Today' });
+    expect(today).toHaveAttribute('aria-pressed', 'false');
+
+    await act(async () => {
+      fireEvent.click(today);
+    });
+
+    expect(today).toHaveAttribute('aria-pressed', 'true');
+    expect(screen.getByRole('button', { name: 'Last 7 Days' })).toHaveAttribute(
+      'aria-pressed',
+      'false'
+    );
   });
 });

@@ -1,131 +1,77 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, gte, lte, inArray, count } from 'drizzle-orm';
+import { eq, and } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
+import type { Database } from '../db';
 import { habits, habitLogs } from '../../../drizzle/schema';
+import { shiftDateKey, toJstDateKey } from '../../shared/utils/timezone';
+import { fetchCompletedDates, listHabits, type HabitRow } from '../services/habit-queries';
+import { replaceHabitReminders, setHabitReminderSilenced } from '../services/habit-reminder-state';
+import { notFound } from '../utils/errors';
+import {
+  calculateHabitStats,
+  calculateStreak,
+  dateKeyToLogDate,
+  isHabitDue
+} from '../utils/habit-stats';
+
+const NO_DATES: Set<string> = new Set();
+
+async function findHabit(db: Database, habitId: string, userId: string): Promise<HabitRow> {
+  const [habit] = await db
+    .select()
+    .from(habits)
+    .where(and(eq(habits.id, habitId), eq(habits.userId, userId)));
+
+  if (!habit) throw notFound('Habit not found');
+  return habit;
+}
 
 export const habitsRoutes = new Elysia({ prefix: '/habits' })
   .use(withAuth())
   .get('/', async ({ query, db, user }) => {
-    const space = query.space || 'work';
-    const view = query.view || 'day';
+    const today = toJstDateKey(new Date());
+    const dateKey = query.date || today;
+    const isWeekView = query.view === 'week' && !!query.date;
+    const userHabits = await listHabits(db, {
+      userId: user.id,
+      space: query.space || 'work',
+      activeOnly: !!query.date
+    });
 
-    const conditions = [eq(habits.userId, user.id), eq(habits.space, space)];
-    if (query.date) {
-      conditions.push(eq(habits.active, true));
-    }
-
-    const allHabits = await db
-      .select()
-      .from(habits)
-      .where(and(...conditions))
-      .orderBy(habits.name);
-
-    // For week view, return habits for each day of the week
-    if (view === 'week' && query.date) {
-      // Parse date string directly as UTC
-      const weekStartDate = new Date(`${query.date}T00:00:00.000Z`);
-      const weekEndDate = new Date(weekStartDate);
-      weekEndDate.setUTCDate(weekStartDate.getUTCDate() + 6);
-
-      // Fetch all habit logs for the week in a single query
-      const habitIds = allHabits.map((h) => h.id);
-      const allLogs =
-        habitIds.length > 0
-          ? await db
-              .select()
-              .from(habitLogs)
-              .where(
-                and(
-                  inArray(habitLogs.habitId, habitIds),
-                  gte(habitLogs.date, weekStartDate),
-                  lte(habitLogs.date, weekEndDate)
-                )
-              )
-          : [];
-
-      // Create a map for quick lookup: habitId_dateStr -> log
-      const logMap = new Map<string, (typeof allLogs)[0]>();
-      for (const log of allLogs) {
-        if (log.date) {
-          const dateStr = log.date.toISOString().split('T')[0];
-          logMap.set(`${log.habitId}_${dateStr}`, log);
-        }
-      }
-
-      const results = [];
-
-      // For each day in the week
-      for (let i = 0; i < 7; i++) {
-        const currentDate = new Date(weekStartDate);
-        currentDate.setUTCDate(weekStartDate.getUTCDate() + i);
-        const dayOfWeek = currentDate.getUTCDay();
-        const dateStr = currentDate.toISOString().split('T')[0];
-
-        // Filter habits for this day
-        const dayHabits = allHabits.filter((habit) => {
-          if (habit.frequency === 'daily') return true;
-          if (habit.frequency === 'weekly' && habit.targetDays) {
-            return habit.targetDays.includes(dayOfWeek);
-          }
-          return false;
-        });
-
-        // Get completion status for each habit on this day
-        for (const habit of dayHabits) {
-          const log = logMap.get(`${habit.id}_${dateStr}`);
-
-          results.push({
-            ...habit,
-            link: habit.metadata?.link,
-            completedToday: log?.completed || false,
-            currentStreak: 0,
-            checkDate: dateStr
-          });
-        }
-      }
-
-      return results;
-    }
-
-    // Day view - original logic
-    let userHabits = allHabits;
-
-    if (query.date) {
-      const [year, month, day] = String(query.date).split('-').map(Number);
-      const localDate = new Date(year, month - 1, day);
-      const dayOfWeek = localDate.getDay();
-
-      userHabits = allHabits.filter((habit) => {
-        if (habit.frequency === 'daily') return true;
-        if (habit.frequency === 'weekly' && habit.targetDays) {
-          return habit.targetDays.includes(dayOfWeek);
-        }
-        return false;
-      });
-    }
-
-    const checkDate = query.date
-      ? new Date(`${query.date}T00:00:00.000Z`)
-      : new Date(`${new Date().toISOString().split('T')[0]}T00:00:00.000Z`);
-
-    const habitsWithStatus = await Promise.all(
-      userHabits.map(async (habit) => {
-        const [log] = await db
-          .select()
-          .from(habitLogs)
-          .where(and(eq(habitLogs.habitId, habit.id), eq(habitLogs.date, checkDate)))
-          .limit(1);
-
-        return {
-          ...habit,
-          link: habit.metadata?.link,
-          completedToday: log?.completed || false,
-          currentStreak: 0
-        };
-      })
+    const completedDates = await fetchCompletedDates(
+      db,
+      userHabits.map((habit) => habit.id),
+      isWeekView ? shiftDateKey(dateKey, 6) : dateKey
     );
 
-    return habitsWithStatus;
+    const describeHabit = (habit: HabitRow, day: string) => {
+      const completed = completedDates.get(habit.id) ?? NO_DATES;
+      return {
+        ...habit,
+        link: habit.metadata?.link,
+        completedToday: completed.has(day),
+        currentStreak: calculateStreak(habit, completed, day < today ? day : today)
+      };
+    };
+
+    if (isWeekView) {
+      return Array.from({ length: 7 }, (_, index) => shiftDateKey(dateKey, index)).flatMap((day) =>
+        userHabits
+          .filter((habit) => isHabitDue(habit, day))
+          .map((habit) => ({ ...describeHabit(habit, day), checkDate: day }))
+      );
+    }
+
+    if (query.date) {
+      return userHabits
+        .filter((habit) => isHabitDue(habit, dateKey))
+        .map((habit) => describeHabit(habit, dateKey));
+    }
+
+    return userHabits.map((habit) => ({
+      ...describeHabit(habit, today),
+      ...calculateHabitStats(habit, completedDates.get(habit.id) ?? NO_DATES, today)
+    }));
   })
   .post(
     '/',
@@ -146,6 +92,9 @@ export const habitsRoutes = new Elysia({ prefix: '/habits' })
           metadata
         })
         .returning();
+
+      await replaceHabitReminders(db, { after: newHabit });
+
       return {
         ...newHabit,
         link: newHabit.metadata?.link
@@ -167,10 +116,7 @@ export const habitsRoutes = new Elysia({ prefix: '/habits' })
   .patch(
     '/:id',
     async ({ params, body, db, user }) => {
-      // First, get the current habit to preserve existing metadata
-      const [currentHabit] = await db.select().from(habits).where(eq(habits.id, params.id));
-
-      if (!currentHabit) throw new Error('Habit not found');
+      const currentHabit = await findHabit(db, params.id, user.id);
 
       const updateData: Record<string, unknown> = {
         updatedAt: new Date()
@@ -190,8 +136,11 @@ export const habitsRoutes = new Elysia({ prefix: '/habits' })
       const [updated] = await db
         .update(habits)
         .set(updateData)
-        .where(and(eq(habits.id, params.id), eq(habits.userId, user.id)))
+        .where(eq(habits.id, currentHabit.id))
         .returning();
+
+      await replaceHabitReminders(db, { before: currentHabit, after: updated });
+
       return {
         ...updated,
         link: updated.metadata?.link
@@ -212,110 +161,63 @@ export const habitsRoutes = new Elysia({ prefix: '/habits' })
     }
   )
   .delete('/:id', async ({ params, db, user }) => {
+    const habit = await findHabit(db, params.id, user.id);
+    const customFields = { ...habit.metadata?.customFields, deletedAt: new Date().toISOString() };
+
     await db
       .update(habits)
-      .set({ active: false })
-      .where(and(eq(habits.id, params.id), eq(habits.userId, user.id)));
+      .set({
+        active: false,
+        metadata: { ...habit.metadata, customFields },
+        updatedAt: new Date()
+      })
+      .where(eq(habits.id, habit.id));
+    await replaceHabitReminders(db, { before: habit });
+
     return { success: true };
   })
   .post(
     '/:id/log',
-    async ({ params, body, db }) => {
-      const logDate = new Date(`${body.date}T00:00:00.000Z`);
+    async ({ params, body, db, user }) => {
+      const habit = await findHabit(db, params.id, user.id);
+      const logDate = dateKeyToLogDate(body.date);
+      const completedAt = new Date();
 
-      const [existingLog] = await db
-        .select()
-        .from(habitLogs)
-        .where(and(eq(habitLogs.habitId, params.id), eq(habitLogs.date, logDate)));
+      const [updated] = await db
+        .update(habitLogs)
+        .set({ completed: body.completed, completedAt })
+        .where(and(eq(habitLogs.habitId, habit.id), eq(habitLogs.date, logDate)))
+        .returning();
 
-      if (existingLog) {
-        const [updated] = await db
-          .update(habitLogs)
-          .set({
-            completed: body.completed,
-            completedAt: new Date()
-          })
-          .where(eq(habitLogs.id, existingLog.id))
-          .returning();
-        return updated;
-      }
+      const [saved] =
+        updated || !body.completed
+          ? [updated]
+          : await db
+              .insert(habitLogs)
+              .values({ habitId: habit.id, date: logDate, completedAt, completed: true })
+              .onConflictDoNothing()
+              .returning();
 
-      if (body.completed) {
-        const [newLog] = await db
-          .insert(habitLogs)
-          .values({
-            habitId: params.id,
-            date: logDate,
-            completedAt: new Date(),
-            completed: true
-          })
-          .returning();
-        return newLog;
-      }
+      await setHabitReminderSilenced(db, habit, body.date, body.completed);
 
-      return { success: true, message: 'No log to complete' };
+      return saved ?? { success: true };
     },
     {
       params: t.Object({ id: t.String() }),
       body: t.Object({
-        date: t.String(),
+        date: t.String({ pattern: '^\\d{4}-\\d{2}-\\d{2}$' }),
         completed: t.Boolean()
       })
     }
   )
   .get('/:id/stats', async ({ params, db, user }) => {
-    // Verify habit ownership
-    const [habit] = await db
-      .select()
-      .from(habits)
-      .where(and(eq(habits.id, params.id), eq(habits.userId, user.id)));
-
-    if (!habit) {
-      return { error: 'Habit not found' };
-    }
-
-    // Get total completions
-    const [completionCount] = await db
-      .select({ count: count() })
-      .from(habitLogs)
-      .where(and(eq(habitLogs.habitId, params.id), eq(habitLogs.completed, true)));
-
-    const totalCompletions = completionCount?.count || 0;
-
-    // Calculate expected occurrences based on habit frequency
-    // Use creation date to current date as the range
-    const habitCreatedAt = habit.createdAt || new Date();
-    const now = new Date();
-    const daysSinceCreation = Math.floor(
-      (now.getTime() - habitCreatedAt.getTime()) / (1000 * 60 * 60 * 24)
-    );
-
-    let expectedOccurrences = 0;
-    if (habit.frequency === 'daily') {
-      expectedOccurrences = daysSinceCreation + 1; // +1 to include today
-    } else if (habit.frequency === 'weekly' && habit.targetDays) {
-      // Calculate how many times the target days occurred since creation
-      const weeksSinceCreation = Math.floor(daysSinceCreation / 7);
-      const remainingDays = daysSinceCreation % 7;
-      expectedOccurrences = weeksSinceCreation * habit.targetDays.length;
-
-      // Add remaining days
-      for (let i = 0; i <= remainingDays; i++) {
-        const checkDate = new Date(habitCreatedAt);
-        checkDate.setDate(habitCreatedAt.getDate() + i);
-        if (habit.targetDays.includes(checkDate.getDay())) {
-          expectedOccurrences++;
-        }
-      }
-    }
-
-    const completionRate =
-      expectedOccurrences > 0 ? Math.round((totalCompletions / expectedOccurrences) * 100) : 0;
+    const habit = await findHabit(db, params.id, user.id);
+    const today = toJstDateKey(new Date());
+    const completed = (await fetchCompletedDates(db, [habit.id], today)).get(habit.id) ?? NO_DATES;
 
     return {
-      totalCompletions,
-      expectedOccurrences,
-      completionRate,
-      habitId: params.id
+      habitId: habit.id,
+      currentStreak: calculateStreak(habit, completed, today),
+      ...calculateHabitStats(habit, completed, today)
     };
   });

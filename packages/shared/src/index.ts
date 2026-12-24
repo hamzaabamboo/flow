@@ -1,5 +1,2 @@
-// Export all types
-export * from './types';
-
-// Export utilities
-export * from './utils/taskCompletion';
+export * from '../../../src/shared/types';
+export * from '../../../src/shared/utils/taskCompletion';

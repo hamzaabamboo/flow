@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import BoardPage from '../board/@boardId/+Page';
 import { SpaceContext } from '../../contexts/SpaceContext';
 import { usePageContext } from 'vike-react/usePageContext';
+import { navigate } from 'vike/client/router';
 import type { PageContext } from 'vike/types';
 import { DialogProvider } from '../../utils/useDialogs';
 import { ToasterProvider } from '../../contexts/ToasterProvider';
@@ -102,12 +103,10 @@ describe('BoardPage', () => {
     boardsRoute.get.mockResolvedValue({ data: [mockBoard], error: null });
 
     const tasksRoute = getMockRoute(mockApi.api.tasks);
-    getMockFn(tasksRoute.column as Mock).mockImplementation(({ id }: { id: string }) => {
-      const filteredTasks = mockTasks.filter((t) => t.columnId === id);
-      return {
-        get: vi.fn().mockResolvedValue({ data: filteredTasks, error: null })
-      };
-    });
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(() => Promise.resolve(Response.json(mockTasks)))
+    );
 
     getMockFn((tasksRoute['auto-organize'] as { post: Mock }).post).mockResolvedValue({
       data: {
@@ -129,10 +128,34 @@ describe('BoardPage', () => {
     renderWithProviders(<BoardPage />);
 
     expect(await screen.findByRole('heading', { name: 'Main Board' })).toBeInTheDocument();
-    expect(screen.getByText('To Do')).toBeInTheDocument();
-    expect(screen.getByText('In Progress')).toBeInTheDocument();
+    expect(document.title).toBe('Main Board · HamFlow');
+    expect(screen.getByRole('tab', { name: 'To Do 1' })).toBeInTheDocument();
+    expect(screen.getByRole('tab', { name: 'In Progress 1' })).toBeInTheDocument();
     expect(screen.getByText('Task 1')).toBeInTheDocument();
     expect(screen.getByText('Task 2')).toBeInTheDocument();
+    expect(fetch).toHaveBeenCalledExactlyOnceWith(
+      '/api/tasks?boardId=b1&sortBy=createdAt&sortOrder=asc',
+      { credentials: 'include' }
+    );
+  });
+
+  it('should offer a retry instead of an empty board when tasks fail to load', async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 500 }));
+    renderWithProviders(<BoardPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Task 1')).toBeInTheDocument();
+  });
+
+  it('should go back to the boards list', async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<BoardPage />);
+
+    await user.click(await screen.findByLabelText('Back to boards'));
+
+    expect(navigate).toHaveBeenCalledWith('/boards');
   });
 
   it('should show "Board not found" if board is null', async () => {
@@ -150,7 +173,8 @@ describe('BoardPage', () => {
 
     renderWithProviders(<BoardPage />);
 
-    expect(await screen.findByText('Board not found')).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Board not found' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Back to Boards' })).toBeInTheDocument();
   });
 
   it('should handle "Auto Organize" click', async () => {

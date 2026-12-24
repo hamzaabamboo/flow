@@ -5,7 +5,9 @@ import type { Task } from '@/types';
 
 interface UpdateTaskInput {
   taskId: string;
-  updates: Partial<Omit<Task, 'id' | 'createdAt' | 'updatedAt'>>;
+  updates: Partial<Pick<Task, 'title' | 'description' | 'priority' | 'completed'>> & {
+    instanceDate?: string;
+  };
 }
 
 export const useUpdateTask = () => {
@@ -13,8 +15,6 @@ export const useUpdateTask = () => {
 
   return useMutation({
     mutationFn: async ({ taskId, updates }: UpdateTaskInput) => {
-      console.log('[useUpdateTask] Updating task:', taskId, updates);
-
       const { data, error } = await api.api.tasks[taskId].patch(updates);
 
       if (error) {
@@ -22,7 +22,6 @@ export const useUpdateTask = () => {
         throw new Error(`Failed to update task: ${error.status}`);
       }
 
-      console.log('[useUpdateTask] Task updated successfully');
       return data;
     },
     onSuccess: (data, variables) => {

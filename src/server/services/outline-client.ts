@@ -1,4 +1,5 @@
 import { logger } from '../logger';
+import { fetchPublic } from '../utils/public-fetch';
 
 interface OutlineDocument {
   id: string;
@@ -109,7 +110,7 @@ export class OutlineClient {
     const url = `${this.apiUrl}${endpoint}`;
     logger.info({ endpoint, body }, 'Outline API request');
 
-    const response = await fetch(url, {
+    const response = await fetchPublic(url, {
       method: 'POST',
       headers: {
         Authorization: `Bearer ${this.apiKey}`,

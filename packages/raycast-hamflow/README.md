@@ -11,24 +11,23 @@ Manage your HamFlow tasks, agenda, and productivity directly from Raycast.
   - "deploy staging tomorrow at 3pm high priority"
   - "remind me to call dentist in 30 minutes"
   - "add fix bug to Engineering board"
+- Pick the destination before you confirm. Tasks go to the inbox unless a board matches
 
 ### 📅 Today's Agenda
 - View today's tasks and habits grouped by time
 - See overdue items, morning, afternoon, and evening tasks
-- Quick complete actions
 - Visual priority indicators
 
 ### ✨ Quick Add Task
 - Fast task creation with a simple form
 - Set title, description, due date/time, and priority
 - Create multiple tasks in succession
-- Tasks go to inbox by default
+- Opens in your default space, with the "To Do" column of the most recent board selected
 
 ### 📋 View All Tasks
 - Browse all your tasks with powerful filters
 - Search by title or description
 - Filter by space (work/personal) and priority
-- Mark complete or delete tasks
 - Open tasks directly in HamFlow
 
 ## Setup
@@ -67,10 +66,9 @@ Type any of these commands in Raycast:
 ## Shortcuts
 
 - **Create & Add Another**: `⌘N` (in Quick Add)
-- **Mark Complete**: `⌘E` (in View Tasks)
-- **Delete Task**: `⌘⌫` (in View Tasks)
+- **Open HamFlow**: `⌘O` (in Quick Add)
+- **Edit Command**: `⌘E` (in AI Command)
 - **Refresh**: `⌘R` (in any list view)
-- **Open in HamFlow**: `⌘O`
 
 ## Troubleshooting
 

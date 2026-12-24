@@ -1,36 +1,24 @@
-import React, { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { MessageCircle, Bot, Mail, FileText, PartyPopper, Trash2, ArrowRight } from 'lucide-react';
+import { ArrowRight, Trash2 } from 'lucide-react';
 import { navigate } from 'vike/client/router';
+import { Box, VStack } from 'styled-system/jsx';
+import { api } from '../../api/client';
+import { refreshAfterCapture } from '../../components/QuickAdd/refreshAfterCapture';
+import { Button } from '../../components/ui/button';
+import { PageHeader } from '../../components/ui/page-header';
+import { Skeleton } from '../../components/ui/skeleton';
+import * as Card from '../../components/ui/styled/card';
+import { Text } from '../../components/ui/text';
 import { useSpace } from '../../contexts/SpaceContext';
 import { useToaster } from '../../contexts/ToasterContext';
-import { useDialogs } from '../../utils/useDialogs';
-import { Button } from '../../components/ui/button';
-import { IconButton } from '../../components/ui/icon-button';
-import * as Card from '../../components/ui/styled/card';
-import { Checkbox } from '../../components/ui/checkbox';
-import { Text } from '../../components/ui/text';
-import { Heading } from '../../components/ui/heading';
-import * as Dialog from '../../components/ui/styled/dialog';
-import type { InboxItem } from '../../shared/types/misc';
 import type { BoardWithColumns } from '../../shared/types/board';
-import { Spinner } from '../../components/ui/spinner';
-import { VStack, HStack, Box, Grid } from 'styled-system/jsx';
-import { css } from 'styled-system/css';
-import { api } from '../../api/client';
+import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
+import { useDialogs } from '../../utils/useDialogs';
+import { InboxRow, type InboxEntry } from './InboxRow';
+import { MoveDialog } from './MoveDialog';
 
-const getSourceIcon = (source: string | null) => {
-  switch (source) {
-    case 'command':
-      return <MessageCircle width="16" height="16" />;
-    case 'hambot':
-      return <Bot width="16" height="16" />;
-    case 'email':
-      return <Mail width="16" height="16" />;
-    default:
-      return <FileText width="16" height="16" />;
-  }
-};
+const LOADING_ROWS = ['a', 'b', 'c', 'd', 'e', 'f'];
 
 export default function InboxPage() {
   const { currentSpace } = useSpace();
@@ -42,17 +30,28 @@ export default function InboxPage() {
   const [pendingItems, setPendingItems] = useState<string[]>([]);
   const [selectedColumn, setSelectedColumn] = useState<string>('');
 
-  // Fetch inbox items
-  const { data: items, isLoading } = useQuery<InboxItem[]>({
+  useEffect(() => {
+    setSelectedItems(new Set());
+    setPendingItems([]);
+    setShowDestinationModal(false);
+  }, [currentSpace]);
+
+  const {
+    data: items = [],
+    isLoading,
+    isLoadingError,
+    refetch
+  } = useQuery<InboxEntry[]>({
     queryKey: ['inbox', currentSpace],
     queryFn: async () => {
       const { data, error } = await api.api.inbox.get({ query: { space: currentSpace } });
       if (error) throw new Error('Failed to fetch inbox items');
-      return data as unknown as InboxItem[];
+      return data as unknown as InboxEntry[];
     }
   });
 
-  // Fetch boards for selection
+  const selectedIds = items.filter(({ id }) => selectedItems.has(id)).map(({ id }) => id);
+
   const { data: boards } = useQuery<BoardWithColumns[]>({
     queryKey: ['boards', currentSpace],
     queryFn: async () => {
@@ -62,35 +61,22 @@ export default function InboxPage() {
     }
   });
 
-  // Get all columns from all boards for selection
-  const allColumns =
-    boards?.flatMap((board: BoardWithColumns) =>
-      board.columns.map((col) => ({
-        id: col.id,
-        name: col.name,
-        boardName: board.name
-      }))
-    ) || [];
+  const destinations =
+    boards?.map((board) => ({
+      ...board,
+      columns: sortColumns(board.columns, board.columnOrder)
+    })) ?? [];
 
-  // Convert to task mutation
-  const convertToTask = useMutation({
-    mutationFn: async ({ itemId, columnId }: { itemId: string; columnId: string }) => {
-      const { data, error } = await api.api.inbox.convert.post({ itemId, columnId });
-      if (error) throw new Error('Failed to convert item');
-      return data;
+  const convertToTasks = useMutation({
+    mutationFn: async ({ itemIds, columnId }: { itemIds: string[]; columnId: string }) => {
+      const results = await Promise.all(
+        itemIds.map((itemId) => api.api.inbox.convert.post({ itemId, columnId }))
+      );
+      return results.filter(({ error }) => error).length;
     },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['inbox', currentSpace] });
-      queryClient.invalidateQueries({ queryKey: ['boards', currentSpace] });
-      toast?.('Item converted to task', { type: 'success' });
-      setSelectedItems(new Set());
-    },
-    onError: () => {
-      toast?.('Failed to convert item', { type: 'error' });
-    }
+    onSettled: () => void refreshAfterCapture(queryClient)
   });
 
-  // Delete items mutation
   const deleteItems = useMutation({
     mutationFn: async (itemIds: string[]) => {
       const { data, error } = await api.api.inbox.delete.post({ itemIds });
@@ -98,7 +84,7 @@ export default function InboxPage() {
       return data;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['inbox', currentSpace] });
+      void refreshAfterCapture(queryClient);
       toast?.('Items deleted', { type: 'success' });
       setSelectedItems(new Set());
     },
@@ -108,21 +94,19 @@ export default function InboxPage() {
   });
 
   const openDestinationModal = (itemId?: string) => {
-    const itemsToConvert = itemId ? [itemId] : Array.from(selectedItems);
+    const itemsToConvert = itemId ? [itemId] : selectedIds;
 
-    if (allColumns.length === 0) {
+    const defaultColumn = destinations.flatMap(
+      (board) => pickCaptureColumn(board.columns) ?? []
+    )[0];
+
+    if (!defaultColumn) {
       toast?.('No boards available. Please create a board first', { type: 'error' });
       return;
     }
 
     setPendingItems(itemsToConvert);
-
-    // Pre-select "To Do" column if available
-    const todoColumn = allColumns.find(
-      (col) => col.name.toLowerCase() === 'to do' || col.name.toLowerCase() === 'todo'
-    );
-    setSelectedColumn(todoColumn?.id || allColumns[0].id);
-
+    setSelectedColumn(defaultColumn.id);
     setShowDestinationModal(true);
   };
 
@@ -132,22 +116,29 @@ export default function InboxPage() {
       return;
     }
 
-    // Find the board ID for navigation
-    const selectedBoardId = boards?.find((board: BoardWithColumns) =>
-      board.columns.some((col) => col.id === selectedColumn)
-    )?.id;
-
-    pendingItems.forEach((itemId) => {
-      convertToTask.mutate({ itemId, columnId: selectedColumn });
-    });
+    const board = destinations.find(({ columns }) =>
+      columns.some((column) => column.id === selectedColumn)
+    );
+    const total = pendingItems.length;
+    const failed = await convertToTasks
+      .mutateAsync({ itemIds: pendingItems, columnId: selectedColumn })
+      .catch(() => total);
 
     setShowDestinationModal(false);
     setPendingItems([]);
+    setSelectedItems(new Set());
 
-    // Navigate to the board
-    if (selectedBoardId) {
-      await navigate(`/board/${selectedBoardId}`);
+    if (failed > 0) {
+      toast?.(`${failed} of ${total} items could not be moved and stay in the inbox`, {
+        type: 'error'
+      });
+      return;
     }
+
+    toast?.(total === 1 ? 'Item converted to task' : `${total} items converted to tasks`, {
+      type: 'success'
+    });
+    if (board) await navigate(`/board/${board.id}`);
   };
 
   const toggleItemSelection = (itemId: string) => {
@@ -160,218 +151,125 @@ export default function InboxPage() {
     setSelectedItems(newSelection);
   };
 
-  if (isLoading) {
+  const handleDelete = async (itemIds: string[]) => {
+    const first = items.find(({ id }) => itemIds.includes(id));
+    const subject = itemIds.length === 1 ? `"${first?.title}"` : `${itemIds.length} items`;
+    const confirmed = await confirm({
+      title: itemIds.length === 1 ? 'Delete item' : 'Delete items',
+      description: `Are you sure you want to delete ${subject}? This action cannot be undone.`,
+      confirmText: 'Delete',
+      variant: 'danger'
+    });
+    if (confirmed) deleteItems.mutate(itemIds);
+  };
+
+  const renderItems = () => {
+    if (isLoading) {
+      return (
+        <VStack role="status" aria-label="Loading inbox" gap="3" alignItems="stretch" p="3.5">
+          {LOADING_ROWS.map((key) => (
+            <Skeleton key={key} h="8" />
+          ))}
+        </VStack>
+      );
+    }
+
+    if (isLoadingError) {
+      return (
+        <VStack gap="3" py="8" px="4" textAlign="center">
+          <Text role="alert">Could not load your inbox.</Text>
+          <Button variant="outline" size="sm" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        </VStack>
+      );
+    }
+
+    if (items.length === 0) {
+      return (
+        <VStack gap="1" py="8" px="4" textAlign="center">
+          <Text fontWeight="medium">Your {currentSpace} inbox is empty</Text>
+          <Text color="fg.muted" fontSize="sm">
+            Items arrive here from the command bar, the browser extension and messages
+          </Text>
+        </VStack>
+      );
+    }
+
     return (
-      <VStack gap="3" justifyContent="center" alignItems="center" minH="60vh" p="8">
-        <Spinner size="lg" />
-        <Text color="fg.muted">Loading inbox...</Text>
-      </VStack>
+      <Box role="list" aria-label="Inbox items">
+        {items.map((item) => (
+          <InboxRow
+            key={item.id}
+            item={item}
+            isSelected={selectedItems.has(item.id)}
+            onToggle={() => toggleItemSelection(item.id)}
+            onMove={() => openDestinationModal(item.id)}
+            onDelete={() => void handleDelete([item.id])}
+          />
+        ))}
+      </Box>
     );
-  }
+  };
 
   return (
-    <Box data-space={currentSpace} p="6">
-      <VStack gap="6" alignItems="stretch">
-        <HStack justifyContent="space-between" alignItems="center">
-          <VStack gap="1" alignItems="start">
-            <Heading size="2xl">Inbox</Heading>
-            <Text color="fg.muted">Process and organize your incoming items</Text>
-          </VStack>
-
-          {selectedItems.size > 0 && (
-            <HStack gap="2">
-              <Button onClick={() => openDestinationModal()} variant="solid" size="sm">
-                <ArrowRight width="16" height="16" />
-                Move to Board ({selectedItems.size})
-              </Button>
-
+    <VStack gap="4" alignItems="stretch" maxW="1180px">
+      <PageHeader
+        title="Inbox"
+        description={
+          items.length > 0
+            ? `${items.length} to sort into boards`
+            : 'Sort incoming items into boards'
+        }
+        actions={
+          selectedIds.length > 0 && (
+            <>
               <Button
-                onClick={() => {
-                  void (async () => {
-                    const confirmed = await confirm({
-                      title: 'Delete Items',
-                      description: `Are you sure you want to delete ${selectedItems.size} item(s)? This action cannot be undone.`,
-                      confirmText: 'Delete',
-                      variant: 'danger'
-                    });
-                    if (confirmed) {
-                      deleteItems.mutate(Array.from(selectedItems));
-                    }
-                  })();
-                }}
+                onClick={() => openDestinationModal()}
                 variant="outline"
                 size="sm"
-                colorPalette="red"
+                h={{ base: '11', lg: '9' }}
               >
-                <Trash2 width="16" height="16" />
-                Delete ({selectedItems.size})
+                <ArrowRight />
+                Move to board ({selectedIds.length})
               </Button>
-            </HStack>
-          )}
-        </HStack>
-
-        {!items || items.length === 0 ? (
-          <Card.Root width="full" textAlign="center">
-            <Card.Header>
-              <Card.Title>
-                <HStack gap="2" justifyContent="center">
-                  <Text>Your inbox is empty!</Text>
-                  <PartyPopper width="20" height="20" />
-                </HStack>
-              </Card.Title>
-              <Card.Description>
-                New items will appear here when you use the command bar or receive messages
-              </Card.Description>
-            </Card.Header>
-            <Card.Body py="8">
-              <Text color="fg.muted" fontSize="sm">
-                No pending items in your {currentSpace} inbox
-              </Text>
-            </Card.Body>
-          </Card.Root>
-        ) : (
-          <VStack gap="2">
-            {items.map((item: InboxItem) => (
-              <HStack
-                key={item.id}
-                onClick={() => toggleItemSelection(item.id)}
-                cursor="pointer"
-                gap="3"
-                alignItems="center"
-                data-selected={selectedItems.has(item.id)}
-                className={css({
-                  borderColor: 'border.default',
-                  bg: 'bg.default',
-                  transition: 'all 0.15s',
-                  '&[data-selected=true]': {
-                    borderColor: 'colorPalette.default',
-                    bg: 'colorPalette.subtle'
-                  },
-                  _hover: {
-                    bg: 'bg.muted'
-                  },
-                  '&[data-selected=true]:hover': {
-                    bg: 'colorPalette.muted'
-                  }
-                })}
-                borderRadius="lg"
-                borderWidth="1px"
-                w="full"
-                p="4"
+              <Button
+                onClick={() => void handleDelete(selectedIds)}
+                variant="outline"
+                size="sm"
+                h={{ base: '11', lg: '9' }}
+                color="red.11"
               >
-                <Checkbox
-                  checked={selectedItems.has(item.id)}
-                  onChange={() => toggleItemSelection(item.id)}
-                  onClick={(e: React.MouseEvent) => e.stopPropagation()}
-                />
+                <Trash2 />
+                Delete ({selectedIds.length})
+              </Button>
+              <Button
+                onClick={() => setSelectedItems(new Set())}
+                variant="ghost"
+                size="sm"
+                h={{ base: '11', lg: '9' }}
+              >
+                Clear selection
+              </Button>
+            </>
+          )
+        }
+      />
 
-                <Box color="fg.muted">{getSourceIcon(item.source)}</Box>
+      <Card.Root w="full" overflow="hidden">
+        {renderItems()}
+      </Card.Root>
 
-                <VStack flex="1" gap="1" alignItems="flex-start">
-                  <Text fontSize="sm" fontWeight="medium">
-                    {item.title}
-                  </Text>
-                  {item.description && (
-                    <Text color="fg.muted" fontSize="xs">
-                      {item.description}
-                    </Text>
-                  )}
-                  <Text color="fg.subtle" fontSize="xs">
-                    {new Date(item.createdAt).toLocaleDateString()} • {item.source}
-                  </Text>
-                </VStack>
-
-                <HStack onClick={(e: React.MouseEvent) => e.stopPropagation()} gap="1">
-                  <IconButton
-                    onClick={() => openDestinationModal(item.id)}
-                    variant="ghost"
-                    size="sm"
-                    aria-label="Move to board"
-                    title="Move to board"
-                  >
-                    <ArrowRight width="16" height="16" />
-                  </IconButton>
-                  <IconButton
-                    onClick={() => {
-                      void (async () => {
-                        const confirmed = await confirm({
-                          title: 'Delete Item',
-                          description: `Are you sure you want to delete "${item.title}"? This action cannot be undone.`,
-                          confirmText: 'Delete',
-                          variant: 'danger'
-                        });
-                        if (confirmed) {
-                          deleteItems.mutate([item.id]);
-                        }
-                      })();
-                    }}
-                    variant="ghost"
-                    size="sm"
-                    aria-label="Delete item"
-                    title="Delete item"
-                    colorPalette="red"
-                  >
-                    <Trash2 width="16" height="16" />
-                  </IconButton>
-                </HStack>
-              </HStack>
-            ))}
-          </VStack>
-        )}
-      </VStack>
-
-      {/* Destination Selection Modal */}
-      <Dialog.Root
+      <MoveDialog
         open={showDestinationModal}
-        onOpenChange={(e) => setShowDestinationModal(e.open)}
-      >
-        <Dialog.Backdrop />
-        <Dialog.Positioner>
-          <Dialog.Content maxW="xl">
-            <VStack gap="6" alignItems="stretch" p="6">
-              <VStack gap="1" alignItems="stretch">
-                <Dialog.Title>Move to Board</Dialog.Title>
-                <Dialog.Description>
-                  Select where to add {pendingItems.length}{' '}
-                  {pendingItems.length === 1 ? 'item' : 'items'}
-                </Dialog.Description>
-              </VStack>
-
-              <VStack gap="4" alignItems="stretch">
-                {boards?.map((board: BoardWithColumns) => (
-                  <Box key={board.id}>
-                    <Text mb="3" color="fg.muted" fontSize="sm" fontWeight="semibold">
-                      {board.name}
-                    </Text>
-                    <Grid gap="2" columns={2}>
-                      {board.columns.map((column) => (
-                        <Button
-                          key={column.id}
-                          onClick={() => setSelectedColumn(column.id)}
-                          variant={selectedColumn === column.id ? 'solid' : 'outline'}
-                          size="sm"
-                          justifyContent="flex-start"
-                        >
-                          {column.name}
-                        </Button>
-                      ))}
-                    </Grid>
-                  </Box>
-                ))}
-              </VStack>
-
-              <HStack gap="2" justifyContent="flex-end">
-                <Dialog.CloseTrigger asChild>
-                  <Button variant="outline">Cancel</Button>
-                </Dialog.CloseTrigger>
-                <Button onClick={() => void handleConfirmConvert()} variant="solid">
-                  Move {pendingItems.length === 1 ? 'Item' : 'Items'}
-                </Button>
-              </HStack>
-            </VStack>
-          </Dialog.Content>
-        </Dialog.Positioner>
-      </Dialog.Root>
-    </Box>
+        count={pendingItems.length}
+        boards={destinations}
+        columnId={selectedColumn}
+        isMoving={convertToTasks.isPending}
+        onColumnChange={setSelectedColumn}
+        onOpenChange={setShowDestinationModal}
+        onConfirm={() => void handleConfirmConvert()}
+      />
+    </VStack>
   );
 }

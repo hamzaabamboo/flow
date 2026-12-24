@@ -1,11 +1,25 @@
 import { useState } from 'react';
 import { View, StyleSheet, ScrollView, RefreshControl } from 'react-native';
-import { Surface, Text, useTheme, Chip, Menu, IconButton, Divider } from 'react-native-paper';
+import {
+  Surface,
+  Text,
+  useTheme,
+  Button,
+  Chip,
+  Menu,
+  IconButton,
+  Divider
+} from 'react-native-paper';
+import { useLocalSearchParams, useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useAllTasks } from '@/hooks/useAllTasks';
 import { TaskCard } from '@/components/TaskCard';
 import { useSpaceStore } from '@/store/spaceStore';
-import type { CalendarEvent } from '@/types';
+import type { CalendarEvent, Task } from '@/types';
+
+const PRIORITY_ORDER = { urgent: 0, high: 1, medium: 2, low: 3 };
+
+const timeOf = (date?: string) => (date ? new Date(date).getTime() : Infinity);
 
 export default function TasksScreen() {
   const theme = useTheme();
@@ -16,42 +30,31 @@ export default function TasksScreen() {
   const [sortMenuVisible, setSortMenuVisible] = useState(false);
   const [sortBy, setSortBy] = useState<'dueDate' | 'priority' | 'created'>('dueDate');
 
+  const router = useRouter();
+  const { boardId, boardName } = useLocalSearchParams<{ boardId?: string; boardName?: string }>();
+
   const {
     data: tasks,
     isLoading,
+    isError,
     refetch
   } = useAllTasks({
     space: currentSpace,
     priority: filterPriority
   });
 
-  // Convert tasks to CalendarEvent format for TaskCard
-  const calendarTasks: CalendarEvent[] = (tasks || []).map((task) => ({
-    id: task.id,
-    title: task.title,
-    description: task.description,
-    dueDate: task.dueDate,
-    priority: task.priority,
-    completed: task.completed,
-    type: 'task' as const,
-    space: currentSpace
-  }));
-
-  // Sort tasks
-  const sortedTasks = [...calendarTasks].sort((a, b) => {
-    if (sortBy === 'dueDate') {
-      if (!a.dueDate) return 1;
-      if (!b.dueDate) return -1;
-      return new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime();
-    }
+  const compareTasks = (a: Task, b: Task) => {
+    if (sortBy === 'dueDate') return timeOf(a.dueDate) - timeOf(b.dueDate) || 0;
     if (sortBy === 'priority') {
-      const priorityOrder = { urgent: 0, high: 1, medium: 2, low: 3 };
-      const aPriority = a.priority ? priorityOrder[a.priority] : 999;
-      const bPriority = b.priority ? priorityOrder[b.priority] : 999;
-      return aPriority - bPriority;
+      return (PRIORITY_ORDER[a.priority ?? ''] ?? 9) - (PRIORITY_ORDER[b.priority ?? ''] ?? 9);
     }
-    return 0;
-  });
+    return timeOf(b.createdAt) - timeOf(a.createdAt);
+  };
+
+  const sortedTasks: CalendarEvent[] = (tasks ?? [])
+    .filter((task) => !boardId || task.boardId === boardId)
+    .sort(compareTasks)
+    .map((task) => ({ ...task, type: 'task' as const, space: currentSpace }));
 
   const handlePriorityFilter = (priority: typeof filterPriority) => {
     Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -73,7 +76,7 @@ export default function TasksScreen() {
             variant="headlineMedium"
             style={[styles.title, { color: theme.colors.onBackground }]}
           >
-            All Tasks
+            Open Tasks
           </Text>
           <Menu
             visible={sortMenuVisible}
@@ -100,6 +103,16 @@ export default function TasksScreen() {
             showsHorizontalScrollIndicator={false}
             contentContainerStyle={styles.filterChips}
           >
+            {boardId && (
+              <Chip
+                selected
+                icon="view-dashboard"
+                onClose={() => router.setParams({ boardId: undefined, boardName: undefined })}
+                style={styles.filterChip}
+              >
+                {boardName || 'Board'}
+              </Chip>
+            )}
             <Chip
               selected={filterPriority === 'urgent'}
               onPress={() => handlePriorityFilter('urgent')}
@@ -148,18 +161,31 @@ export default function TasksScreen() {
       </View>
 
       {/* Tasks List */}
-      {!sortedTasks || sortedTasks.length === 0 ? (
+      {sortedTasks.length === 0 ? (
         <View style={styles.emptyState}>
           <Text variant="bodyLarge" style={{ color: theme.colors.onSurfaceVariant }}>
             {isLoading
               ? 'Loading tasks...'
-              : filterPriority
-                ? 'No tasks with this priority'
-                : 'No tasks yet'}
+              : isError
+                ? 'Could not load your tasks'
+                : filterPriority || boardId
+                  ? 'No open tasks match this filter'
+                  : 'No open tasks'}
           </Text>
-          <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}>
-            {filterPriority ? 'Try changing the filter' : 'Create tasks from the Agenda tab'}
-          </Text>
+          {isError ? (
+            <Button mode="outlined" onPress={() => refetch()} style={styles.retry}>
+              Try again
+            </Button>
+          ) : (
+            <Text
+              variant="bodyMedium"
+              style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}
+            >
+              {filterPriority || boardId
+                ? 'Try changing the filter'
+                : 'Create tasks from the Agenda tab'}
+            </Text>
+          )}
         </View>
       ) : (
         <ScrollView
@@ -226,5 +252,8 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     paddingHorizontal: 32
+  },
+  retry: {
+    marginTop: 12
   }
 });

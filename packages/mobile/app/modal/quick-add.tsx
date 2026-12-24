@@ -9,7 +9,8 @@ import {
   useTheme,
   IconButton,
   Chip,
-  SegmentedButtons
+  SegmentedButtons,
+  HelperText
 } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { DatePickerModal } from 'react-native-paper-dates';
@@ -33,32 +34,23 @@ export default function QuickAddModal() {
 
   const [title, setTitle] = useState('');
   const [description, setDescription] = useState('');
+  const [link, setLink] = useState('');
   const [priority, setPriority] = useState<'low' | 'medium' | 'high' | 'urgent'>('medium');
   const [dueDate, setDueDate] = useState<Date | undefined>(undefined);
   const [showDatePicker, setShowDatePicker] = useState(false);
   const [selectedSpace, setSelectedSpace] = useState<Space>(currentSpace);
 
-  // Handle shared content from Android share intent
   useEffect(() => {
-    if (params.sharedText || params.sharedTitle || params.sharedUrl) {
-      // Use shared title as task title, or first line of shared text
-      if (params.sharedTitle) {
-        setTitle(params.sharedTitle);
-      } else if (params.sharedText) {
-        const firstLine = params.sharedText.split('\n')[0];
-        setTitle(firstLine.substring(0, 100)); // Limit title length
-      }
+    const { sharedText = '', sharedTitle = '', sharedUrl = '' } = params;
+    if (!sharedText && !sharedTitle && !sharedUrl) return;
 
-      // Build description from shared content
-      let desc = '';
-      if (params.sharedText) {
-        desc = params.sharedText;
-      }
-      if (params.sharedUrl && params.sharedUrl !== params.sharedText) {
-        desc += desc ? `\n\n${params.sharedUrl}` : params.sharedUrl;
-      }
-      setDescription(desc);
-    }
+    const url = sharedUrl || (sharedText.match(/https?:\/\/\S+/)?.[0] ?? '');
+    const text = sharedText.replace(url, '').trim();
+    const firstLine = text.split('\n')[0];
+
+    setTitle((sharedTitle || firstLine || url).slice(0, 500));
+    setDescription(text === sharedTitle || text === firstLine ? '' : text);
+    setLink(url);
   }, [params.sharedText, params.sharedTitle, params.sharedUrl]);
 
   const handleCreate = async () => {
@@ -71,6 +63,7 @@ export default function QuickAddModal() {
       await createTask.mutateAsync({
         title: title.trim(),
         description: description.trim() || undefined,
+        link: link.trim() || undefined,
         priority,
         dueDate: dueDate?.toISOString(),
         space: selectedSpace
@@ -136,6 +129,18 @@ export default function QuickAddModal() {
                 numberOfLines={3}
                 style={styles.input}
                 placeholder="Add more details..."
+              />
+
+              {/* Link */}
+              <TextInput
+                mode="outlined"
+                label="Link"
+                value={link}
+                onChangeText={setLink}
+                style={styles.input}
+                placeholder="https://example.com"
+                autoCapitalize="none"
+                keyboardType="url"
               />
 
               {/* Priority */}
@@ -223,6 +228,12 @@ export default function QuickAddModal() {
                   ]}
                 />
               </View>
+
+              {createTask.isError && (
+                <HelperText type="error" visible>
+                  Not saved: {createTask.error.message}. Your text is still here, try again.
+                </HelperText>
+              )}
 
               {/* Create Button */}
               <Button

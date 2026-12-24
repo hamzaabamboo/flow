@@ -3,7 +3,17 @@ import { eq, and, inArray } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import { inboxItems, tasks } from '../../../drizzle/schema';
 import { wsManager } from '../websocket';
-import { successResponse } from '../utils/errors';
+import {
+  announceCapturedTask,
+  captureTaskValues,
+  decodeCaptureDetails,
+  encodeCaptureDetails,
+  splitCaptureText
+} from '../utils/capture';
+import { errorResponse, successResponse } from '../utils/errors';
+import { verifyColumnOwnership } from '../utils/ownership';
+
+const spaceSchema = t.Union([t.Literal('work'), t.Literal('personal')]);
 
 export const inboxRoutes = new Elysia({ prefix: '/inbox' })
   .use(withAuth())
@@ -16,27 +26,39 @@ export const inboxRoutes = new Elysia({ prefix: '/inbox' })
         .where(
           and(
             eq(inboxItems.userId, user.id),
-            eq(inboxItems.space, query.space as 'work' | 'personal'),
+            eq(inboxItems.space, query.space),
             eq(inboxItems.processed, false)
           )
         )
         .orderBy(inboxItems.createdAt);
-      return items;
+
+      return items.map((item) => {
+        const details = decodeCaptureDetails(item);
+        return {
+          ...item,
+          description: details.description ?? null,
+          priority: details.priority ?? null,
+          deadline: details.deadline ?? null,
+          labels: details.labels ?? [],
+          link: details.link ?? null
+        };
+      });
     },
     {
-      query: t.Object({ space: t.String() })
+      query: t.Object({ space: spaceSchema })
     }
   )
   .post(
     '/',
     async ({ body, db, user }) => {
+      const { title, ...details } = splitCaptureText(body.content);
       const [newItem] = await db
         .insert(inboxItems)
         .values({
           userId: user.id,
-          space: body.space as 'work' | 'personal',
-          title: body.content,
-          description: body.content
+          space: body.space,
+          title,
+          description: encodeCaptureDetails(details)
         })
         .returning();
 
@@ -50,45 +72,56 @@ export const inboxRoutes = new Elysia({ prefix: '/inbox' })
     },
     {
       body: t.Object({
-        content: t.String(),
-        space: t.String()
+        content: t.String({ minLength: 1 }),
+        space: spaceSchema
       })
     }
   )
   // Convert inbox item to task
   .post(
     '/convert',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
       const { itemId, columnId } = body;
 
-      // Use transaction for atomic conversion
+      if (!(await verifyColumnOwnership(db, columnId, user.id))) {
+        set.status = 404;
+        return errorResponse('Column not found');
+      }
+
       const result = await db.transaction(async (tx) => {
-        // Get inbox item
         const [item] = await tx
-          .select()
-          .from(inboxItems)
-          .where(and(eq(inboxItems.id, itemId), eq(inboxItems.userId, user.id)));
+          .update(inboxItems)
+          .set({ processed: true, updatedAt: new Date() })
+          .where(
+            and(
+              eq(inboxItems.id, itemId),
+              eq(inboxItems.userId, user.id),
+              eq(inboxItems.processed, false)
+            )
+          )
+          .returning();
 
-        if (!item) {
-          throw new Error('Inbox item not found');
-        }
+        if (!item) return null;
 
-        // Create task
         const [task] = await tx
           .insert(tasks)
           .values({
+            ...captureTaskValues(decodeCaptureDetails(item)),
             columnId,
             title: item.title,
-            description: item.description || null,
             userId: user.id
           })
           .returning();
 
-        // Mark inbox item as processed
-        await tx.update(inboxItems).set({ processed: true }).where(eq(inboxItems.id, itemId));
-
         return { task, space: item.space };
       });
+
+      if (!result) {
+        set.status = 404;
+        return errorResponse('Inbox item not found');
+      }
+
+      await announceCapturedTask(db, result.task);
 
       // Broadcast inbox update
       wsManager.broadcastToUser(user.id, {

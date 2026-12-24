@@ -10,13 +10,27 @@ import {
   Icon,
   LaunchProps
 } from '@raycast/api';
-import { format } from 'date-fns';
 import { api } from './lib/api';
+import { captureColumn, sortedColumns } from './utils/destination';
 import { getPreferences } from './utils/preferences';
-import type { Board } from './lib/types';
+import type { Board, Space } from './lib/types';
 
 interface QuickAddArguments {
   title?: string;
+}
+
+const TIME_PATTERN = /^([01]?\d|2[0-3]):([0-5]\d)$/;
+
+function resolveDueDate(dueDate: Date | null, dueTime: string): string | undefined {
+  const time = dueTime.trim();
+  const match = TIME_PATTERN.exec(time);
+  if (time && !match) throw new Error('Due time must look like 14:30');
+  if (!dueDate && !match) return undefined;
+
+  const due = new Date(dueDate ?? Date.now());
+  if (match) due.setHours(Number(match[1]), Number(match[2]), 0, 0);
+  else if (Form.DatePicker.isFullDay(dueDate)) due.setHours(9, 0, 0, 0);
+  return due.toISOString();
 }
 
 function QuickAddTask(props: LaunchProps<{ arguments: QuickAddArguments }>) {
@@ -26,63 +40,62 @@ function QuickAddTask(props: LaunchProps<{ arguments: QuickAddArguments }>) {
   const [dueDate, setDueDate] = useState<Date | null>(null);
   const [dueTime, setDueTime] = useState('');
   const [priority, setPriority] = useState<string>('medium');
-  const [space, setSpace] = useState<'work' | 'personal'>('work');
+  const prefs = getPreferences();
+  const [space, setSpace] = useState<Space>(prefs.defaultSpace ?? 'work');
   const [boards, setBoards] = useState<Board[]>([]);
   const [selectedBoardId, setSelectedBoardId] = useState<string>('');
   const [selectedColumnId, setSelectedColumnId] = useState<string>('');
   const [isLoading, setIsLoading] = useState(false);
 
-  const prefs = getPreferences();
+  const selectBoard = (board?: Board) => {
+    setSelectedBoardId(board?.id ?? '');
+    setSelectedColumnId(captureColumn(board)?.id ?? '');
+  };
 
-  // Fetch boards when space changes
   useEffect(() => {
+    let isCurrent = true;
+    setBoards([]);
+    selectBoard(undefined);
+
     const fetchBoards = async () => {
       try {
         const boardsData = await api.getBoards(space);
+        if (!isCurrent) return;
         setBoards(boardsData);
-        if (boardsData.length > 0) {
-          setSelectedBoardId(boardsData[0].id);
-          if (boardsData[0].columns.length > 0) {
-            setSelectedColumnId(boardsData[0].columns[0].id);
-          }
-        }
+        selectBoard(boardsData[0]);
       } catch (error) {
         console.error('Failed to fetch boards:', error);
       }
     };
     fetchBoards();
+
+    return () => {
+      isCurrent = false;
+    };
   }, [space]);
 
-  const handleSubmit = async () => {
+  const createTask = async () => {
     if (!title.trim()) {
       await showToast({
         style: Toast.Style.Failure,
         title: 'Title Required',
         message: 'Please enter a task title'
       });
-      return;
+      return false;
     }
 
     setIsLoading(true);
 
     try {
-      // Combine date and time if both provided
-      let combinedDateTime: string | undefined;
-      if (dueDate) {
-        const dateStr = format(dueDate, 'yyyy-MM-dd');
-        if (dueTime) {
-          combinedDateTime = `${dateStr}T${dueTime}:00`;
-        } else {
-          combinedDateTime = `${dateStr}T09:00:00`;
-        }
-      }
+      const columnId = selectedColumnId || captureColumn((await api.getBoards(space))[0])?.id;
+      if (!columnId) throw new Error(`No board in your ${space} space`);
 
       const task = await api.createTask({
         title: title.trim(),
         description: description.trim() || undefined,
-        dueDate: combinedDateTime,
+        dueDate: resolveDueDate(dueDate, dueTime),
         priority: priority === 'none' ? undefined : priority,
-        columnId: selectedColumnId || undefined
+        columnId
       });
 
       await showToast({
@@ -90,72 +103,31 @@ function QuickAddTask(props: LaunchProps<{ arguments: QuickAddArguments }>) {
         title: 'Task Created',
         message: `"${task.title}" added`
       });
-
-      await popToRoot();
+      return true;
     } catch (error) {
       await showToast({
         style: Toast.Style.Failure,
         title: 'Error',
         message: error instanceof Error ? error.message : 'Failed to create task'
       });
+      return false;
     } finally {
       setIsLoading(false);
     }
   };
 
+  const handleSubmit = async () => {
+    if (await createTask()) await popToRoot();
+  };
+
   const handleCreateAndAddAnother = async () => {
-    if (!title.trim()) {
-      await showToast({
-        style: Toast.Style.Failure,
-        title: 'Title Required',
-        message: 'Please enter a task title'
-      });
-      return;
-    }
+    if (!(await createTask())) return;
 
-    setIsLoading(true);
-
-    try {
-      let combinedDateTime: string | undefined;
-      if (dueDate) {
-        const dateStr = format(dueDate, 'yyyy-MM-dd');
-        if (dueTime) {
-          combinedDateTime = `${dateStr}T${dueTime}:00`;
-        } else {
-          combinedDateTime = `${dateStr}T09:00:00`;
-        }
-      }
-
-      const task = await api.createTask({
-        title: title.trim(),
-        description: description.trim() || undefined,
-        dueDate: combinedDateTime,
-        priority: priority === 'none' ? undefined : priority,
-        columnId: selectedColumnId || undefined
-      });
-
-      await showToast({
-        style: Toast.Style.Success,
-        title: 'Task Created',
-        message: `"${task.title}" added`
-      });
-
-      // Reset form
-      setTitle('');
-      setDescription('');
-      setDueDate(null);
-      setDueTime('');
-      setPriority('medium');
-      // Keep board/column selection
-    } catch (error) {
-      await showToast({
-        style: Toast.Style.Failure,
-        title: 'Error',
-        message: error instanceof Error ? error.message : 'Failed to create task'
-      });
-    } finally {
-      setIsLoading(false);
-    }
+    setTitle('');
+    setDescription('');
+    setDueDate(null);
+    setDueTime('');
+    setPriority('medium');
   };
 
   return (
@@ -185,7 +157,6 @@ function QuickAddTask(props: LaunchProps<{ arguments: QuickAddArguments }>) {
         placeholder="Enter task title"
         value={title}
         onChange={setTitle}
-        
       />
 
       <Form.TextArea
@@ -202,7 +173,7 @@ function QuickAddTask(props: LaunchProps<{ arguments: QuickAddArguments }>) {
         id="space"
         title="Space"
         value={space}
-        onChange={(newSpace) => setSpace(newSpace as 'work' | 'personal')}
+        onChange={(newSpace) => setSpace(newSpace as Space)}
       >
         <Form.Dropdown.Item value="work" title="💼 Work" />
         <Form.Dropdown.Item value="personal" title="🏠 Personal" />
@@ -214,31 +185,23 @@ function QuickAddTask(props: LaunchProps<{ arguments: QuickAddArguments }>) {
             id="board"
             title="Board"
             value={selectedBoardId}
-            onChange={(newBoardId) => {
-              setSelectedBoardId(newBoardId);
-              const board = boards.find((b) => b.id === newBoardId);
-              if (board && board.columns.length > 0) {
-                setSelectedColumnId(board.columns[0].id);
-              }
-            }}
+            onChange={(newBoardId) => selectBoard(boards.find((b) => b.id === newBoardId))}
           >
             {boards.map((board) => (
               <Form.Dropdown.Item key={board.id} value={board.id} title={board.name} />
             ))}
           </Form.Dropdown>
 
-          {selectedBoardId && boards.find((b) => b.id === selectedBoardId)?.columns && (
+          {selectedColumnId && (
             <Form.Dropdown
               id="column"
               title="Column"
               value={selectedColumnId}
               onChange={setSelectedColumnId}
             >
-              {boards
-                .find((b) => b.id === selectedBoardId)
-                ?.columns.map((column) => (
-                  <Form.Dropdown.Item key={column.id} value={column.id} title={column.name} />
-                ))}
+              {sortedColumns(boards.find((b) => b.id === selectedBoardId)).map((column) => (
+                <Form.Dropdown.Item key={column.id} value={column.id} title={column.name} />
+              ))}
             </Form.Dropdown>
           )}
         </>
@@ -254,7 +217,7 @@ function QuickAddTask(props: LaunchProps<{ arguments: QuickAddArguments }>) {
         placeholder="HH:MM (e.g., 14:30)"
         value={dueTime}
         onChange={setDueTime}
-        info="24-hour format (e.g., 09:00, 14:30)"
+        info="24-hour format (e.g., 09:00, 14:30). Overrides the time in Due Date, or means today."
       />
 
       <Form.Dropdown id="priority" title="Priority" value={priority} onChange={setPriority}>

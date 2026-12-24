@@ -2,6 +2,8 @@ import { Elysia, t } from 'elysia';
 import { eq } from 'drizzle-orm';
 import { users } from '../../../drizzle/schema';
 import { withAuth } from '../auth/withAuth';
+import { exportUserData } from '../services/data-export';
+import { errorResponse } from '../utils/errors';
 
 // User preferences/settings
 export const settingsRoutes = new Elysia({ prefix: '/settings' })
@@ -184,39 +186,18 @@ export const settingsRoutes = new Elysia({ prefix: '/settings' })
   )
 
   // Export user data
-  .get('/export', ({ db: _db, user }) => {
-    // Gather all user data for export
-    // This would fetch from multiple tables
-    return {
-      exportDate: new Date().toISOString(),
-      user: {
-        id: user.id,
-        email: user.email
-      },
-      data: {
-        boards: [],
-        tasks: [],
-        inboxItems: [],
-        reminders: []
-      }
-    };
-  })
+  .get('/export', async ({ db, user }) => ({
+    exportDate: new Date().toISOString(),
+    user: { id: user.id, email: user.email },
+    data: await exportUserData(db, user.id)
+  }))
 
   // Import user data
   .post(
     '/import',
-    ({ body: _body, db: _db, user: _user }) => {
-      // Import user data from backup
-      // This would validate and insert into multiple tables
-      return {
-        success: true,
-        imported: {
-          boards: 0,
-          tasks: 0,
-          inboxItems: 0,
-          reminders: 0
-        }
-      };
+    ({ set }) => {
+      set.status = 501;
+      return errorResponse('Import is not available yet');
     },
     {
       body: t.Object({

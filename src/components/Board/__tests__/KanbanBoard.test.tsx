@@ -7,7 +7,6 @@ import { SpaceContext } from '../../../contexts/SpaceContext';
 import { DialogProvider } from '../../../utils/useDialogs';
 import type { BoardWithColumns, Task } from '../../../shared/types';
 import { mockApi, getMockRoute, getMockFn } from '../../../test/mocks/api';
-import type { DragOverEvent, DragEndEvent } from '@dnd-kit/core';
 
 // Correctly mock using dynamic import to avoid hoisting issues
 vi.mock('../../../api/client', async () => {
@@ -16,6 +15,8 @@ vi.mock('../../../api/client', async () => {
     api: mocks.mockApi
   };
 });
+
+vi.mock('vike/client/router', () => ({ navigate: vi.fn() }));
 
 const mockSpaceContext = {
   currentSpace: 'work' as const,
@@ -50,8 +51,9 @@ const renderWithProviders = (ui: React.ReactElement) => {
 // Interface for captured DndProps to avoid 'any'
 interface DndProps {
   children: React.ReactNode;
-  onDragOver?: (event: unknown) => void;
-  onDragEnd?: (event: unknown) => void;
+  onDragStart: (event: unknown) => void;
+  onDragOver: (event: unknown) => void;
+  onDragEnd: (event: unknown) => void;
 }
 
 // Mock DndContext to capture props
@@ -66,8 +68,7 @@ vi.mock('@dnd-kit/core', async () => {
     // Mock sensors to avoid initialization issues
     useSensor: vi.fn(),
     useSensors: vi.fn(),
-    PointerSensor: vi.fn(),
-    TouchSensor: vi.fn()
+    PointerSensor: vi.fn()
   };
 });
 
@@ -126,8 +127,9 @@ describe('KanbanBoard', () => {
 
   it('should render board columns and tasks', () => {
     renderWithProviders(<KanbanBoard board={mockBoard} tasks={mockTasks} />);
-    expect(screen.getByText('To Do (1)')).toBeInTheDocument();
-    expect(screen.getByText('Task 1')).toBeInTheDocument();
+    const column = within(screen.getByRole('region', { name: 'To Do' }));
+    expect(column.getByText('1')).toBeInTheDocument();
+    expect(column.getByText('Task 1')).toBeInTheDocument();
   });
 
   it('should handle column editing (rename)', async () => {
@@ -199,11 +201,10 @@ describe('KanbanBoard', () => {
     expect(mockDelete).toHaveBeenCalled();
   });
 
-  it('should handle task deletion', async () => {
+  it('should ask before deleting a task', async () => {
     const user = userEvent.setup();
-    const tasksRoute = getMockRoute(mockApi.api.tasks);
     const mockDelete = vi.fn().mockResolvedValue({ data: { success: true }, error: null });
-    getMockFn(tasksRoute).mockReturnValue({
+    getMockFn(getMockRoute(mockApi.api.tasks)).mockReturnValue({
       delete: mockDelete,
       patch: vi.fn(),
       get: vi.fn(),
@@ -213,66 +214,170 @@ describe('KanbanBoard', () => {
     renderWithProviders(<KanbanBoard board={mockBoard} tasks={mockTasks} />);
 
     await user.click(screen.getByLabelText(/Task actions/i));
-    const deleteBtn = await screen.findByRole('menuitem', { name: /Delete/i });
-    await user.click(deleteBtn);
+    await user.click(await screen.findByRole('menuitem', { name: /Delete/i }));
+    expect(mockDelete).not.toHaveBeenCalled();
 
-    expect(mockDelete).toHaveBeenCalled();
+    await user.click(await screen.findByRole('button', { name: 'Delete' }));
+    await waitFor(() => expect(mockDelete).toHaveBeenCalled());
   });
 
-  it('should handle dragging a task over another column (move)', async () => {
-    const tasksRoute = getMockRoute(mockApi.api.tasks);
+  describe('dragging', () => {
+    const column = (id: string, name: string) => ({ ...mockBoard.columns[0], id, name });
+    const board: BoardWithColumns = {
+      ...mockBoard,
+      columnOrder: ['todo', 'done'],
+      columns: [column('todo', 'To Do'), column('done', 'Done')]
+    };
+    const task = (id: string, columnId: string): Task => ({
+      ...mockTasks[0],
+      id,
+      title: id,
+      columnId
+    });
+    const tasks = [task('a', 'todo'), task('b', 'todo'), task('x', 'done')];
+
+    const dnd = () => (globalThis as unknown as { lastDndProps: DndProps }).lastDndProps;
+    const drag = async (activeId: string, overIds: string[]) => {
+      const active = { id: activeId };
+      await act(async () => dnd().onDragStart({ active }));
+      for (const id of overIds) {
+        // oxlint-disable-next-line no-await-in-loop
+        await act(async () => dnd().onDragOver({ active, over: { id } }));
+      }
+      await act(async () => dnd().onDragEnd({ active, over: { id: overIds.at(-1) } }));
+    };
+
+    const reorderRoute = (route: unknown) =>
+      getMockFn((getMockRoute(route) as unknown as { reorder: { post: Mock } }).reorder.post);
+    const reorderTasks = () => reorderRoute(mockApi.api.tasks);
+    const reorderColumns = () => reorderRoute(mockApi.api.columns);
+
+    beforeEach(() => {
+      reorderTasks().mockResolvedValue({ data: {}, error: null });
+      reorderColumns().mockResolvedValue({ data: {}, error: null });
+      renderWithProviders(<KanbanBoard board={board} tasks={tasks} />);
+    });
+
+    it('should save one move when a card is dropped, not while it passes over cards', async () => {
+      await drag('a', ['b', 'done', 'x']);
+
+      expect(reorderTasks()).toHaveBeenCalledExactlyOnceWith({
+        columnId: 'done',
+        taskIds: ['a', 'x']
+      });
+    });
+
+    it('should reorder a card within its column', async () => {
+      await drag('a', ['b']);
+
+      expect(reorderTasks()).toHaveBeenCalledExactlyOnceWith({
+        columnId: 'todo',
+        taskIds: ['b', 'a']
+      });
+    });
+
+    it('should save nothing when a card is put back', async () => {
+      await drag('a', ['done', 'a']);
+
+      expect(reorderTasks()).not.toHaveBeenCalled();
+    });
+
+    it('should reorder columns', async () => {
+      await drag('todo', ['done']);
+
+      expect(reorderColumns()).toHaveBeenCalledExactlyOnceWith({
+        boardId: 'board-1',
+        columnOrder: ['done', 'todo']
+      });
+      expect(reorderTasks()).not.toHaveBeenCalled();
+    });
+
+    it('should move a card to another column from its menu', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const card = within(screen.getByRole('group', { name: 'a' }));
+      await user.click(card.getByLabelText('Task actions'));
+      await user.click(await screen.findByRole('menuitem', { name: 'Move to Done' }));
+
+      expect(reorderTasks()).toHaveBeenCalledExactlyOnceWith({
+        columnId: 'done',
+        taskIds: ['x', 'a']
+      });
+    });
+
+    it('should move a column one place from its menu', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const column = within(screen.getByRole('region', { name: 'To Do' }));
+      await user.click(column.getByLabelText('Column options'));
+      expect(screen.queryByRole('menuitem', { name: 'Move Column Left' })).not.toBeInTheDocument();
+      await user.click(await screen.findByRole('menuitem', { name: 'Move Column Right' }));
+
+      expect(reorderColumns()).toHaveBeenCalledExactlyOnceWith({
+        boardId: 'board-1',
+        columnOrder: ['done', 'todo']
+      });
+    });
+
+    it('should show one column per tab on the phone, starting with the open work', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      const isShown = (name: string) =>
+        screen.getByRole('region', { name }).getAttribute('data-selected');
+
+      expect(screen.getAllByRole('tab').map((tab) => tab.textContent)).toEqual(['To Do2', 'Done1']);
+      expect([isShown('To Do'), isShown('Done')]).toEqual(['true', 'false']);
+
+      await user.click(screen.getByRole('tab', { name: /Done/ }));
+      expect([isShown('To Do'), isShown('Done')]).toEqual(['false', 'true']);
+      window.history.replaceState({}, '', '/');
+    });
+
+    it('should open a card with Enter and step through cards with the arrows', async () => {
+      const user = userEvent.setup({ pointerEventsCheck: 0 });
+      screen.getByRole('group', { name: 'a' }).focus();
+      await user.keyboard('{ArrowDown}');
+      expect(screen.getByRole('group', { name: 'b' })).toHaveFocus();
+
+      await user.keyboard('{Enter}');
+      expect(await screen.findByDisplayValue('b')).toBeInTheDocument();
+    });
+  });
+
+  it('should show a column that is missing from the saved order', () => {
+    const columns = [...mockBoard.columns, { ...mockBoard.columns[0], id: 'lost', name: 'Lost' }];
+    renderWithProviders(<KanbanBoard board={{ ...mockBoard, columns }} tasks={[]} />);
+    const lost = within(screen.getByRole('region', { name: 'Lost' }));
+    expect(lost.getByText('No tasks')).toBeInTheDocument();
+  });
+
+  it('should send every edited field, including cleared ones', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
     const mockPatch = vi.fn().mockResolvedValue({ data: {}, error: null });
-    getMockFn(tasksRoute).mockReturnValue({
+    getMockFn(getMockRoute(mockApi.api.tasks)).mockReturnValue({
       patch: mockPatch,
       delete: vi.fn(),
       get: vi.fn(),
       post: vi.fn()
     });
+    const task: Task = {
+      ...mockTasks[0],
+      dueDate: '2026-12-31T03:00:00.000Z',
+      link: 'https://a.example',
+      recurringPattern: 'weekly',
+      subtasks: [{ id: 's1', taskId: 'task-1', title: 'Pack', completed: true, order: 0 }]
+    };
 
-    renderWithProviders(<KanbanBoard board={mockBoard} tasks={mockTasks} />);
+    renderWithProviders(<KanbanBoard board={mockBoard} tasks={[task]} />);
+    await user.click(screen.getByText('Task 1'));
+    await user.click(await screen.findByLabelText('Clear due date'));
+    await user.clear(screen.getByDisplayValue('https://a.example'));
+    await user.click(screen.getByRole('button', { name: /Update Task/i }));
 
-    const dndProps = (globalThis as unknown as { lastDndProps: DndProps }).lastDndProps;
-
-    await waitFor(() => expect(dndProps.onDragOver).toBeDefined());
-
-    if (dndProps.onDragOver) {
-      await act(async () => {
-        dndProps.onDragOver!({
-          active: { id: 'task-1', data: { current: { type: 'task' } } },
-          over: { id: 'col-2', data: { current: { type: 'column' } } }
-        } as unknown as DragOverEvent);
-      });
-    }
-
-    expect(mockPatch).toHaveBeenCalledWith(expect.objectContaining({ columnId: 'col-2' }));
-  });
-
-  it('should handle dragging a task over another task in same column (reorder)', async () => {
-    const tasksRoute = getMockRoute(mockApi.api.tasks);
-    const reorderPost = getMockFn(
-      (tasksRoute as unknown as { reorder: { post: Mock } }).reorder.post
-    );
-    reorderPost.mockResolvedValue({ data: {}, error: null });
-
-    const manyTasks = [...mockTasks, { ...mockTasks[0], id: 'task-2', title: 'Task 2' }];
-
-    renderWithProviders(<KanbanBoard board={mockBoard} tasks={manyTasks} />);
-
-    const dndProps = (globalThis as unknown as { lastDndProps: DndProps }).lastDndProps;
-
-    if (dndProps.onDragEnd) {
-      await act(async () => {
-        dndProps.onDragEnd!({
-          active: { id: 'task-1', data: { current: { type: 'task' } } },
-          over: { id: 'task-2', data: { current: { type: 'task' } } }
-        } as unknown as DragEndEvent);
-      });
-    }
-
-    expect(reorderPost).toHaveBeenCalledWith(
+    expect(mockPatch).toHaveBeenCalledWith(
       expect.objectContaining({
+        dueDate: null,
+        link: null,
         columnId: 'col-1',
-        taskIds: ['task-2', 'task-1'] // Swapped
+        recurringPattern: 'weekly',
+        subtasks: [{ id: 's1', title: 'Pack', completed: true }]
       })
     );
   });
@@ -280,6 +385,12 @@ describe('KanbanBoard', () => {
   it('should handle task duplication', async () => {
     const user = userEvent.setup();
     const tasksRoute = getMockRoute(mockApi.api.tasks);
+    getMockFn(tasksRoute).mockReturnValue({
+      get: vi.fn().mockResolvedValue({ data: mockTasks[0], error: null }),
+      patch: vi.fn(),
+      delete: vi.fn(),
+      post: vi.fn()
+    });
     tasksRoute.post.mockResolvedValue({ data: { id: 'new-t' }, error: null });
 
     renderWithProviders(<KanbanBoard board={mockBoard} tasks={mockTasks} />);
@@ -289,10 +400,12 @@ describe('KanbanBoard', () => {
     const duplicateBtn = await screen.findByRole('menuitem', { name: /Duplicate/i });
     await user.click(duplicateBtn);
 
-    expect(tasksRoute.post).toHaveBeenCalledWith(
-      expect.objectContaining({
-        title: 'Task 1 (Copy)'
-      })
+    await waitFor(() =>
+      expect(tasksRoute.post).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: 'Task 1 (Copy)'
+        })
+      )
     );
   });
 });

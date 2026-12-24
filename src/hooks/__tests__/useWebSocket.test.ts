@@ -1,362 +1,203 @@
-import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
-import { renderHook, act } from '@testing-library/react';
+import { describe, it, expect, beforeEach, vi, afterEach, type MockInstance } from 'vitest';
+import { renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
-import { useWebSocket } from '../useWebSocket';
+import { setGlobalToast, useWebSocket } from '../useWebSocket';
 
-// Mock WebSocket constants
-const WS_CONNECTING = 0;
-const WS_OPEN = 1;
-const WS_CLOSING = 2;
-const WS_CLOSED = 3;
+const auth = vi.hoisted(() => ({ isAuthenticated: true }));
+vi.mock('../../contexts/AuthContext', () => ({ useAuth: () => auth }));
 
-// Mock WebSocket
-class MockWebSocket {
-  url: string;
-  readyState: number;
+class FakeSocket {
+  static CONNECTING = 0;
+  static OPEN = 1;
+  static CLOSED = 3;
+  static all: FakeSocket[] = [];
+
+  readyState = FakeSocket.CONNECTING;
   onopen: (() => void) | null = null;
-  onmessage: ((event: MessageEvent) => void) | null = null;
-  onerror: ((error: Event) => void) | null = null;
-  onclose: ((event: { code: number }) => void) | null = null;
+  onmessage: ((event: { data: string }) => void) | null = null;
+  onclose: (() => void) | null = null;
+  close = vi.fn();
 
-  static CONNECTING = WS_CONNECTING;
-  static OPEN = WS_OPEN;
-  static CLOSING = WS_CLOSING;
-  static CLOSED = WS_CLOSED;
-
-  constructor(url: string) {
-    this.url = url;
-    this.readyState = WS_CONNECTING;
-
-    // Simulate connection
-    setTimeout(() => {
-      this.readyState = WS_OPEN;
-      if (this.onopen) this.onopen();
-    }, 10);
+  constructor(public url: string) {
+    FakeSocket.all.push(this);
   }
 
-  send(_data: string) {
-    if (this.readyState !== WS_OPEN) {
-      throw new Error('WebSocket is not open');
-    }
+  open() {
+    this.readyState = FakeSocket.OPEN;
+    this.onopen?.();
   }
 
-  close(code?: number) {
-    this.readyState = WS_CLOSED;
-    if (this.onclose) this.onclose({ code: code || 1000 });
+  receive(message: unknown) {
+    this.onmessage?.({ data: typeof message === 'string' ? message : JSON.stringify(message) });
+  }
+
+  drop() {
+    this.readyState = FakeSocket.CLOSED;
+    this.onclose?.();
   }
 }
 
-// Track WebSocket instances
-const wsInstances: MockWebSocket[] = [];
-
-// @ts-expect-error Mocking global WebSocket
-global.WebSocket = class extends MockWebSocket {
-  constructor(url: string) {
-    super(url);
-    wsInstances.push(this);
-  }
-};
-// Ensure constants are on the class
-Object.assign(global.WebSocket, {
-  CONNECTING: WS_CONNECTING,
-  OPEN: WS_OPEN,
-  CLOSING: WS_CLOSING,
-  CLOSED: WS_CLOSED
-});
-
 describe('useWebSocket', () => {
   let queryClient: QueryClient;
-  const originalLocation = global.window.location;
-
-  beforeEach(() => {
-    vi.clearAllMocks();
-    wsInstances.length = 0; // Clear instances
-    queryClient = new QueryClient({
-      defaultOptions: { queries: { retry: false }, mutations: { retry: false } }
-    });
-
-    // Mock location
-    Object.defineProperty(window, 'location', {
-      value: {
-        ...originalLocation,
-        protocol: 'http:',
-        host: 'localhost:3000'
-      },
-      writable: true,
-      configurable: true
-    });
-  });
-
-  afterEach(() => {
-    Object.defineProperty(window, 'location', {
-      value: originalLocation,
-      writable: true,
-      configurable: true
-    });
-  });
+  let invalidate: MockInstance<QueryClient['invalidateQueries']>;
 
   const wrapper = ({ children }: { children: React.ReactNode }) =>
     React.createElement(QueryClientProvider, { client: queryClient }, children);
 
-  it('should establish WebSocket connection on mount', async () => {
-    const { result } = renderHook(() => useWebSocket(), { wrapper });
+  const connect = () => {
+    const hook = renderHook(() => useWebSocket(), { wrapper });
+    FakeSocket.all[0]?.open();
+    return hook;
+  };
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+  const refreshedKeys = () => {
+    vi.advanceTimersByTime(200);
+    return invalidate.mock.calls.map(([filters]) => filters?.queryKey?.[0]);
+  };
 
-    expect(result.current.sendMessage).toBeDefined();
-    expect(wsInstances.length).toBe(1);
+  beforeEach(() => {
+    vi.useFakeTimers();
+    vi.stubGlobal('WebSocket', FakeSocket);
+    FakeSocket.all = [];
+    auth.isAuthenticated = true;
+    queryClient = new QueryClient();
+    invalidate = vi.spyOn(queryClient, 'invalidateQueries');
   });
 
-  it('should handle task-update messages', async () => {
-    const invalidateQueriesSpy = vi.spyOn(queryClient, 'invalidateQueries');
-
-    renderHook(() => useWebSocket(), { wrapper });
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-
-    const ws = wsInstances[0];
-
-    act(() => {
-      if (ws.onmessage) {
-        ws.onmessage(
-          new MessageEvent('message', {
-            data: JSON.stringify({ type: 'task-update', data: { taskId: 'task-1' } })
-          })
-        );
-      }
-    });
-
-    expect(invalidateQueriesSpy).toHaveBeenCalledWith({ queryKey: ['board'] });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
-  it('should handle board-update messages', async () => {
-    const invalidateQueriesSpy = vi.spyOn(queryClient, 'invalidateQueries');
-
-    renderHook(() => useWebSocket(), { wrapper });
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-
-    const ws = wsInstances[0];
-
-    act(() => {
-      if (ws.onmessage) {
-        ws.onmessage(
-          new MessageEvent('message', {
-            data: JSON.stringify({ type: 'board-update', data: { boardId: 'board-1' } })
-          })
-        );
-      }
-    });
-
-    expect(invalidateQueriesSpy).toHaveBeenCalledWith({ queryKey: ['boards'] });
+  it('should connect with the session cookie only', () => {
+    connect();
+    expect(FakeSocket.all.map((socket) => socket.url)).toEqual([`ws://${window.location.host}/ws`]);
   });
 
-  it('should handle column-update messages', async () => {
-    const spy = vi.spyOn(queryClient, 'invalidateQueries');
-    renderHook(() => useWebSocket(), { wrapper });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    const ws = wsInstances[0];
+  it('should not connect before sign-in', () => {
+    auth.isAuthenticated = false;
+    connect();
+    expect(FakeSocket.all).toHaveLength(0);
+  });
 
-    act(() => {
-      ws.onmessage?.(
-        new MessageEvent('message', {
-          data: JSON.stringify({ type: 'column-update', data: { boardId: 'b1' } })
+  it('should refresh every task view when a task changes', () => {
+    connect();
+    FakeSocket.all[0].receive({ type: 'task-update', data: { taskId: 't1' } });
+    expect(refreshedKeys()).toEqual(['tasks', 'allTasks', 'board', 'boards', 'calendar', 'stats']);
+  });
+
+  it('should refresh once for a burst of changes', () => {
+    connect();
+    for (let i = 0; i < 40; i++) FakeSocket.all[0].receive({ type: 'task-update' });
+    expect(refreshedKeys()).toHaveLength(6);
+  });
+
+  it.each([
+    ['board-update', 'boards'],
+    ['column-update', 'boards'],
+    ['subtask-update', 'subtasks'],
+    ['inbox-update', 'inbox'],
+    ['pomodoro-state', 'pomodoro'],
+    ['reminder-update', 'reminders']
+  ])('should refresh after %s', (type, key) => {
+    connect();
+    FakeSocket.all[0].receive({ type });
+    expect(refreshedKeys()).toContain(key);
+  });
+
+  it('should show reminders as a toast and a notification', async () => {
+    const shown = Object.assign(new EventTarget(), { close: vi.fn() });
+    const focus = vi.spyOn(window, 'focus').mockImplementation(() => undefined);
+    const notification = vi.fn(function (this: EventTarget) {
+      return shown;
+    });
+    const toast = vi.fn();
+    vi.stubGlobal('Notification', Object.assign(notification, { permission: 'granted' }));
+    setGlobalToast(toast);
+
+    connect();
+    FakeSocket.all[0].receive({ type: 'reminder', data: { message: 'Test reminder' } });
+
+    expect(toast).toHaveBeenCalledWith('⏰ Test reminder', { type: 'info' });
+    await vi.waitFor(() =>
+      expect(notification).toHaveBeenCalledWith(
+        '⏰ HamFlow Reminder',
+        expect.objectContaining({
+          body: 'Test reminder',
+          tag: 'reminder-Test reminder',
+          requireInteraction: true
         })
-      );
-    });
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['board', 'b1'] }));
-  });
-
-  it('should handle subtask-update messages', async () => {
-    const spy = vi.spyOn(queryClient, 'invalidateQueries');
-    renderHook(() => useWebSocket(), { wrapper });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    const ws = wsInstances[0];
-
-    act(() => {
-      ws.onmessage?.(
-        new MessageEvent('message', {
-          data: JSON.stringify({ type: 'subtask-update', data: { taskId: 't1' } })
-        })
-      );
-    });
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['subtasks', 't1'] }));
-  });
-
-  it('should handle inbox-update messages', async () => {
-    const spy = vi.spyOn(queryClient, 'invalidateQueries');
-    renderHook(() => useWebSocket(), { wrapper });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    const ws = wsInstances[0];
-
-    act(() => {
-      ws.onmessage?.(
-        new MessageEvent('message', {
-          data: JSON.stringify({ type: 'inbox-update', data: { space: 'work' } })
-        })
-      );
-    });
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['inbox', 'work'] }));
-  });
-
-  it('should handle reminder messages', async () => {
-    const mockNotification = vi.fn() as unknown as typeof Notification & { permission: string };
-    mockNotification.permission = 'granted';
-
-    global.Notification = mockNotification;
-
-    renderHook(() => useWebSocket(), { wrapper });
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-
-    const ws = wsInstances[0];
-
-    act(() => {
-      if (ws.onmessage) {
-        ws.onmessage(
-          new MessageEvent('message', {
-            data: JSON.stringify({ type: 'reminder', data: { message: 'Test reminder' } })
-          })
-        );
-      }
-    });
-
-    expect(mockNotification).toHaveBeenCalledWith(
-      '⏰ HamFlow Reminder',
-      expect.objectContaining({ body: 'Test reminder' })
+      )
     );
+
+    shown.dispatchEvent(new Event('click'));
+    expect(focus).toHaveBeenCalled();
+    expect(shown.close).toHaveBeenCalled();
   });
 
-  it('should handle pomodoro events', async () => {
-    const spy = vi.spyOn(queryClient, 'invalidateQueries');
-    renderHook(() => useWebSocket(), { wrapper });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
+  it('should show notifications from the service worker, which phones require', async () => {
+    const notification = vi.fn();
+    const showNotification = vi.fn().mockResolvedValue(undefined);
+    vi.stubGlobal('Notification', Object.assign(notification, { permission: 'granted' }));
+    vi.stubGlobal('navigator', {
+      serviceWorker: { getRegistration: async () => ({ active: {}, showNotification }) }
     });
-    const ws = wsInstances[0];
 
-    act(() => {
-      ws.onmessage?.(
-        new MessageEvent('message', {
-          data: JSON.stringify({ type: 'pomodoro-event' })
-        })
-      );
-    });
-    expect(spy).toHaveBeenCalledWith(expect.objectContaining({ queryKey: ['pomodoro'] }));
+    connect();
+    FakeSocket.all[0].receive({ type: 'reminder', data: { message: 'First' } });
+    FakeSocket.all[0].receive({ type: 'reminder', data: { message: 'Second' } });
+
+    await vi.waitFor(() => expect(showNotification).toHaveBeenCalledTimes(2));
+    expect(showNotification.mock.calls.map(([, options]) => options.tag)).toEqual([
+      'reminder-First',
+      'reminder-Second'
+    ]);
+    expect(notification).not.toHaveBeenCalled();
   });
 
-  it('should send messages when connected', async () => {
-    const { result } = renderHook(() => useWebSocket(), { wrapper });
+  it('should come back after a server restart and refresh what it missed', () => {
+    connect();
+    FakeSocket.all[0].receive({ type: 'server-shutdown' });
+    FakeSocket.all[0].drop();
+    vi.advanceTimersByTime(2000);
+    expect(FakeSocket.all).toHaveLength(2);
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-
-    const ws = wsInstances[0];
-    const sendSpy = vi.spyOn(ws, 'send');
-
-    act(() => {
-      result.current.sendMessage('test-type', { data: 'test' });
-    });
-
-    expect(sendSpy).toHaveBeenCalledWith(
-      JSON.stringify({ type: 'test-type', data: { data: 'test' } })
-    );
+    invalidate.mockClear();
+    FakeSocket.all[1].open();
+    expect(invalidate).toHaveBeenCalledWith();
   });
 
-  it('should handle reconnection on close', async () => {
-    const { unmount } = renderHook(() => useWebSocket(), { wrapper });
+  it('should keep retrying at most 30 seconds apart', () => {
+    connect();
+    for (let i = 0; i < 20; i++) {
+      FakeSocket.all.at(-1)!.drop();
+      vi.advanceTimersByTime(30_000);
+    }
+    expect(FakeSocket.all).toHaveLength(21);
+  });
 
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
+  it('should reconnect at once when the network returns', () => {
+    connect();
+    FakeSocket.all[0].drop();
+    window.dispatchEvent(new Event('online'));
+    expect(FakeSocket.all).toHaveLength(2);
+  });
 
-    const ws = wsInstances[0];
+  it('should ignore malformed messages', () => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    connect();
+    FakeSocket.all[0].receive('invalid json');
+    expect(consoleError).toHaveBeenCalled();
+    expect(refreshedKeys()).toEqual([]);
+    consoleError.mockRestore();
+  });
 
-    act(() => {
-      if (ws.onclose) ws.onclose({ code: 1006 });
-    });
-
-    // Should attempt to reconnect
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 3100));
-    });
-
-    expect(wsInstances.length).toBeGreaterThan(1);
+  it('should close for good on unmount', () => {
+    const { unmount } = connect();
     unmount();
-  });
-
-  it('should handle server-shutdown', async () => {
-    const logSpy = vi.spyOn(console, 'log').mockImplementation(() => {});
-    renderHook(() => useWebSocket(), { wrapper });
-    await act(async () => {
-      await new Promise((r) => setTimeout(r, 20));
-    });
-    const ws = wsInstances[0];
-
-    act(() => {
-      ws.onmessage?.(
-        new MessageEvent('message', {
-          data: JSON.stringify({ type: 'server-shutdown' })
-        })
-      );
-    });
-    expect(logSpy).toHaveBeenCalledWith('Server is shutting down, stopping reconnection attempts');
-    logSpy.mockRestore();
-  });
-
-  it('should handle malformed messages gracefully', async () => {
-    const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-    renderHook(() => useWebSocket(), { wrapper });
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-
-    const ws = wsInstances[0];
-
-    act(() => {
-      if (ws.onmessage) {
-        ws.onmessage(new MessageEvent('message', { data: 'invalid json' }));
-      }
-    });
-
-    expect(consoleErrorSpy).toHaveBeenCalledWith(
-      'Failed to parse WebSocket message:',
-      expect.any(Error)
-    );
-
-    consoleErrorSpy.mockRestore();
-  });
-
-  it('should cleanup on unmount', async () => {
-    const { unmount } = renderHook(() => useWebSocket(), { wrapper });
-
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-    });
-
-    const ws = wsInstances[0];
-    const closeSpy = vi.spyOn(ws, 'close');
-
-    unmount();
-
-    expect(closeSpy).toHaveBeenCalled();
+    expect(FakeSocket.all[0].close).toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(FakeSocket.all).toHaveLength(1);
   });
 });

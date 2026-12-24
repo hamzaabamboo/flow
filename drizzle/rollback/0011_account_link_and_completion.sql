@@ -1,0 +1,13 @@
+BEGIN;
+DROP TRIGGER "tasks_set_completed_at" ON "tasks";
+DROP FUNCTION "set_task_completed_at"();
+ALTER TABLE "tasks" DROP COLUMN "completed_at";
+ALTER TABLE "users" DROP COLUMN "oidc_subject";
+ALTER TABLE "tasks" DROP CONSTRAINT "tasks_parent_task_id_tasks_id_fk";
+ALTER TABLE "tasks" ADD CONSTRAINT "tasks_parent_task_id_tasks_id_fk" FOREIGN KEY ("parent_task_id") REFERENCES "tasks"("id") ON DELETE cascade;
+ALTER TABLE "pomodoro_sessions" DROP CONSTRAINT "pomodoro_sessions_task_id_tasks_id_fk";
+ALTER TABLE "pomodoro_sessions" ADD CONSTRAINT "pomodoro_sessions_task_id_tasks_id_fk" FOREIGN KEY ("task_id") REFERENCES "tasks"("id");
+ALTER TABLE "pomodoro_active_state" DROP CONSTRAINT "pomodoro_active_state_task_id_tasks_id_fk";
+ALTER TABLE "pomodoro_active_state" ADD CONSTRAINT "pomodoro_active_state_task_id_tasks_id_fk" FOREIGN KEY ("task_id") REFERENCES "tasks"("id");
+DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798042144073;
+COMMIT;

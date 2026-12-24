@@ -13,6 +13,7 @@ describe('TaskActionsMenu', () => {
   it('should render trigger button', () => {
     render(<TaskActionsMenu task={mockTask as unknown as Task} onEdit={onEdit} />);
     expect(screen.getByLabelText('Task actions')).toBeInTheDocument();
+    expect(screen.queryByText('Edit')).not.toBeInTheDocument();
   });
 
   it('should open menu and show actions when clicked', async () => {
@@ -40,12 +41,12 @@ describe('TaskActionsMenu', () => {
     );
 
     fireEvent.click(screen.getByLabelText('Task actions'));
+    fireEvent.click(await screen.findByText('Delete'));
+    expect(onDelete).toHaveBeenCalledWith(mockTask);
 
+    fireEvent.click(screen.getByLabelText('Task actions'));
     fireEvent.click(await screen.findByText('Edit'));
     expect(onEdit).toHaveBeenCalledWith(mockTask);
-
-    fireEvent.click(screen.getByText('Delete'));
-    expect(onDelete).toHaveBeenCalledWith(mockTask);
   });
 
   it('should render extra actions', async () => {

@@ -1,41 +1,32 @@
-# Native Features Implementation - COMPLETE ✅
+# Native Features
 
-## What's Implemented
+Nothing here has been checked on a phone since the last change. Build the app and run the quick tests below before relying on it.
 
-### 1. App Share Target (Android) ✅
-- Share text/URLs from any app → HamFlow Quick Add
-- Config plugin: `plugins/withAndroidShareTarget.js`
-- Deep link handler: `src/hooks/useDeepLinking.ts`
-- Updated Quick Add modal to receive shared content
+## In the build
 
-### 2. Quick Actions (Android) ✅
-- Long press app icon → 4 shortcuts:
-  - New Task
-  - Command
-  - Today's Agenda
-  - Habits
+### 1. App Share Target (Android)
+- Sharing text or a link from another app opens Quick Add with that text
+- `plugins/withAndroidShareTarget.js` registers `android-share/ShareReceiverActivity.kt`, which opens `hamflow://quick-add?text=...&title=...`
+
+### 2. Quick Actions (Android)
+- Long press the app icon for New Task, Command, Today's Agenda and Habits
 - Implementation: `src/hooks/useQuickActions.ts`
 
-### 3. Agenda Widget (Android) ✅
-- Home screen widget showing today's tasks
-- Auto-refresh every 15 minutes
-- Fetches from HamFlow API
-- Config plugin: `plugins/withAndroidAgendaWidget.js`
-- Widget code: `android-widget/AgendaWidgetProvider.kt`
-
-### 4. Deep Linking ✅
-- `hamflow://quick-add?text=...`
+### 3. Links
+- `hamflow://quick-add?text=...&title=...&url=...`
 - `hamflow://command?text=...`
-- `hamflow://agenda`
-- `hamflow://tasks`
-- `hamflow://habits`
-- `hamflow://boards`
+- `hamflow://agenda`, `hamflow://tasks`, `hamflow://habits`, `hamflow://boards`
+- `hamflow://task/<id>`
+- Mapping: `app/+native-intent.ts`
 
-## Build Status ✅
+## Not in the build
 
-- My new code: **0 TypeScript errors**
-- Pre-existing mobile errors: 21 (not blocking, existed before)
-- Build ready: **YES**
+### Agenda Widget (Android)
+The widget is no longer registered in `app.json`, because it showed "No tasks for today" whatever the agenda held. Before it can return:
+- the app has to store a HamFlow API token and the server address in the `hamflow_prefs` shared preferences; nothing writes them today
+- `AgendaWidgetProvider.kt` has to call `/api/calendar/events`; `/api/calendar` does not exist
+- the list needs `setPendingIntentTemplate`, otherwise tapping a task does nothing
+- the refresh interval has to be 30 minutes or more, the shortest Android allows
 
 ## To Build & Test
 
@@ -55,33 +46,6 @@ npx expo run:android
 See `docs/NATIVE_BUILD_GUIDE.md` for full testing instructions.
 
 ### Quick Tests:
-1. **Share Target**: Share a URL from Chrome → HamFlow
-2. **Quick Actions**: Long press app icon → Select shortcut
-3. **Widget**: Add widget from home screen widgets menu
-4. **Deep Link**: `adb shell am start -d "hamflow://quick-add?text=Test"`
-
-## Implementation Time
-
-- Estimated: 80-110 hours (full native development)
-- Actual: ~5 hours (using Expo plugins + React Native libs)
-- **Saved: 75-105 hours** 🎉
-
-## Files Created/Modified
-
-### New Files:
-- `plugins/withAndroidShareTarget.js`
-- `plugins/withAndroidAgendaWidget.js`
-- `android-widget/AgendaWidgetProvider.kt`
-- `src/hooks/useDeepLinking.ts`
-- `src/hooks/useQuickActions.ts`
-- `docs/NATIVE_BUILD_GUIDE.md`
-- `tsconfig.json` (updated)
-
-### Modified Files:
-- `app.json` (added plugins)
-- `app/_layout.tsx` (integrated hooks)
-- `app/modal/quick-add.tsx` (handle shared content)
-
-## Status: READY FOR TESTING 🚀
-
-All native features are implemented and ready to build!
+1. **Share Target**: Share a page from Chrome to HamFlow; Quick Add opens with the title and link
+2. **Quick Actions**: Long press the app icon and pick a shortcut, with the app closed and with it open
+3. **Links**: `adb shell am start -d "hamflow://quick-add?text=Test"`

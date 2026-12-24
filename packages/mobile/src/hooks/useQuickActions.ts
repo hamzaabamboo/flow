@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useRouter } from 'expo-router';
-import { Platform } from 'react-native';
+import { DeviceEventEmitter, Platform } from 'react-native';
 import QuickActions from 'react-native-quick-actions';
 
 export function useQuickActions() {
@@ -85,16 +85,8 @@ export function useQuickActions() {
       });
 
     // Listen for quick actions while app is running
-    let subscription: any;
-    try {
-      // @ts-ignore - react-native-quick-actions types may be incomplete
-      subscription = QuickActions.addListener?.('quickActionShortcut', handleQuickAction);
-    } catch {
-      console.warn('Quick actions not fully supported');
-    }
+    const subscription = DeviceEventEmitter.addListener('quickActionShortcut', handleQuickAction);
 
-    return () => {
-      subscription?.remove?.();
-    };
+    return () => subscription.remove();
   }, [router]);
 }

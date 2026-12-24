@@ -1,35 +1,66 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, gte } from 'drizzle-orm';
+import { eq, and, gte, isNull, or } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import { pomodoroSessions, pomodoroActiveState } from '../../../drizzle/schema';
+import { getJstDayStart, toJstDateKey } from '../../shared/utils/timezone';
 import { wsManager } from '../websocket';
+import { errorResponse } from '../utils/errors';
+import { verifyTaskOwnership } from '../utils/ownership';
 
 export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
   .use(withAuth())
   // Get completed sessions for today
   .get('/', async ({ db, user }) => {
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
+    const today = getJstDayStart(toJstDateKey(new Date()));
 
-    const sessions = await db
+    return db
       .select()
       .from(pomodoroSessions)
-      .where(and(eq(pomodoroSessions.userId, user.id), gte(pomodoroSessions.startTime, today)));
-    return sessions;
+      .where(
+        and(
+          eq(pomodoroSessions.userId, user.id),
+          or(
+            gte(pomodoroSessions.completedAt, today),
+            and(isNull(pomodoroSessions.completedAt), gte(pomodoroSessions.startTime, today))
+          )
+        )
+      );
   })
   // Save completed session
   .post(
     '/',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
+      if (body.taskId && !(await verifyTaskOwnership(db, body.taskId, user.id))) {
+        set.status = 404;
+        return errorResponse('Task not found');
+      }
+
+      const startTime = new Date(body.startTime);
+      const findSession = () =>
+        db
+          .select()
+          .from(pomodoroSessions)
+          .where(
+            and(eq(pomodoroSessions.userId, user.id), eq(pomodoroSessions.startTime, startTime))
+          )
+          .limit(1);
+      const [existing] = await findSession();
+      if (existing) return existing;
+
+      const endTime = new Date(startTime.getTime() + body.duration * 60 * 1000);
       const [session] = await db
         .insert(pomodoroSessions)
         .values({
           ...body,
           userId: user.id,
-          startTime: new Date(body.startTime)
+          type: 'focus',
+          startTime,
+          endTime,
+          completedAt: endTime
         })
+        .onConflictDoNothing()
         .returning();
-      return session;
+      return session ?? (await findSession())[0];
     },
     {
       body: t.Object({
@@ -46,32 +77,17 @@ export const pomodoroRoutes = new Elysia({ prefix: '/pomodoro' })
       .from(pomodoroActiveState)
       .where(eq(pomodoroActiveState.userId, user.id));
 
-    if (!state) return null;
-
-    // If timer was running, calculate elapsed time for drift correction
-    if (state.isRunning && state.startTime) {
-      const elapsed = Math.floor((Date.now() - state.startTime.getTime()) / 1000);
-      const newTimeLeft = Math.max(0, state.timeLeft - elapsed);
-
-      // Update database with corrected time
-      await db
-        .update(pomodoroActiveState)
-        .set({
-          timeLeft: newTimeLeft,
-          startTime: new Date(),
-          updatedAt: new Date()
-        })
-        .where(eq(pomodoroActiveState.userId, user.id));
-
-      return { ...state, timeLeft: newTimeLeft };
-    }
-
-    return state;
+    return state ?? null;
   })
   // Update active timer state
   .post(
     '/active',
-    async ({ body, db, user }) => {
+    async ({ body, db, user, set }) => {
+      if (body.taskId && !(await verifyTaskOwnership(db, body.taskId, user.id))) {
+        set.status = 404;
+        return errorResponse('Task not found');
+      }
+
       const dbData = {
         userId: user.id,
         type: body.type,

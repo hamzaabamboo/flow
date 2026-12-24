@@ -1,66 +1,68 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, or, sql } from 'drizzle-orm';
+import { eq, and, or, desc, ilike, sql } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
-import { tasks, boards } from '../../../drizzle/schema';
+import { tasks, boards, columns } from '../../../drizzle/schema';
+
+const DEFAULT_LIMIT = 20;
 
 export const searchRoutes = new Elysia({ prefix: '/search' }).use(withAuth()).get(
   '/',
   async ({ query, db, user }) => {
-    const { q, space = 'all', type = 'all', limit = 20 } = query;
+    const { q, space = 'all', type = 'all' } = query;
+    const limit = Number(query.limit) || DEFAULT_LIMIT;
     const searchTerm = `%${q}%`;
-    const results: unknown[] = [];
+    const inSpace = space === 'all' ? undefined : eq(boards.space, space);
 
-    // Search tasks
-    if (type === 'all' || type === 'tasks') {
-      const taskResults = await db
-        .select({
-          id: tasks.id,
-          title: tasks.title,
-          description: tasks.description,
-          type: sql<string>`'task'`
-        })
-        .from(tasks)
-        .where(
-          and(
-            eq(tasks.userId, user.id),
-            or(
-              sql`${tasks.title} ILIKE ${searchTerm}`,
-              sql`${tasks.description} ILIKE ${searchTerm}`
+    const taskResults =
+      type === 'boards'
+        ? []
+        : await db
+            .select({
+              id: tasks.id,
+              title: tasks.title,
+              description: tasks.description,
+              boardId: boards.id,
+              boardName: boards.name,
+              columnName: columns.name,
+              space: boards.space,
+              type: sql<string>`'task'`
+            })
+            .from(tasks)
+            .innerJoin(columns, eq(tasks.columnId, columns.id))
+            .innerJoin(boards, eq(columns.boardId, boards.id))
+            .where(
+              and(
+                eq(tasks.userId, user.id),
+                inSpace,
+                or(ilike(tasks.title, searchTerm), ilike(tasks.description, searchTerm))
+              )
             )
-          )
-        )
-        .limit(Number(limit));
-      results.push(...taskResults);
-    }
+            .orderBy(desc(tasks.updatedAt))
+            .limit(limit);
 
-    // Search boards
-    if (type === 'all' || type === 'boards') {
-      const boardResults = await db
-        .select({
-          id: boards.id,
-          name: boards.name,
-          space: boards.space,
-          type: sql<string>`'board'`
-        })
-        .from(boards)
-        .where(
-          and(
-            eq(boards.userId, user.id),
-            space !== 'all' ? eq(boards.space, space as 'work' | 'personal') : undefined,
-            sql`${boards.name} ILIKE ${searchTerm}`
-          )
-        )
-        .limit(Number(limit));
-      results.push(...boardResults);
-    }
+    const boardResults =
+      type === 'tasks'
+        ? []
+        : await db
+            .select({
+              id: boards.id,
+              name: boards.name,
+              space: boards.space,
+              type: sql<string>`'board'`
+            })
+            .from(boards)
+            .where(and(eq(boards.userId, user.id), inSpace, ilike(boards.name, searchTerm)))
+            .orderBy(desc(boards.updatedAt))
+            .limit(limit);
 
+    const results = [...taskResults, ...boardResults];
     return { results, query: q, total: results.length };
   },
   {
     query: t.Object({
       q: t.String(),
-      space: t.Optional(t.String()),
-      type: t.Optional(t.String()),
+      space: t.Optional(t.Union([t.Literal('all'), t.Literal('work'), t.Literal('personal')])),
+      type: t.Optional(t.Union([t.Literal('all'), t.Literal('tasks'), t.Literal('boards')])),
       limit: t.Optional(t.String())
     })
   }

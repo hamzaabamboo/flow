@@ -1,14 +1,13 @@
 import { useEffect, useMemo } from 'react';
+import { AppState, useColorScheme } from 'react-native';
 import { Stack } from 'expo-router';
 import { PaperProvider } from 'react-native-paper';
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { useColorScheme } from 'react-native';
+import { QueryClient, QueryClientProvider, focusManager } from '@tanstack/react-query';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
 import { getThemeForSpace } from '@/theme';
 import { useAuthStore } from '@/store/authStore';
 import { useSpaceStore } from '@/store/spaceStore';
 import { useThemeStore } from '@/store/themeStore';
-import { useDeepLinking } from '@/hooks/useDeepLinking';
 import { useQuickActions } from '@/hooks/useQuickActions';
 
 // Create query client
@@ -27,10 +26,8 @@ export default function RootLayout() {
   const loadSpace = useSpaceStore((state) => state.loadSpace);
   const currentSpace = useSpaceStore((state) => state.currentSpace);
   const loadThemeMode = useThemeStore((state) => state.loadThemeMode);
-  const getEffectiveTheme = useThemeStore((state) => state.getEffectiveTheme);
+  const themeMode = useThemeStore((state) => state.themeMode);
 
-  // Set up deep linking and quick actions (lazy loaded after auth check)
-  useDeepLinking();
   useQuickActions();
 
   // Load stored data on mount - auth is loaded first, others in parallel
@@ -46,11 +43,14 @@ export default function RootLayout() {
     return () => clearTimeout(timer);
   }, [loadTokens, loadSpace, loadThemeMode]);
 
-  // Determine if we should use dark mode
-  const isDarkMode = useMemo(() => {
-    const effectiveTheme = getEffectiveTheme(systemColorScheme as 'light' | 'dark' | null);
-    return effectiveTheme === 'dark';
-  }, [getEffectiveTheme, systemColorScheme]);
+  useEffect(() => {
+    const subscription = AppState.addEventListener('change', (state) =>
+      focusManager.setFocused(state === 'active')
+    );
+    return () => subscription.remove();
+  }, []);
+
+  const isDarkMode = themeMode === 'auto' ? systemColorScheme !== 'light' : themeMode === 'dark';
 
   // Dynamic theme based on current space and theme mode
   const theme = useMemo(

@@ -4,7 +4,9 @@ import { withAuth } from '../auth/withAuth';
 import { tasks, users } from '../../../drizzle/schema';
 import { wsManager } from '../websocket';
 import { createOutlineClient } from '../services/outline-client';
+import { touchTask } from '../utils/task-activity';
 import { successResponse, errorResponse } from '../utils/errors';
+import { verifyTaskOwnership } from '../utils/ownership';
 import { logger } from '../logger';
 
 export const notesRoutes = new Elysia({ prefix: '/notes' })
@@ -55,6 +57,11 @@ export const notesRoutes = new Elysia({ prefix: '/notes' })
       try {
         const { title, text, taskId, collectionId } = body;
 
+        if (taskId && !(await verifyTaskOwnership(db, taskId, user.id))) {
+          set.status = 404;
+          return errorResponse('Task not found');
+        }
+
         // Create document in Outline
         const document = await userClient.createDocument({
           title,
@@ -65,19 +72,9 @@ export const notesRoutes = new Elysia({ prefix: '/notes' })
 
         // If taskId provided, link the note to the task
         if (taskId) {
-          // Verify task ownership
-          const [task] = await db
-            .select({ id: tasks.id })
-            .from(tasks)
-            .where(and(eq(tasks.id, taskId), eq(tasks.userId, user.id)));
-
-          if (!task) {
-            set.status = 404;
-            return errorResponse('Task not found');
-          }
-
           // Update task with noteId
           await db.update(tasks).set({ noteId: document.id }).where(eq(tasks.id, taskId));
+          await touchTask(db, taskId);
 
           // Broadcast task update
           wsManager.broadcastToUser(user.id, {
@@ -197,6 +194,7 @@ export const notesRoutes = new Elysia({ prefix: '/notes' })
 
         // Update task with noteId
         await db.update(tasks).set({ noteId }).where(eq(tasks.id, taskId));
+        await touchTask(db, taskId);
 
         // Broadcast task update
         wsManager.broadcastToUser(user.id, {
@@ -245,6 +243,7 @@ export const notesRoutes = new Elysia({ prefix: '/notes' })
 
         // Remove noteId from task
         await db.update(tasks).set({ noteId: null }).where(eq(tasks.id, taskId));
+        await touchTask(db, taskId);
 
         // Broadcast task update
         wsManager.broadcastToUser(user.id, {

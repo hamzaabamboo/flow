@@ -3,12 +3,9 @@ import { render, screen, fireEvent, waitFor, within } from '@testing-library/rea
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { KanbanColumn } from '../KanbanColumn';
 import type { Column, Task } from '../../../shared/types/board';
+import { css } from 'styled-system/css';
 
 // Mock dnd-kit
-vi.mock('@dnd-kit/core', () => ({
-  useDroppable: () => ({ setNodeRef: vi.fn(), isOver: false })
-}));
-
 vi.mock('@dnd-kit/sortable', () => ({
   useSortable: () => ({
     attributes: {},
@@ -40,10 +37,9 @@ describe('KanbanColumn', () => {
     onAddTask: vi.fn(),
     onEditTask: vi.fn(),
     onDeleteTask: vi.fn(),
-    getPriorityColor: vi.fn(() => 'blue'),
-    onRenameColumn: vi.fn(),
+    onUpdateColumn: vi.fn(),
     onDeleteColumn: vi.fn(),
-    onUpdateWipLimit: vi.fn()
+    now: new Date('2026-12-24T12:00:00+09:00')
   };
 
   beforeEach(() => {
@@ -55,14 +51,37 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={mockTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
 
-    expect(screen.getByText(/To Do/i)).toBeInTheDocument();
-    expect(screen.getByText(/\(1\/5\)/)).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'To Do' })).toBeInTheDocument();
+    expect(screen.getByText('1/5')).toBeInTheDocument();
     expect(screen.getByText('Task 1')).toBeInTheDocument();
+  });
+
+  it('should lead a card with its date and say event states in words', () => {
+    const event = {
+      id: 'e1',
+      title: '[Provisional] Winter Live',
+      columnId: 'col-1',
+      dueDate: '2026-12-26T18:30:00+09:00',
+      labels: ['event', 'status:secured', 'tokyo']
+    };
+    render(
+      <KanbanColumn
+        column={mockColumn as unknown as Column}
+        tasks={[event] as unknown as Task[]}
+        {...mockHandlers}
+      />
+    );
+
+    const card = screen.getByRole('group', { name: 'Winter Live' });
+    expect(card).toHaveTextContent(/^Sat Dec 26 18:30 · in 2dWinter Live/);
+    expect(within(card).getByText('Provisional')).toBeInTheDocument();
+    expect(within(card).getByText('Ticket secured')).toBeInTheDocument();
+    expect(within(card).getByText('tokyo')).toBeInTheDocument();
+    expect(card).not.toHaveTextContent(/status:|event/);
   });
 
   it('should show WIP limit warning when exceeded', () => {
@@ -71,7 +90,6 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={overloadedTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
@@ -79,17 +97,35 @@ describe('KanbanColumn', () => {
     expect(screen.getByText('Over WIP')).toBeInTheDocument();
   });
 
+  it('should show a Done column in steps of 20 cards', () => {
+    const doneTasks = Array.from({ length: 45 }, (_, i) => ({ id: `t${i}`, title: `Done ${i}` }));
+    render(
+      <KanbanColumn
+        column={{ ...mockColumn, name: 'Done' } as unknown as Column}
+        tasks={doneTasks as unknown as Task[]}
+        {...mockHandlers}
+      />
+    );
+
+    expect(screen.queryByText('Done 20')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 20 older' }));
+    expect(screen.getByText('Done 39')).toBeInTheDocument();
+    expect(screen.queryByText('Done 40')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Show 5 older' }));
+    expect(screen.getByText('Done 44')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /older/ })).not.toBeInTheDocument();
+  });
+
   it('should call onAddTask when plus button is clicked', () => {
     render(
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={mockTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
 
-    fireEvent.click(screen.getByLabelText('Add task'));
+    fireEvent.click(screen.getByLabelText('Add task to To Do'));
     expect(mockHandlers.onAddTask).toHaveBeenCalled();
   });
 
@@ -98,7 +134,6 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={mockTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
@@ -122,8 +157,45 @@ describe('KanbanColumn', () => {
 
     fireEvent.click(within(dialog).getByText('Save Changes'));
 
-    expect(mockHandlers.onRenameColumn).toHaveBeenCalledWith('col-1', 'New Name');
-    expect(mockHandlers.onUpdateWipLimit).toHaveBeenCalledWith('col-1', 10);
+    expect(mockHandlers.onUpdateColumn).toHaveBeenCalledExactlyOnceWith({
+      name: 'New Name',
+      wipLimit: 10
+    });
+  });
+
+  it('should not save a blank name or an unchanged column', async () => {
+    render(
+      <KanbanColumn
+        column={mockColumn as unknown as Column}
+        tasks={mockTasks as unknown as Task[]}
+        {...mockHandlers}
+      />
+    );
+
+    fireEvent.click(screen.getByLabelText('Column options'));
+    fireEvent.click((await screen.findAllByText('Edit Column'))[0]);
+    const dialog = await screen.findByRole('dialog');
+    fireEvent.change(within(dialog).getByPlaceholderText('Enter column name'), {
+      target: { value: '  ' }
+    });
+    fireEvent.click(within(dialog).getByText('Save Changes'));
+
+    expect(mockHandlers.onUpdateColumn).not.toHaveBeenCalled();
+  });
+
+  it('should let a swipe on a card scroll and only capture touches on the grip', () => {
+    render(
+      <KanbanColumn
+        column={mockColumn as unknown as Column}
+        tasks={mockTasks as unknown as Task[]}
+        {...mockHandlers}
+      />
+    );
+
+    const blocksScrolling = css({ touchAction: 'none' });
+    const card = screen.getByText('Task 1').closest('[data-task-card]')!;
+    expect(card).not.toHaveClass(blocksScrolling);
+    expect(card.getElementsByClassName(blocksScrolling)).toHaveLength(1);
   });
 
   it('should prevent deletion if tasks are present', async () => {
@@ -131,7 +203,6 @@ describe('KanbanColumn', () => {
       <KanbanColumn
         column={mockColumn as unknown as Column}
         tasks={mockTasks as unknown as Task[]}
-        boardId="b1"
         {...mockHandlers}
       />
     );
@@ -149,21 +220,14 @@ describe('KanbanColumn', () => {
 
   it('should call onDeleteColumn when empty and confirmed', async () => {
     mockConfirm.mockResolvedValue(true);
-    render(
-      <KanbanColumn
-        column={mockColumn as unknown as Column}
-        tasks={[]}
-        boardId="b1"
-        {...mockHandlers}
-      />
-    );
+    render(<KanbanColumn column={mockColumn as unknown as Column} tasks={[]} {...mockHandlers} />);
 
     fireEvent.click(screen.getByLabelText('Column options'));
     fireEvent.click(await screen.findByText('Delete Column'));
 
     await waitFor(() => {
       expect(mockConfirm).toHaveBeenCalled();
-      expect(mockHandlers.onDeleteColumn).toHaveBeenCalledWith('col-1');
+      expect(mockHandlers.onDeleteColumn).toHaveBeenCalled();
     });
   });
 });

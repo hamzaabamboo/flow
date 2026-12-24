@@ -8,7 +8,9 @@ export interface Task {
   priority?: 'urgent' | 'high' | 'medium' | 'low';
   labels?: string[];
   completed: boolean;
-  recurring?: string;
+  recurringPattern?: string | null;
+  boardId?: string;
+  boardName?: string;
   noteId?: string;
   createdAt: string;
   updatedAt?: string;
@@ -48,8 +50,9 @@ export interface CalendarEvent {
   instanceDate?: string;
   priority?: string;
   completed: boolean;
-  type: 'task' | 'habit';
+  type: 'task' | 'habit' | 'external';
   space: 'work' | 'personal';
+  recurringPattern?: string | null;
   link?: string;
   columnName?: string;
   boardId?: string;

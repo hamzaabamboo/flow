@@ -3,10 +3,72 @@ import { eq, and, inArray, gte, lte, or, lt, isNotNull } from 'drizzle-orm';
 import { withAuth } from '../auth/withAuth';
 import { boards, columns, tasks } from '../../../drizzle/schema';
 import { autoOrganizer, AutoOrganizeOutputSchema } from '../../mastra/agents/autoOrganizer';
-import { nowInJst, getJstDateComponents } from '../../shared/utils/timezone';
-import type { AutoOrganizeResponse } from '../../shared/types/autoOrganize';
+import { getJstDateComponents } from '../../shared/utils/timezone';
+import type { AutoOrganizeResponse, SuggestionDetails } from '../../shared/types/autoOrganize';
+import { limitAiUse } from '../utils/ai-limit';
 import { getTaskCompletionState } from '../utils/taskCompletion';
 import type { z } from 'zod';
+
+const DESCRIPTION_LIMIT = 300;
+
+interface OrganizedTask {
+  id: string;
+  title: string;
+  dueDate: Date | null;
+  priority: string | null;
+  columnId: string;
+  columnName: string | null;
+  boardId: string | null;
+  boardName: string | null;
+}
+
+interface TargetColumn {
+  id: string;
+  name: string;
+  boardId: string;
+  boardName: string;
+}
+
+export function checkSuggestion(
+  details: z.infer<typeof AutoOrganizeOutputSchema>['suggestions'][number]['details'],
+  task: OrganizedTask,
+  columnsById: Map<string, TargetColumn>
+): SuggestionDetails | null {
+  switch (details.type) {
+    case 'column_move': {
+      const target = columnsById.get(details.suggestedColumnId);
+      if (!target || target.id === task.columnId) return null;
+      return {
+        type: 'column_move',
+        currentBoardId: task.boardId ?? '',
+        currentBoardName: task.boardName ?? '',
+        currentColumnId: task.columnId,
+        currentColumnName: task.columnName ?? '',
+        suggestedBoardId: target.boardId,
+        suggestedBoardName: target.boardName,
+        suggestedColumnId: target.id,
+        suggestedColumnName: target.name
+      };
+    }
+    case 'priority_change':
+      if (details.suggestedPriority === task.priority) return null;
+      return {
+        ...details,
+        currentPriority: (task.priority ?? 'none') as typeof details.currentPriority
+      };
+    case 'due_date_adjust': {
+      const suggested = new Date(details.suggestedDueDate);
+      if (Number.isNaN(suggested.getTime()) || suggested.getTime() === task.dueDate?.getTime()) {
+        return null;
+      }
+      return {
+        type: 'due_date_adjust',
+        currentDueDate: task.dueDate?.toISOString() ?? null,
+        suggestedDueDate: suggested.toISOString()
+      };
+    }
+  }
+}
 
 export const autoOrganizeRoutes = new Elysia({ prefix: '/tasks/auto-organize' })
   .use(withAuth())
@@ -17,8 +79,7 @@ export const autoOrganizeRoutes = new Elysia({ prefix: '/tasks/auto-organize' })
 
       try {
         // Get current JST time for context
-        const jstNow = nowInJst();
-        const { year, month, day, hours, minutes, dayOfWeek } = getJstDateComponents(jstNow);
+        const { year, month, day, hours, minutes, dayOfWeek } = getJstDateComponents(new Date());
         const dayNames = [
           'Sunday',
           'Monday',
@@ -149,10 +210,11 @@ export const autoOrganizeRoutes = new Elysia({ prefix: '/tasks/auto-organize' })
           .leftJoin(boards, eq(columns.boardId, boards.id))
           .where(and(...taskConditions));
 
-        // Filter out completed tasks (those in "Done" column)
-        const ongoingTasks = allTasks.filter((task) => !getTaskCompletionState(task));
+        // Repeating tasks keep the date of their first occurrence, so they would look overdue
+        const openTasks = allTasks.filter((task) => !getTaskCompletionState(task));
+        const ongoingTasks = openTasks.filter((task) => !task.recurringPattern);
 
-        const completedTasksSkipped = allTasks.length - ongoingTasks.length;
+        const completedTasksSkipped = allTasks.length - openTasks.length;
 
         if (ongoingTasks.length === 0) {
           return {
@@ -188,7 +250,7 @@ export const autoOrganizeRoutes = new Elysia({ prefix: '/tasks/auto-organize' })
           ongoingTasks.map((task) => ({
             id: task.id,
             title: task.title,
-            description: task.description,
+            description: task.description?.slice(0, DESCRIPTION_LIMIT),
             dueDate: task.dueDate,
             priority: task.priority,
             labels: task.labels,
@@ -255,32 +317,27 @@ Focus on changes that will have the most positive impact on productivity.`;
           } as AutoOrganizeResponse;
         }
 
-        // Filter out useless suggestions (same column moves, same priority changes)
-        const filteredSuggestions = output.suggestions.filter((suggestion) => {
-          const { details } = suggestion;
+        const tasksById = new Map(ongoingTasks.map((task) => [task.id, task]));
+        const boardNames = new Map(userBoards.map((board) => [board.id, board.name]));
+        const columnsById = new Map(
+          allColumns.map((column) => [
+            column.id,
+            { ...column, boardName: boardNames.get(column.boardId) ?? '' }
+          ])
+        );
 
-          // Filter out same-column moves
-          if (details.type === 'column_move') {
-            if (details.currentColumnId === details.suggestedColumnId) {
-              return false; // Same column, useless suggestion
-            }
-          }
+        const accepted = new Set<string>();
+        const suggestions = (output.suggestions ?? []).flatMap((suggestion) => {
+          const task = tasksById.get(suggestion.taskId);
+          if (!task || !suggestion.details) return [];
 
-          // Filter out same-priority changes
-          if (details.type === 'priority_change') {
-            if (details.currentPriority === details.suggestedPriority) {
-              return false; // Same priority, useless suggestion
-            }
-          }
+          const details = checkSuggestion(suggestion.details, task, columnsById);
+          const key = `${task.id}:${details?.type}`;
+          if (!details || accepted.has(key)) return [];
 
-          return true; // Keep suggestion
+          accepted.add(key);
+          return [{ ...suggestion, taskTitle: task.title, details, included: true }];
         });
-
-        // Transform AI output to include 'included' field (default true) for UI state
-        const suggestions = filteredSuggestions.map((s) => ({
-          ...s,
-          included: true // All suggestions included by default
-        }));
 
         return {
           suggestions,
@@ -294,6 +351,7 @@ Focus on changes that will have the most positive impact on productivity.`;
       }
     },
     {
+      beforeHandle: limitAiUse,
       body: t.Object({
         space: t.Union([t.Literal('work'), t.Literal('personal')]),
         boardId: t.Optional(t.String()),

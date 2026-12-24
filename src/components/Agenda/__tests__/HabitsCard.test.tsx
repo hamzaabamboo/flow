@@ -1,69 +1,60 @@
-import { render, screen, fireEvent } from '@testing-library/react';
-import { describe, it, expect, vi } from 'vitest';
-import { HabitsCard } from '../HabitsCard';
+import { render, screen } from '@testing-library/react';
+import { userEvent } from '@testing-library/user-event';
+import { describe, expect, it, vi } from 'vitest';
 import type { Habit } from '../../../shared/types/calendar';
+import { HabitsCard } from '../HabitsCard';
+
+const habits: Habit[] = [
+  {
+    id: 'h1',
+    name: 'Exercise',
+    frequency: 'daily',
+    active: true,
+    completedToday: false,
+    currentStreak: 5,
+    link: 'https://example.com/gym'
+  },
+  { id: 'h2', name: 'Read', frequency: 'daily', active: true, completedToday: true }
+];
+
+const show = (props: Partial<React.ComponentProps<typeof HabitsCard>> = {}) => {
+  const handlers = { onToggleHabit: vi.fn(), onCompleteAll: vi.fn() };
+  render(<HabitsCard habits={habits} isLoading={false} isError={false} {...handlers} {...props} />);
+  return handlers;
+};
 
 describe('HabitsCard', () => {
-  const mockHabits: Habit[] = [
-    {
-      id: 'h1',
-      name: 'Exercise',
-      completedToday: false,
-      frequency: 'daily',
-      currentStreak: 5,
-      active: true
-    },
-    {
-      id: 'h2',
-      name: 'Read',
-      completedToday: true,
-      frequency: 'daily',
-      currentStreak: 3,
-      active: true
-    }
-  ];
-
-  const mockHandlers = {
-    onToggleHabit: vi.fn(),
-    onCompleteAll: vi.fn()
-  };
-
-  it('should render loading state', () => {
-    render(<HabitsCard habits={undefined} isLoading={true} isError={false} {...mockHandlers} />);
-    expect(screen.getByText('Loading habits...')).toBeInTheDocument();
-  });
-
-  it('should render error state', () => {
-    render(<HabitsCard habits={undefined} isLoading={false} isError={true} {...mockHandlers} />);
-    expect(screen.getByText('Error loading habits')).toBeInTheDocument();
-  });
-
-  it('should render list of habits', () => {
-    render(<HabitsCard habits={mockHabits} isLoading={false} isError={false} {...mockHandlers} />);
-
-    expect(screen.getByText('Exercise')).toBeInTheDocument();
-    expect(screen.getByText('Read')).toBeInTheDocument();
+  it('shows progress, streaks and links', () => {
+    show();
+    expect(screen.getByText('1 of 2')).toBeInTheDocument();
     expect(screen.getByText('🔥5')).toBeInTheDocument();
-    expect(screen.getByText('🔥3')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Open link of Exercise' })).toHaveAttribute(
+      'href',
+      'https://example.com/gym'
+    );
+    expect(screen.getByRole('checkbox', { name: 'Read' })).toBeChecked();
   });
 
-  it('should call onToggleHabit when a habit is clicked', () => {
-    render(<HabitsCard habits={mockHabits} isLoading={false} isError={false} {...mockHandlers} />);
-
-    fireEvent.click(screen.getByText('Exercise'));
-    expect(mockHandlers.onToggleHabit).toHaveBeenCalledWith(mockHabits[0]);
+  it('ticks one habit or all of them', async () => {
+    const user = userEvent.setup();
+    const { onToggleHabit, onCompleteAll } = show();
+    await user.click(screen.getByRole('checkbox', { name: 'Exercise' }));
+    expect(onToggleHabit).toHaveBeenCalledWith(habits[0]);
+    await user.click(screen.getByRole('button', { name: 'Complete all' }));
+    expect(onCompleteAll).toHaveBeenCalled();
   });
 
-  it('should call onCompleteAll when button is clicked', () => {
-    render(<HabitsCard habits={mockHabits} isLoading={false} isError={false} {...mockHandlers} />);
-
-    const completeAllBtn = screen.getByText('Complete All');
-    fireEvent.click(completeAllBtn);
-    expect(mockHandlers.onCompleteAll).toHaveBeenCalled();
+  it('hides "Complete all" when every habit is done', () => {
+    show({ habits: [habits[1]] });
+    expect(screen.queryByRole('button', { name: 'Complete all' })).not.toBeInTheDocument();
   });
 
-  it('should show empty state message', () => {
-    render(<HabitsCard habits={[]} isLoading={false} isError={false} {...mockHandlers} />);
-    expect(screen.getByText('No habits yet')).toBeInTheDocument();
+  it.each([
+    [{ isLoading: true, habits: undefined }, () => screen.getByLabelText('Loading habits')],
+    [{ isError: true, habits: undefined }, () => screen.getByText('Error loading habits')],
+    [{ habits: [] }, () => screen.getByText('No habits yet')]
+  ])('explains an empty card', (props, find) => {
+    show(props);
+    expect(find()).toBeInTheDocument();
   });
 });

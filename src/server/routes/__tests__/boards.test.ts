@@ -85,6 +85,15 @@ import { boardRoutes } from '../boards';
 import { db } from '../../db'; // Mocked
 import { asMock } from '../../../test/mocks/api';
 
+const listedBoard = (id: string, updatedAt: string, columnOrder: string[] = []) => ({
+  id,
+  name: id,
+  userId: 'user-1',
+  space: 'work',
+  columnOrder,
+  updatedAt: new Date(updatedAt)
+});
+
 describe('Board Routes', () => {
   let app: { handle: (request: Request) => Promise<Response> };
   const mockUser = { id: 'user-1', email: 'test@example.com' };
@@ -106,99 +115,80 @@ describe('Board Routes', () => {
   });
 
   describe('GET /boards', () => {
-    it('should list user boards', async () => {
-      const mockBoards = [
-        { id: 'board-1', name: 'Work Board', userId: 'user-1', space: 'work' },
-        { id: 'board-2', name: 'Another Board', userId: 'user-1', space: 'work' }
-      ];
-      const mockColumns = [{ id: 'col-1', boardId: 'board-1', name: 'To Do' }];
-
-      // First query: fetch boards
-      // Second query: fetch columns
+    const listBoards = async (
+      userBoards: unknown[],
+      userColumns: unknown[] = [],
+      activity: unknown[] = []
+    ) => {
       vi.mocked(db.select)
-        .mockReturnValueOnce(createMockQueryBuilder(mockBoards)) // Boards
-        .mockReturnValueOnce(createMockQueryBuilder(mockColumns)); // Columns
-
-      const response = await app.handle(new Request('http://localhost/boards?space=work'));
-
-      const data = await response.json();
-
-      expect(response.status).toBe(200);
-      expect(data).toHaveLength(2);
-      expect(data[0]).toHaveProperty('columns');
-      // If order is preserved, board-1 is first
-      const board1 = data.find((b: Board) => b.id === 'board-1');
-      expect(board1.columns).toHaveLength(1);
-    });
-
-    it('should allow fetching boards without a space filter', async () => {
-      const mockBoards = [{ id: 'board-1', name: 'Work Board', userId: 'user-1', space: 'work' }];
-      const mockColumns = [{ id: 'col-1', boardId: 'board-1', name: 'To Do' }];
-
-      vi.mocked(db.select)
-        .mockReturnValueOnce(createMockQueryBuilder(mockBoards))
-        .mockReturnValueOnce(createMockQueryBuilder(mockColumns));
-
-      const response = await app.handle(new Request('http://localhost/boards'));
-
-      const data = await response.json();
-
-      expect(response.status).toBe(200);
-      expect(data).toHaveLength(1);
-      expect(data[0]).toMatchObject({
-        id: 'board-1',
-        columns: mockColumns
-      });
-    });
-
-    it('should allow auto space for AI-driven board lookups', async () => {
-      const mockBoards = [
-        { id: 'board-1', name: 'Work Board', userId: 'user-1', space: 'work' },
-        { id: 'board-2', name: 'Personal Board', userId: 'user-1', space: 'personal' }
-      ];
-      const mockColumns = [
-        { id: 'col-1', boardId: 'board-1', name: 'To Do' },
-        { id: 'col-2', boardId: 'board-2', name: 'Inbox' }
-      ];
-
-      vi.mocked(db.select)
-        .mockReturnValueOnce(createMockQueryBuilder(mockBoards))
-        .mockReturnValueOnce(createMockQueryBuilder(mockColumns));
-
+        .mockReturnValueOnce(createMockQueryBuilder(userBoards))
+        .mockReturnValueOnce(createMockQueryBuilder(userColumns))
+        .mockReturnValueOnce(createMockQueryBuilder(activity));
       const response = await app.handle(new Request('http://localhost/boards?space=auto'));
+      return response.json();
+    };
 
-      const data = await response.json();
+    it('should keep the saved order and report the latest activity', async () => {
+      const data = await listBoards(
+        [
+          listedBoard('renamed', '2026-12-20T00:00:00Z'),
+          listedBoard('busy', '2026-01-01T00:00:00Z')
+        ],
+        [{ id: 'busy-todo', boardId: 'busy', name: 'To Do' }],
+        [{ columnId: 'busy-todo', taskCount: 2, changedAt: new Date('2026-12-24T00:00:00Z') }]
+      );
 
-      expect(response.status).toBe(200);
-      expect(data).toHaveLength(2);
+      expect(data.map((item: Board) => item.id)).toEqual(['renamed', 'busy']);
+      expect(data[1].updatedAt).toBe('2026-01-01T00:00:00.000Z');
+      expect(data[1].lastActivityAt).toBe('2026-12-24T00:00:00.000Z');
     });
 
-    it('should filter by space', async () => {
-      vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([]));
+    it('should return columns in board order with the number of open tasks', async () => {
+      const [data] = await listBoards(
+        [listedBoard('b1', '2026-12-20T00:00:00Z', ['todo', 'done'])],
+        [
+          { id: 'done', boardId: 'b1', name: 'Done' },
+          { id: 'todo', boardId: 'b1', name: 'To Do' }
+        ],
+        [
+          { columnId: 'done', taskCount: 40, changedAt: null },
+          { columnId: 'todo', taskCount: 3, changedAt: null }
+        ]
+      );
 
-      await app.handle(new Request('http://localhost/boards?space=personal'));
+      expect(data.columns.map((column: { id: string }) => column.id)).toEqual(['todo', 'done']);
+      expect(data.taskCount).toBe(3);
+    });
 
-      expect(db.select).toHaveBeenCalled();
+    it('should return an empty list without more queries', async () => {
+      expect(await listBoards([])).toEqual([]);
+      expect(db.select).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('GET /boards/:boardId', () => {
     it('should get single board if owned by user', async () => {
-      const mockBoard = { id: 'board-1', name: 'Board', userId: 'user-1' };
-      const mockCols = [{ id: 'c1', boardId: 'board-1' }];
+      const mockBoard = {
+        id: 'board-1',
+        name: 'Board',
+        userId: 'user-1',
+        columnOrder: ['c2', 'c1']
+      };
+      const mockCols = [
+        { id: 'c1', boardId: 'board-1' },
+        { id: 'c2', boardId: 'board-1' }
+      ];
 
       vi.mocked(db.select)
         .mockReturnValueOnce(createMockQueryBuilder([mockBoard])) // Board
         .mockReturnValueOnce(createMockQueryBuilder(mockCols)); // Columns
 
-      const response = await (app as { handle: (request: Request) => Promise<Response> }).handle(
-        new Request('http://localhost/boards/board-1')
-      );
+      const response = await app.handle(new Request('http://localhost/boards/board-1'));
 
       const data = await response.json();
       expect(response.status).toBe(200);
       expect(data.id).toBe('board-1');
-      expect(data.columns).toHaveLength(1);
+      expect(data.columns.map((column: { id: string }) => column.id)).toEqual(['c2', 'c1']);
     });
 
     it('should return 404 if board not found', async () => {
@@ -266,7 +256,7 @@ describe('Board Routes', () => {
             title: 'Task 1',
             columnId: 'col-1',
             priority: 'high',
-            dueDate: new Date().toISOString()
+            dueDate: new Date('2026-12-24T15:00:00Z')
           },
           columnName: 'To Do'
         }
@@ -288,7 +278,7 @@ describe('Board Routes', () => {
       expect(response.status).toBe(200);
       expect(data).toHaveProperty('summary');
       expect(data.summary).toContain('# My Board');
-      expect(data.summary).toContain('Task 1');
+      expect(data.summary).toContain('Task 1 [high] (Due: 2026-12-25)');
     });
 
     it('should generate summary for specific column', async () => {

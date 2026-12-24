@@ -1,4 +1,3 @@
-import React from 'react';
 import { Sun, Moon } from 'lucide-react';
 import { useColorMode } from '../../contexts/ColorModeContext';
 import { IconButton } from '../ui/icon-button';
@@ -10,6 +9,9 @@ export function ColorModeToggle() {
     <IconButton
       onClick={toggleColorMode}
       variant="ghost"
+      size="sm"
+      w={{ base: '11', lg: '9' }}
+      h={{ base: '11', lg: '9' }}
       aria-label={`Switch to ${colorMode === 'dark' ? 'light' : 'dark'} mode`}
       title={`Switch to ${colorMode === 'dark' ? 'light' : 'dark'} mode`}
     >

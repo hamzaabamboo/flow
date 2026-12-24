@@ -12,7 +12,8 @@ import {
   Divider,
   Portal,
   Dialog,
-  Paragraph
+  Paragraph,
+  HelperText
 } from 'react-native-paper';
 import { useRouter, useLocalSearchParams } from 'expo-router';
 import { format } from 'date-fns';
@@ -23,8 +24,14 @@ import { useDeleteTask } from '@/hooks/useDeleteTask';
 
 const PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
 
+type Priority = (typeof PRIORITIES)[number];
+
 export default function TaskDetailModal() {
-  const { id } = useLocalSearchParams<{ id: string }>();
+  const { id, instanceDate, completed } = useLocalSearchParams<{
+    id: string;
+    instanceDate?: string;
+    completed?: string;
+  }>();
   const theme = useTheme();
   const router = useRouter();
 
@@ -35,22 +42,20 @@ export default function TaskDetailModal() {
 
   const [isEditing, setIsEditing] = useState(false);
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
+  const [repeatCompleted, setRepeatCompleted] = useState(completed === 'true');
+  const isCompleted = task?.recurringPattern ? repeatCompleted : !!task?.completed;
 
   // Local state for editing
   const [editedTitle, setEditedTitle] = useState('');
   const [editedDescription, setEditedDescription] = useState('');
-  const [editedPriority, setEditedPriority] = useState<'low' | 'medium' | 'high' | 'urgent'>(
-    'medium'
-  );
-  const [editedCompleted, setEditedCompleted] = useState(false);
+  const [editedPriority, setEditedPriority] = useState<Priority | undefined>();
 
   // Initialize edit state when entering edit mode
   const handleEditStart = () => {
     if (task) {
       setEditedTitle(task.title);
       setEditedDescription(task.description || '');
-      setEditedPriority(task.priority || 'medium');
-      setEditedCompleted(task.completed);
+      setEditedPriority(task.priority ?? undefined);
       setIsEditing(true);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     }
@@ -59,16 +64,17 @@ export default function TaskDetailModal() {
   const handleSave = async () => {
     if (!task) return;
 
+    const title = editedTitle.trim();
+    const updates = {
+      ...(title !== task.title && { title }),
+      ...(editedDescription !== (task.description || '') && { description: editedDescription }),
+      ...(editedPriority && editedPriority !== task.priority && { priority: editedPriority })
+    };
+
     try {
-      await updateTask.mutateAsync({
-        taskId: task.id,
-        updates: {
-          title: editedTitle,
-          description: editedDescription || undefined,
-          priority: editedPriority,
-          completed: editedCompleted
-        }
-      });
+      if (Object.keys(updates).length > 0) {
+        await updateTask.mutateAsync({ taskId: task.id, updates });
+      }
       setIsEditing(false);
     } catch (error) {
       console.error('Failed to save task:', error);
@@ -94,9 +100,11 @@ export default function TaskDetailModal() {
       await updateTask.mutateAsync({
         taskId: task.id,
         updates: {
-          completed: !task.completed
+          completed: !isCompleted,
+          ...(instanceDate && { instanceDate })
         }
       });
+      setRepeatCompleted(!isCompleted);
     } catch (error) {
       console.error('Failed to toggle task completion:', error);
     }
@@ -245,7 +253,7 @@ export default function TaskDetailModal() {
               <Text variant="labelLarge" style={styles.sectionLabel}>
                 Status
               </Text>
-              <Text variant="bodyLarge">{task.completed ? 'Completed' : 'Not Completed'}</Text>
+              <Text variant="bodyLarge">{isCompleted ? 'Completed' : 'Not Completed'}</Text>
             </View>
 
             <Divider style={styles.divider} />
@@ -282,6 +290,12 @@ export default function TaskDetailModal() {
               </>
             )}
 
+            {(updateTask.isError || deleteTask.isError) && (
+              <HelperText type="error" visible>
+                Not saved. Check your connection and try again.
+              </HelperText>
+            )}
+
             {/* Action Buttons */}
             {isEditing ? (
               <View style={styles.actions}>
@@ -313,11 +327,11 @@ export default function TaskDetailModal() {
                   mode="contained"
                   onPress={handleComplete}
                   style={styles.actionButton}
-                  icon="check"
-                  disabled={task.completed || updateTask.isPending}
+                  icon={isCompleted ? 'undo' : 'check'}
+                  disabled={updateTask.isPending}
                   loading={updateTask.isPending}
                 >
-                  {task.completed ? 'Completed' : 'Mark Complete'}
+                  {isCompleted ? 'Mark Not Complete' : 'Mark Complete'}
                 </Button>
               </View>
             )}
@@ -331,7 +345,9 @@ export default function TaskDetailModal() {
           <Dialog.Title>Delete Task</Dialog.Title>
           <Dialog.Content>
             <Paragraph>
-              Are you sure you want to delete this task? This action cannot be undone.
+              {task.recurringPattern
+                ? 'This task repeats. Deleting it removes every repeat and cannot be undone.'
+                : 'Are you sure you want to delete this task? This action cannot be undone.'}
             </Paragraph>
           </Dialog.Content>
           <Dialog.Actions>

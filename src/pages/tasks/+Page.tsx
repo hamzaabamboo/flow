@@ -1,95 +1,136 @@
 import React, { useState } from 'react';
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query';
-import { Portal } from '@ark-ui/react/portal';
 import type { Task } from '../../shared/types';
 import { useSpace } from '../../contexts/SpaceContext';
+import { useToaster } from '../../contexts/ToasterContext';
 import { TaskDialog } from '../../components/Board/TaskDialog';
+import { readTaskForm, type TaskFormValues } from '../../components/Board/taskForm';
 import { TaskItem } from '../../components/Agenda/TaskItem';
 import { MoveTaskDialog } from '../../components/MoveTaskDialog';
+import { FilterSelect } from '../../components/Tasks/FilterSelect';
+import { TaskBoardGroup } from '../../components/Tasks/TaskBoardGroup';
+import { TaskSummary } from '../../components/Tasks/TaskSummary';
+import {
+  groupByBoard,
+  listTasks,
+  summarizeTasks,
+  toEvent,
+  type ListedTask
+} from '../../components/Tasks/taskList';
+import { useNow } from '../../components/Board/useNow';
+import { openQuickAdd } from '../../components/QuickAdd/openQuickAdd';
+import { useQueryState } from '../../hooks/useQueryState';
 import { useTaskActions } from '../../hooks/useTaskActions';
+import { useDialogs } from '../../utils/useDialogs';
 import { Button } from '../../components/ui/button';
 import { Text } from '../../components/ui/text';
-import { Heading } from '../../components/ui/heading';
-import { Badge } from '../../components/ui/badge';
-import { Box, VStack, HStack, Grid } from 'styled-system/jsx';
-import { createListCollection, Select } from '~/components/ui/select';
+import { PageHeader } from '../../components/ui/page-header';
+import * as Card from '../../components/ui/styled/card';
+import { Box, Flex, VStack, HStack, Grid } from 'styled-system/jsx';
 import { Input } from '~/components/ui/input';
-import type { ExtendedTask } from '~/shared/types/calendar';
-import type { CalendarEvent } from '~/shared/types/calendar';
 import { Spinner } from '~/components/ui/spinner';
-import { PriorityBadge } from '~/components/PriorityBadge';
+import { refreshTaskViews } from '~/shared/queryKeys';
 import { isTaskCompleted } from '~/shared/utils/taskCompletion';
 
+const PAGE_SIZE = 50;
+
+const PRIORITY_OPTIONS = [
+  { label: 'All Priorities', value: 'all' },
+  { label: 'Urgent', value: 'urgent' },
+  { label: 'High', value: 'high' },
+  { label: 'Medium', value: 'medium' },
+  { label: 'Low', value: 'low' }
+];
+
+const STATUS_OPTIONS = [
+  { label: 'All', value: 'all' },
+  { label: 'Active', value: 'active' },
+  { label: 'Done', value: 'completed' }
+];
+
+const VIEWS = [
+  { mode: 'list', label: 'List' },
+  { mode: 'kanban', label: 'Boards' }
+] as const;
+
+type TaskUpdate = Partial<TaskFormValues> & { completed?: boolean; instanceDate?: string };
+
+async function getJson<T>(url: string): Promise<T> {
+  const response = await fetch(url, { credentials: 'include' });
+  if (!response.ok) throw new Error(`Failed to load ${url}`);
+  return response.json();
+}
+
+async function readError(response: Response, fallback: string) {
+  const body = (await response.json().catch(() => null)) as { error?: string } | null;
+  return new Error(body?.error ?? fallback);
+}
+
 export default function TasksPage() {
-  const { currentSpace } = useSpace();
+  const { currentSpace, toggleSpace } = useSpace();
+  const otherSpace = currentSpace === 'work' ? 'personal' : 'work';
+  const { toast } = useToaster();
+  const { confirm } = useDialogs();
   const queryClient = useQueryClient();
 
-  const [searchTerm, setSearchTerm] = useState('');
-  const [filterPriority, setFilterPriority] = useState<string>('all');
-  const [filterStatus, setFilterStatus] = useState<string>('all');
-  const [filterBoard, setFilterBoard] = useState<string>('all');
-  const [viewMode, setViewMode] = useState<'list' | 'kanban' | 'calendar'>('list');
-  const [editingTask, setEditingTask] = useState<ExtendedTask | null>(null);
+  const [searchTerm, setSearchTerm] = useQueryState<string>('search', '');
+  const [filterPriority, setFilterPriority] = useQueryState<string>('priority', 'all');
+  const [filterStatus, setFilterStatus] = useQueryState<string>('status', 'all');
+  const [filterBoard, setFilterBoard] = useQueryState<string>('board', 'all');
+  const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
+  const now = useNow();
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [editingTask, setEditingTask] = useState<ListedTask | null>(null);
   const [isTaskDialogOpen, setIsTaskDialogOpen] = useState(false);
 
-  // Use task actions hook
-  const taskActions = useTaskActions({
-    onTaskEdit: (task) => {
-      setEditingTask(task as ExtendedTask);
-      setIsTaskDialogOpen(true);
-    }
-  });
+  const openEditDialog = (task: ListedTask) => {
+    setEditingTask(task);
+    setIsTaskDialogOpen(true);
+  };
 
-  // Fetch all tasks across all boards
-  const { data: allTasks = [], isLoading } = useQuery<ExtendedTask[]>({
+  const taskActions = useTaskActions({ onTaskEdit: (task) => openEditDialog(task as ListedTask) });
+
+  const {
+    data: allTasks = [],
+    isLoading,
+    isError,
+    refetch
+  } = useQuery({
     queryKey: ['allTasks', currentSpace],
-    queryFn: async () => {
-      const response = await fetch(`/api/tasks?space=${currentSpace}`, {
-        credentials: 'include'
-      });
-      if (!response.ok) throw new Error('Failed to fetch tasks');
-      return response.json();
-    }
+    queryFn: () => getJson<ListedTask[]>(`/api/tasks?space=${currentSpace}`)
   });
 
-  // Fetch boards for filter options
-  const { data: boards = [] } = useQuery<Array<{ id: string; name: string }>>({
+  const { data: otherSpaceTasks = [] } = useQuery({
+    queryKey: ['allTasks', otherSpace],
+    queryFn: () => getJson<ListedTask[]>(`/api/tasks?space=${otherSpace}`),
+    enabled: searchTerm.trim().length > 1
+  });
+
+  const { data: boards = [] } = useQuery({
     queryKey: ['boards', currentSpace],
-    queryFn: async () => {
-      const response = await fetch(`/api/boards?space=${currentSpace}`, {
-        credentials: 'include'
-      });
-      if (!response.ok) throw new Error('Failed to fetch boards');
-      return response.json();
-    }
+    queryFn: () => getJson<Array<{ id: string; name: string }>>(`/api/boards?space=${currentSpace}`)
   });
 
-  // Update task mutation
+  const showError = (error: Error) => toast?.(error.message, { type: 'error' });
+
   const updateTaskMutation = useMutation({
-    mutationFn: async ({
-      taskId,
-      updates
-    }: {
-      taskId: string;
-      updates: Partial<ExtendedTask> & { completed?: boolean };
-    }) => {
+    mutationFn: async ({ taskId, updates }: { taskId: string; updates: TaskUpdate }) => {
       const response = await fetch(`/api/tasks/${taskId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         credentials: 'include',
         body: JSON.stringify(updates)
       });
-      if (!response.ok) throw new Error('Failed to update task');
+      if (!response.ok) throw await readError(response, 'Failed to update task');
       return response.json();
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ['allTasks', currentSpace] });
-      setEditingTask(null);
+      void refreshTaskViews(queryClient);
       setIsTaskDialogOpen(false);
-    }
+    },
+    onError: showError
   });
 
-  // Bulk complete mutation for hobby tasks
   const bulkCompleteMutation = useMutation({
     mutationFn: async (taskIds: string[]) => {
       const response = await fetch('/api/tasks/bulk-complete', {
@@ -98,142 +139,207 @@ export default function TasksPage() {
         credentials: 'include',
         body: JSON.stringify({ taskIds, completed: true })
       });
-      if (!response.ok) throw new Error('Failed to bulk complete tasks');
-      return response.json();
+      if (!response.ok) throw new Error('Failed to mark hobby tasks as done');
+      return response.json() as Promise<{ updated: unknown[] }>;
     },
-    onSuccess: (data) => {
-      queryClient.invalidateQueries({ queryKey: ['allTasks', currentSpace] });
-      alert(`Successfully marked ${data.updated.length} hobby tasks as done!`);
+    onSuccess: ({ updated }) => {
+      void refreshTaskViews(queryClient);
+      toast?.(`Marked ${updated.length} hobby tasks as done`, { type: 'success' });
     },
-    onError: (error) => {
-      alert(`Failed to mark hobby tasks as done: ${error.message}`);
-    }
+    onError: showError
   });
 
-  // Priority weights for sorting
-  const priorityWeight: Record<string, number> = { urgent: 4, high: 3, medium: 2, low: 1, none: 0 };
+  const boardId = boards.some((board) => board.id === filterBoard) ? filterBoard : 'all';
+  const filters = { search: searchTerm, priority: filterPriority, status: filterStatus, boardId };
+  const filteredTasks = listTasks(allTasks, filters);
+  const otherSpaceMatches = searchTerm.trim()
+    ? listTasks(otherSpaceTasks, { ...filters, boardId: 'all' }).length
+    : 0;
+  const summary = summarizeTasks(filteredTasks);
+  const visibleTasks = filteredTasks.slice(0, visibleCount);
 
-  // Filter and sort tasks
-  const filteredTasks = allTasks
-    .filter((task) => {
-      if (
-        searchTerm &&
-        !task.title.toLowerCase().includes(searchTerm.toLowerCase()) &&
-        !task.description?.toLowerCase().includes(searchTerm.toLowerCase())
-      ) {
-        return false;
-      }
-      if (filterPriority !== 'all' && task.priority !== filterPriority) return false;
-      const taskCompleted = isTaskCompleted(task);
-      if (filterStatus === 'completed' && !taskCompleted) return false;
-      if (filterStatus === 'active' && taskCompleted) return false;
-      if (filterBoard !== 'all' && task.boardId !== filterBoard) return false;
-      return true;
-    })
-    .toSorted((a, b) => {
-      // Completed tasks go to bottom
-      const aCompleted = isTaskCompleted(a);
-      const bCompleted = isTaskCompleted(b);
-      if (aCompleted !== bCompleted) {
-        return aCompleted ? 1 : -1;
-      }
-
-      // Sort by deadline first (tasks with no deadline go to the end)
-      const aDate = a.dueDate ? new Date(a.dueDate).getTime() : Infinity;
-      const bDate = b.dueDate ? new Date(b.dueDate).getTime() : Infinity;
-
-      if (aDate !== bDate) {
-        return aDate - bDate;
-      }
-
-      // If deadlines are equal, sort by priority
-      const aPriority = priorityWeight[a.priority || 'none'];
-      const bPriority = priorityWeight[b.priority || 'none'];
-
-      return bPriority - aPriority;
-    });
-
-  // Group tasks by status for summary
-  const taskSummary = {
-    total: filteredTasks.length,
-    completed: filteredTasks.filter((t) => isTaskCompleted(t)).length,
-    urgent: filteredTasks.filter((t) => t.priority === 'urgent' && !isTaskCompleted(t)).length,
-    dueToday: filteredTasks.filter((t) => {
-      if (!t.dueDate || isTaskCompleted(t)) return false;
-      const today = new Date().toDateString();
-      return new Date(t.dueDate).toDateString() === today;
-    }).length,
-    overdue: filteredTasks.filter((t) => {
-      if (!t.dueDate || isTaskCompleted(t)) return false;
-      return new Date(t.dueDate) < new Date();
-    }).length
-  };
-
-  // Group tasks by board for kanban view
-  const tasksByBoard = filteredTasks.reduce(
-    (acc, task) => {
-      if (!acc[task.boardName]) acc[task.boardName] = [];
-      acc[task.boardName].push(task);
-      return acc;
-    },
-    {} as Record<string, ExtendedTask[]>
-  );
-
-  // Filter active hobby tasks (tasks with "hobby" label that are not completed)
   const activeHobbyTasks = allTasks.filter(
-    (task) =>
-      task.labels &&
-      Array.isArray(task.labels) &&
-      task.labels.includes('hobby') &&
-      !isTaskCompleted(task)
+    (task) => task.labels?.includes('hobby') && !isTaskCompleted(task)
   );
 
-  const handleMarkAllHobbyAsDone = () => {
-    if (activeHobbyTasks.length === 0) {
-      alert('No active hobby tasks found!');
-      return;
-    }
-
-    const confirmed = confirm(
-      `Are you sure you want to mark ${activeHobbyTasks.length} hobby task(s) as done?`
-    );
-
-    if (confirmed) {
-      const taskIds = activeHobbyTasks.map((task) => task.id);
-      bulkCompleteMutation.mutate(taskIds);
-    }
+  const handleMarkAllHobbyAsDone = async () => {
+    const confirmed = await confirm({
+      title: 'Mark hobby tasks as done',
+      description: `Mark ${activeHobbyTasks.length} hobby task(s) as done?`,
+      confirmText: 'Mark as done'
+    });
+    if (confirmed) bulkCompleteMutation.mutate(activeHobbyTasks.map((task) => task.id));
   };
 
   const handleTaskSubmit = (e: React.FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
     if (!editingTask) return;
-
-    const formData = new FormData(e.currentTarget);
-    const updates = {
-      title: formData.get('title') as string,
-      description: formData.get('description') as string,
-      priority: formData.get('priority') as ExtendedTask['priority'],
-      dueDate: formData.get('dueDate') as string
-    };
-
-    void updateTaskMutation.mutate({
-      taskId: editingTask.id,
-      updates
-    });
+    updateTaskMutation.mutate({ taskId: editingTask.id, updates: readTaskForm(e.currentTarget) });
   };
 
-  if (isLoading) {
-    return (
-      <VStack gap="3" justifyContent="center" alignItems="center" minH="60vh" p="8">
-        <Spinner size="lg" />
-        <Text color="fg.muted">Loading tasks...</Text>
-      </VStack>
-    );
-  }
-
   return (
-    <>
-      {/* Move Task Dialog */}
+    <VStack gap="4" alignItems="stretch" maxW="1180px">
+      <PageHeader title="Tasks" description={`Every task on your ${currentSpace} boards`} />
+
+      {isLoading ? (
+        <HStack gap="3" justifyContent="center" py="16">
+          <Spinner size="sm" />
+          <Text color="fg.muted">Loading tasks...</Text>
+        </HStack>
+      ) : isError && allTasks.length === 0 ? (
+        <VStack gap="3" py="16">
+          <Text>Could not load your tasks</Text>
+          <Button variant="outline" onClick={() => void refetch()}>
+            Try again
+          </Button>
+        </VStack>
+      ) : (
+        <>
+          <TaskSummary summary={summary} />
+
+          <Flex gap="2" alignItems="center" flexWrap="wrap">
+            <Input
+              placeholder="Search..."
+              aria-label="Search tasks"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              flex="1 1 200px"
+              minW="0"
+              h={{ base: '11', md: '9' }}
+              fontSize={{ base: 'md', md: 'sm' }}
+            />
+            <Grid gap="2" w={{ base: 'full', md: '420px' }} columns={3}>
+              <FilterSelect
+                placeholder="Priority"
+                options={PRIORITY_OPTIONS}
+                value={filterPriority}
+                onChange={setFilterPriority}
+              />
+              <FilterSelect
+                placeholder="Status"
+                options={STATUS_OPTIONS}
+                value={filterStatus}
+                onChange={setFilterStatus}
+              />
+              <FilterSelect
+                placeholder="Board"
+                options={[
+                  { label: 'All Boards', value: 'all' },
+                  ...boards.map((board) => ({ label: board.name, value: board.id }))
+                ]}
+                value={boardId}
+                onChange={setFilterBoard}
+              />
+            </Grid>
+            <HStack role="group" aria-label="View" gap="1">
+              {VIEWS.map(({ mode, label }) => (
+                <Button
+                  key={mode}
+                  variant="ghost"
+                  size="sm"
+                  aria-pressed={viewMode === mode}
+                  onClick={() => setViewMode(mode)}
+                  h={{ base: '11', md: '9' }}
+                  color="fg.muted"
+                  css={{ '&[aria-pressed=true]': { color: 'fg.default', bg: 'bg.muted' } }}
+                >
+                  {label}
+                </Button>
+              ))}
+            </HStack>
+            {activeHobbyTasks.length > 0 && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => void handleMarkAllHobbyAsDone()}
+                loading={bulkCompleteMutation.isPending}
+                h={{ base: '11', md: '9' }}
+              >
+                Mark all hobby as done ({activeHobbyTasks.length})
+              </Button>
+            )}
+          </Flex>
+
+          {otherSpaceMatches > 0 && (
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={toggleSpace}
+              alignSelf="flex-start"
+              h={{ base: '11', md: '9' }}
+            >
+              {otherSpaceMatches} more in your {otherSpace} space
+            </Button>
+          )}
+
+          {filteredTasks.length === 0 ? (
+            <Card.Root alignItems="center" gap="3" p="8">
+              <Text color="fg.muted">
+                {allTasks.length === 0
+                  ? `No tasks in your ${currentSpace} space yet.`
+                  : 'No tasks found matching your filters.'}
+              </Text>
+              {allTasks.length === 0 && (
+                <Button variant="outline" onClick={() => openQuickAdd()}>
+                  Add task
+                </Button>
+              )}
+            </Card.Root>
+          ) : viewMode === 'list' ? (
+            <Card.Root as="section" aria-label="Task list" overflow="visible">
+              {visibleTasks.map((task) => (
+                <TaskItem
+                  key={task.id}
+                  event={toEvent(task)}
+                  onToggleComplete={() =>
+                    updateTaskMutation.mutate({
+                      taskId: task.id,
+                      updates: {
+                        completed: !isTaskCompleted(task),
+                        instanceDate: task.instanceDate
+                      }
+                    })
+                  }
+                  onTaskClick={() => taskActions.handleEdit(task)}
+                  onDuplicate={() => taskActions.handleDuplicate(task)}
+                  onDelete={() => taskActions.handleDelete(task)}
+                  onMove={() => taskActions.handleMove(task)}
+                  extraActions={taskActions.extraActions}
+                />
+              ))}
+              {filteredTasks.length > visibleTasks.length && (
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setVisibleCount(visibleCount + PAGE_SIZE)}
+                  w="full"
+                  h={{ base: '11', md: '9' }}
+                >
+                  Show more ({filteredTasks.length - visibleTasks.length} left)
+                </Button>
+              )}
+            </Card.Root>
+          ) : (
+            <Box
+              display="grid"
+              gap="3"
+              gridTemplateColumns="repeat(auto-fill, minmax(min(100%, 280px), 1fr))"
+              alignItems="start"
+            >
+              {groupByBoard(filteredTasks).map((group) => (
+                <TaskBoardGroup
+                  key={group.boardId}
+                  name={group.name}
+                  tasks={group.tasks}
+                  now={now}
+                  onTaskClick={openEditDialog}
+                />
+              ))}
+            </Box>
+          )}
+        </>
+      )}
+
       <MoveTaskDialog
         open={taskActions.isMoveDialogOpen}
         onOpenChange={taskActions.setIsMoveDialogOpen}
@@ -241,332 +347,14 @@ export default function TasksPage() {
         onMove={(taskId, columnId) => taskActions.moveTaskMutation.mutate({ taskId, columnId })}
         isMoving={taskActions.isMoving}
       />
-
-      <Box data-space={currentSpace} p={{ base: '2', md: '4' }}>
-        {/* Header */}
-        <VStack gap="6" justifyContent="flex-start" alignItems="stretch" w="full">
-          <VStack gap="1" alignItems="start">
-            <Heading size="2xl">Tasks</Heading>
-            <Text color="fg.muted">Comprehensive view of all your tasks across all boards</Text>
-          </VStack>
-
-          {/* Summary Cards */}
-          <Grid gap="4" w="full" columns={{ base: 2, sm: 3, md: 5 }}>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Total Tasks
-                </Text>
-                <Text fontSize="2xl" fontWeight="bold">
-                  {taskSummary.total}
-                </Text>
-              </VStack>
-            </Box>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Completed
-                </Text>
-                <Text color="green.default" fontSize="2xl" fontWeight="bold">
-                  {taskSummary.completed}
-                </Text>
-              </VStack>
-            </Box>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Urgent
-                </Text>
-                <Text color="red.default" fontSize="2xl" fontWeight="bold">
-                  {taskSummary.urgent}
-                </Text>
-              </VStack>
-            </Box>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Due Today
-                </Text>
-                <Text color="yellow.default" fontSize="2xl" fontWeight="bold">
-                  {taskSummary.dueToday}
-                </Text>
-              </VStack>
-            </Box>
-            <Box borderRadius="lg" p="4" bg="bg.muted">
-              <VStack gap="1" justifyContent="flex-start">
-                <Text color="fg.muted" fontSize="sm">
-                  Overdue
-                </Text>
-                <Text color="red.default" fontSize="2xl" fontWeight="bold">
-                  {taskSummary.overdue}
-                </Text>
-              </VStack>
-            </Box>
-          </Grid>
-
-          {/* Filters and Controls */}
-          <Box borderRadius="lg" w="full" p={{ base: '3', md: '4' }} bg="bg.muted">
-            <HStack gap="2" alignItems="center" flexWrap="wrap">
-              {/* Search - grows to fill space */}
-              <Input
-                placeholder="Search..."
-                value={searchTerm}
-                onChange={(e) => setSearchTerm(e.target.value)}
-                flex="1"
-                minW="120px"
-              />
-
-              {/* Filters group that wraps together */}
-              <HStack gap="2" flexWrap="wrap">
-                <HStack flexWrap="nowrap">
-                  {/* Priority Filter */}
-                  <Select.Root
-                    collection={createListCollection({
-                      items: [
-                        { label: 'All Priorities', value: 'all' },
-                        { label: 'Urgent', value: 'urgent' },
-                        { label: 'High', value: 'high' },
-                        { label: 'Medium', value: 'medium' },
-                        { label: 'Low', value: 'low' }
-                      ]
-                    })}
-                    value={[filterPriority]}
-                    onValueChange={(details) => setFilterPriority(details.value[0])}
-                  >
-                    <Select.Control>
-                      <Select.Trigger>
-                        <Select.ValueText placeholder="Priority" whiteSpace="nowrap" />
-                      </Select.Trigger>
-                    </Select.Control>
-                    <Portal>
-                      <Select.Positioner>
-                        <Select.Content>
-                          {createListCollection({
-                            items: [
-                              { label: 'All Priorities', value: 'all' },
-                              { label: 'Urgent', value: 'urgent' },
-                              { label: 'High', value: 'high' },
-                              { label: 'Medium', value: 'medium' },
-                              { label: 'Low', value: 'low' }
-                            ]
-                          }).items.map((item) => (
-                            <Select.Item key={item.value} item={item}>
-                              <Select.ItemText>{item.label}</Select.ItemText>
-                            </Select.Item>
-                          ))}
-                        </Select.Content>
-                      </Select.Positioner>
-                    </Portal>
-                  </Select.Root>
-
-                  {/* Status Filter */}
-                  <Select.Root
-                    collection={createListCollection({
-                      items: [
-                        { label: 'All', value: 'all' },
-                        { label: 'Active', value: 'active' },
-                        { label: 'Done', value: 'completed' }
-                      ]
-                    })}
-                    value={[filterStatus]}
-                    onValueChange={(details) => setFilterStatus(details.value[0])}
-                  >
-                    <Select.Control>
-                      <Select.Trigger>
-                        <Select.ValueText placeholder="Status" whiteSpace="nowrap" />
-                      </Select.Trigger>
-                    </Select.Control>
-                    <Portal>
-                      <Select.Positioner>
-                        <Select.Content>
-                          {createListCollection({
-                            items: [
-                              { label: 'All', value: 'all' },
-                              { label: 'Active', value: 'active' },
-                              { label: 'Done', value: 'completed' }
-                            ]
-                          }).items.map((item) => (
-                            <Select.Item key={item.value} item={item}>
-                              <Select.ItemText>{item.label}</Select.ItemText>
-                            </Select.Item>
-                          ))}
-                        </Select.Content>
-                      </Select.Positioner>
-                    </Portal>
-                  </Select.Root>
-
-                  {/* Board Filter */}
-                  <Select.Root
-                    collection={createListCollection({
-                      items: [
-                        { label: 'All Boards', value: 'all' },
-                        ...(boards?.map((board) => ({ label: board.name, value: board.id })) || [])
-                      ]
-                    })}
-                    value={[filterBoard]}
-                    onValueChange={(details) => setFilterBoard(details.value[0])}
-                  >
-                    <Select.Control>
-                      <Select.Trigger>
-                        <Select.ValueText placeholder="Board" whiteSpace="nowrap" />
-                      </Select.Trigger>
-                    </Select.Control>
-                    <Portal>
-                      <Select.Positioner>
-                        <Select.Content>
-                          {createListCollection({
-                            items: [
-                              { label: 'All Boards', value: 'all' },
-                              ...(boards?.map((board) => ({
-                                label: board.name,
-                                value: board.id
-                              })) || [])
-                            ]
-                          }).items.map((item) => (
-                            <Select.Item key={item.value} item={item}>
-                              <Select.ItemText>{item.label}</Select.ItemText>
-                            </Select.Item>
-                          ))}
-                        </Select.Content>
-                      </Select.Positioner>
-                    </Portal>
-                  </Select.Root>
-                </HStack>
-
-                {/* View Mode Buttons */}
-                <HStack gap="1">
-                  <Button
-                    variant={viewMode === 'list' ? 'solid' : 'outline'}
-                    onClick={() => setViewMode('list')}
-                    size="sm"
-                  >
-                    List
-                  </Button>
-                  <Button
-                    variant={viewMode === 'kanban' ? 'solid' : 'outline'}
-                    onClick={() => setViewMode('kanban')}
-                    size="sm"
-                  >
-                    Boards
-                  </Button>
-                </HStack>
-
-                {/* Bulk Actions */}
-                {activeHobbyTasks.length > 0 && (
-                  <Button
-                    variant="solid"
-                    colorPalette="green"
-                    onClick={handleMarkAllHobbyAsDone}
-                    size="sm"
-                    loading={bulkCompleteMutation.isPending}
-                  >
-                    Mark all hobby as done ({activeHobbyTasks.length})
-                  </Button>
-                )}
-              </HStack>
-            </HStack>
-          </Box>
-
-          {/* Task Views */}
-          {viewMode === 'list' && (
-            <Box w="full">
-              <VStack gap="2" justifyContent="flex-start" w="full">
-                {filteredTasks.map((task) => (
-                  <TaskItem
-                    key={task.id}
-                    event={task as CalendarEvent}
-                    onToggleComplete={() => {
-                      const currentlyCompleted = isTaskCompleted(task);
-                      updateTaskMutation.mutate({
-                        taskId: task.id,
-                        updates: {
-                          completed: !currentlyCompleted
-                        }
-                      });
-                    }}
-                    onTaskClick={() => taskActions.handleEdit(task)}
-                    onDuplicate={() => taskActions.handleDuplicate(task)}
-                    onDelete={() => taskActions.handleDelete(task)}
-                    onMove={() => taskActions.handleMove(task)}
-                    extraBadges={
-                      <>
-                        <Badge size="sm" variant="outline">
-                          {task.boardName}
-                        </Badge>
-                        <Badge size="sm" variant="subtle">
-                          {task.columnName}
-                        </Badge>
-                      </>
-                    }
-                    extraActions={taskActions.extraActions}
-                  />
-                ))}
-
-                {filteredTasks.length === 0 && (
-                  <Box w="full" p="8" textAlign="center">
-                    <Text color="fg.muted">No tasks found matching your filters.</Text>
-                  </Box>
-                )}
-              </VStack>
-            </Box>
-          )}
-
-          {viewMode === 'kanban' && (
-            <Box w="full">
-              <HStack gap="6" justifyContent="flex-start" flexWrap="wrap">
-                {Object.entries(tasksByBoard).map(([boardName, boardTasks]) => (
-                  <Box key={boardName} borderRadius="lg" minW="300px" p="4" bg="bg.muted">
-                    <Text mb="4" fontWeight="semibold">
-                      {boardName} ({boardTasks.length})
-                    </Text>
-                    <VStack gap="2">
-                      {boardTasks.map((task) => (
-                        <Box
-                          key={task.id}
-                          borderColor="border.default"
-                          borderRadius="md"
-                          borderWidth="1px"
-                          w="full"
-                          p="3"
-                          bg="bg.default"
-                        >
-                          <VStack gap="2" justifyContent="flex-start">
-                            <Text fontSize="sm" fontWeight="medium">
-                              {task.title}
-                            </Text>
-                            <HStack gap="2">
-                              {task.priority && (
-                                <PriorityBadge priority={task.priority} size="sm" />
-                              )}
-                              <Badge size="sm" variant="subtle">
-                                {task.columnName}
-                              </Badge>
-                            </HStack>
-                          </VStack>
-                        </Box>
-                      ))}
-                    </VStack>
-                  </Box>
-                ))}
-              </HStack>
-            </Box>
-          )}
-        </VStack>
-
-        {/* Reusable Task Dialog */}
-        <TaskDialog
-          open={isTaskDialogOpen}
-          onOpenChange={(isOpen) => {
-            setIsTaskDialogOpen(isOpen);
-            if (!isOpen) {
-              setTimeout(() => setEditingTask(null), 200);
-            }
-          }}
-          task={editingTask as Task | null}
-          onSubmit={handleTaskSubmit}
-          mode="edit"
-        />
-      </Box>
-    </>
+      <TaskDialog
+        open={isTaskDialogOpen}
+        onOpenChange={setIsTaskDialogOpen}
+        task={editingTask as Task | null}
+        onSubmit={handleTaskSubmit}
+        mode="edit"
+        isSaving={updateTaskMutation.isPending}
+      />
+    </VStack>
   );
 }

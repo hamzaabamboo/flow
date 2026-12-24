@@ -1,11 +1,21 @@
 import { Elysia, t } from 'elysia';
-import { eq, and, inArray, desc } from 'drizzle-orm';
+import { eq, and, asc, count, desc, inArray, max } from 'drizzle-orm';
 import { boards, columns, tasks } from '../../../drizzle/schema';
 import { withAuth } from '../auth/withAuth';
-import { getTaskCompletionState } from '../utils/taskCompletion';
+import { getTaskCompletionState, isColumnDone } from '../utils/taskCompletion';
 import { wsManager } from '../websocket';
 import { errorResponse, successResponse } from '../utils/errors';
 import { verifyBoardOwnership } from '../utils/ownership';
+import type { Database } from '../db';
+import { sortColumns } from '../../shared/utils/captureColumn';
+import { toJstDateKey } from '../../shared/utils/timezone';
+
+const findColumns = (db: Database, boardIds: string[]) =>
+  db
+    .select()
+    .from(columns)
+    .where(inArray(columns.boardId, boardIds))
+    .orderBy(asc(columns.position), asc(columns.createdAt));
 
 export const boardRoutes = new Elysia({ prefix: '/boards' })
   .use(withAuth())
@@ -14,12 +24,12 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
     async ({ query, db, user }) => {
       const space = query.space === 'work' || query.space === 'personal' ? query.space : undefined;
 
-      // Fetch boards sorted by most recent update
       const userBoards = await db
         .select({
           id: boards.id,
           userId: boards.userId,
           name: boards.name,
+          description: boards.description,
           space: boards.space,
           columnOrder: boards.columnOrder,
           createdAt: boards.createdAt,
@@ -33,31 +43,43 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
         )
         .orderBy(desc(boards.updatedAt));
 
-      // Fetch all columns for these boards in one query
-      if (userBoards.length > 0) {
-        const boardIds = userBoards.map((b) => b.id);
-        const allColumns = await db
-          .select()
-          .from(columns)
-          .where(inArray(columns.boardId, boardIds));
+      if (userBoards.length === 0) return [];
 
-        // Group columns by board
-        const columnsMap = new Map<string, (typeof columns.$inferSelect)[]>();
-        allColumns.forEach((col) => {
-          if (!columnsMap.has(col.boardId)) {
-            columnsMap.set(col.boardId, []);
-          }
-          columnsMap.get(col.boardId)!.push(col);
-        });
+      const [allColumns, taskActivity] = await Promise.all([
+        findColumns(
+          db,
+          userBoards.map((board) => board.id)
+        ),
+        db
+          .select({
+            columnId: tasks.columnId,
+            taskCount: count(),
+            changedAt: max(tasks.updatedAt)
+          })
+          .from(tasks)
+          .where(eq(tasks.userId, user.id))
+          .groupBy(tasks.columnId)
+      ]);
+      const activityByColumn = new Map(taskActivity.map((row) => [row.columnId, row]));
 
-        // Return boards with their columns
-        return userBoards.map((board) => ({
+      return userBoards.map((board) => {
+        const boardColumns = allColumns.filter((column) => column.boardId === board.id);
+        const changes = boardColumns.flatMap(
+          (column) => activityByColumn.get(column.id)?.changedAt?.getTime() ?? []
+        );
+
+        return {
           ...board,
-          columns: columnsMap.get(board.id) || []
-        }));
-      }
-
-      return userBoards;
+          lastActivityAt: new Date(Math.max(board.updatedAt.getTime(), ...changes)),
+          taskCount: boardColumns
+            .filter((column) => !isColumnDone(column.name))
+            .reduce(
+              (total, column) => total + (activityByColumn.get(column.id)?.taskCount ?? 0),
+              0
+            ),
+          columns: sortColumns(boardColumns, board.columnOrder as string[])
+        };
+      });
     },
     {
       query: t.Optional(
@@ -80,12 +102,9 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
         return { error: 'Board not found' };
       }
 
-      const boardColumns = await db
-        .select()
-        .from(columns)
-        .where(eq(columns.boardId, params.boardId));
+      const boardColumns = await findColumns(db, [board.id]);
 
-      return { ...board, columns: boardColumns };
+      return { ...board, columns: sortColumns(boardColumns, board.columnOrder as string[]) };
     },
     {
       params: t.Object({ boardId: t.String() })
@@ -117,12 +136,10 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
           )
           .returning();
 
-        await tx
-          .update(boards)
-          .set({ columnOrder: newColumns.map((col) => col.id) })
-          .where(eq(boards.id, newBoard.id));
+        const columnOrder = newColumns.map((col) => col.id);
+        await tx.update(boards).set({ columnOrder }).where(eq(boards.id, newBoard.id));
 
-        return { ...newBoard, columns: newColumns };
+        return { ...newBoard, columnOrder, columns: newColumns };
       });
 
       // Broadcast board creation
@@ -227,10 +244,10 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
       }
 
       // Fetch columns
-      const boardColumns = await db
-        .select()
-        .from(columns)
-        .where(eq(columns.boardId, params.boardId));
+      const boardColumns = sortColumns(
+        await findColumns(db, [board.id]),
+        board.columnOrder as string[]
+      );
 
       // Fetch tasks for the board (or specific column if specified) with column names
       let boardTasks: Array<typeof tasks.$inferSelect & { columnName?: string | null }>;
@@ -302,9 +319,7 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
             for (const task of columnTasks) {
               const status = getTaskCompletionState(task) ? '[x]' : '[ ]';
               const priority = task.priority ? ` [${task.priority}]` : '';
-              const dueDate = task.dueDate
-                ? ` (Due: ${new Date(task.dueDate).toLocaleDateString()})`
-                : '';
+              const dueDate = task.dueDate ? ` (Due: ${toJstDateKey(task.dueDate)})` : '';
               summary += `${status} ${task.title}${priority}${dueDate}\n`;
             }
             summary += '\n';
@@ -315,9 +330,7 @@ export const boardRoutes = new Elysia({ prefix: '/boards' })
         for (const task of boardTasks) {
           const status = getTaskCompletionState(task) ? '[x]' : '[ ]';
           const priority = task.priority ? ` [${task.priority}]` : '';
-          const dueDate = task.dueDate
-            ? ` (Due: ${new Date(task.dueDate).toLocaleDateString()})`
-            : '';
+          const dueDate = task.dueDate ? ` (Due: ${toJstDateKey(task.dueDate)})` : '';
           summary += `${status} ${task.title}${priority}${dueDate}\n`;
         }
       }

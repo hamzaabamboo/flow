@@ -13,6 +13,9 @@ const ReactCompilerConfig = {
   // compilationMode: 'annotation'
 };
 
+// Expo Router needs packages/mobile/app/+native-intent.ts, which Vike would load as its own config
+process.env.VIKE_CRAWL ??= JSON.stringify({ ignore: 'packages/mobile/**' });
+
 const isProduction = process.env.NODE_ENV === 'production';
 
 export default defineConfig({

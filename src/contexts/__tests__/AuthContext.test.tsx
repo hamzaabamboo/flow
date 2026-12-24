@@ -170,4 +170,39 @@ describe('AuthContext', () => {
 
     expect(logoutMock).toHaveBeenCalled();
   });
+
+  it.each([
+    ['the server accepts the logout', () => Promise.resolve({ data: {}, error: null })],
+    ['the logout request fails', () => Promise.reject(new Error('offline'))]
+  ])('should remove offline copies and leave the page when %s', async (_case, answer) => {
+    getMockFn(mockApi.api.auth.me.get).mockResolvedValue({
+      data: { id: '1', email: 'test@example.com' },
+      error: null
+    });
+    getMockFn(mockApi.api.auth.logout.post).mockImplementation(answer);
+    const remove = vi.fn().mockRejectedValue(new Error('SecurityError'));
+    vi.stubGlobal('caches', { delete: remove });
+    const originalLocation = window.location;
+    Object.defineProperty(window, 'location', {
+      value: { ...originalLocation, href: '', pathname: '/' },
+      writable: true
+    });
+    const LogoutButton = () => {
+      const { logout } = useAuth();
+      return <button onClick={() => void logout()}>Logout</button>;
+    };
+
+    renderWithQueryClient(
+      <AuthProvider>
+        <LogoutButton />
+      </AuthProvider>
+    );
+    await act(async () => screen.getByRole('button').click());
+
+    await waitFor(() => expect(window.location.href).toBe('/login'));
+    expect(remove.mock.calls).toEqual([['pages'], ['api-cache']]);
+
+    vi.unstubAllGlobals();
+    Object.defineProperty(window, 'location', { value: originalLocation, writable: true });
+  });
 });

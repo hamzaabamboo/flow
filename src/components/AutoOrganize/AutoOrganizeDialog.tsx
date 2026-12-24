@@ -33,14 +33,8 @@ export function AutoOrganizeDialog({
     setSuggestions(initialSuggestions);
   }, [initialSuggestions]);
 
-  const toggleSuggestionIncluded = (taskId: string) => {
-    setSuggestions((prev) =>
-      prev.map((s) => (s.taskId === taskId ? { ...s, included: !s.included } : s))
-    );
-  };
-
-  const updateSuggestion = (taskId: string, updatedSuggestion: AutoOrganizeSuggestion) => {
-    setSuggestions((prev) => prev.map((s) => (s.taskId === taskId ? updatedSuggestion : s)));
+  const updateSuggestion = (index: number, updated: AutoOrganizeSuggestion) => {
+    setSuggestions((prev) => prev.with(index, updated));
   };
 
   const includedCount = suggestions.filter((s) => s.included).length;
@@ -79,7 +73,7 @@ export function AutoOrganizeDialog({
               )}
             </VStack>
             <Dialog.CloseTrigger asChild>
-              <Button variant="ghost" size="sm">
+              <Button variant="ghost" size="sm" aria-label="Close">
                 <X size={16} />
               </Button>
             </Dialog.CloseTrigger>
@@ -113,12 +107,14 @@ export function AutoOrganizeDialog({
               </Box>
             ) : (
               <VStack gap="3" alignItems="stretch">
-                {suggestions.map((suggestion) => (
+                {suggestions.map((suggestion, index) => (
                   <SuggestionRow
-                    key={suggestion.taskId}
+                    key={`${suggestion.taskId}-${suggestion.details.type}`}
                     suggestion={suggestion}
-                    onToggleIncluded={toggleSuggestionIncluded}
-                    onUpdateSuggestion={updateSuggestion}
+                    onToggleIncluded={() =>
+                      updateSuggestion(index, { ...suggestion, included: !suggestion.included })
+                    }
+                    onUpdateSuggestion={(_taskId, updated) => updateSuggestion(index, updated)}
                   />
                 ))}
               </VStack>

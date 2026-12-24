@@ -6,6 +6,8 @@ import type {
 } from '../../shared/types/autoOrganize';
 export type { AutoOrganizeSuggestion };
 import { api } from '../../api/client';
+import { refreshTaskViews } from '../../shared/queryKeys';
+import { describeAiError } from '../../utils/ai-error';
 
 export function useAutoOrganize() {
   return useMutation<AutoOrganizeResponse, Error, AutoOrganizeRequest>({
@@ -13,12 +15,29 @@ export function useAutoOrganize() {
       const { data, error } = await api.api.tasks['auto-organize'].post(request);
 
       if (error) {
-        throw new Error('Failed to generate organization suggestions');
+        throw new Error(
+          describeAiError(error, 'Failed to generate suggestions. Please try again.')
+        );
       }
 
       return data;
     }
   });
+}
+
+function toUpdate({ details }: AutoOrganizeSuggestion): {
+  columnId?: string;
+  priority?: string;
+  dueDate?: string;
+} {
+  switch (details.type) {
+    case 'column_move':
+      return { columnId: details.suggestedColumnId };
+    case 'priority_change':
+      return { priority: details.suggestedPriority };
+    case 'due_date_adjust':
+      return { dueDate: details.suggestedDueDate };
+  }
 }
 
 export function useApplyAutoOrganize() {
@@ -30,50 +49,27 @@ export function useApplyAutoOrganize() {
     AutoOrganizeSuggestion[]
   >({
     mutationFn: async (suggestions) => {
-      // Apply each suggestion as a PATCH request to /api/tasks/:id
-      const results = await Promise.allSettled(
-        suggestions.map(async (suggestion) => {
-          const updates: Record<string, unknown> = {};
+      // One request per task, so two changes to the same task cannot race each other
+      const updatesByTask = new Map<string, ReturnType<typeof toUpdate>>();
+      for (const suggestion of suggestions) {
+        const { taskId } = suggestion;
+        updatesByTask.set(taskId, { ...updatesByTask.get(taskId), ...toUpdate(suggestion) });
+      }
 
-          switch (suggestion.details.type) {
-            case 'column_move':
-              updates.columnId = suggestion.details.suggestedColumnId;
-              break;
-            case 'priority_change':
-              updates.priority = suggestion.details.suggestedPriority;
-              break;
-            case 'due_date_adjust':
-              updates.dueDate = suggestion.details.suggestedDueDate;
-              break;
-          }
-
-          const { error } = await api.api.tasks({ id: suggestion.taskId }).patch(updates);
-
-          if (error) {
-            throw new Error(`Failed to update task ${suggestion.taskId}`);
-          }
-
-          return { taskId: suggestion.taskId, success: true };
-        })
+      const taskIds = [...updatesByTask.keys()];
+      const results = await Promise.all(
+        taskIds.map((taskId) => api.api.tasks({ id: taskId }).patch(updatesByTask.get(taskId)!))
+      );
+      const errors = results.flatMap(({ error }, index) =>
+        error ? [{ taskId: taskIds[index], error: `Failed to update task ${taskIds[index]}` }] : []
       );
 
-      // Count successes and failures
-      const applied = results.filter((r) => r.status === 'fulfilled').length;
-      const failed = results.filter((r) => r.status === 'rejected').length;
-      const errors = results
-        .filter((r): r is PromiseRejectedResult => r.status === 'rejected')
-        .map((r, index) => ({
-          taskId: suggestions[index].taskId,
-          error: r.reason?.message || 'Unknown error'
-        }));
-
-      return { applied, failed, errors: errors.length > 0 ? errors : undefined };
+      return {
+        applied: results.length - errors.length,
+        failed: errors.length,
+        errors: errors.length > 0 ? errors : undefined
+      };
     },
-    onSuccess: () => {
-      // Invalidate relevant queries to refetch updated data
-      queryClient.invalidateQueries({ queryKey: ['tasks'] });
-      queryClient.invalidateQueries({ queryKey: ['calendar'] });
-      queryClient.invalidateQueries({ queryKey: ['boards'] });
-    }
+    onSettled: () => refreshTaskViews(queryClient)
   });
 }

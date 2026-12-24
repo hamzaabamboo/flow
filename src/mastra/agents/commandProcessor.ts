@@ -29,8 +29,11 @@ export const CommandIntentSchema = z.object({
   labels: z.array(z.string()).optional().describe('Task labels or tags'),
   message: z.string().optional().describe('Reminder message'),
   content: z.string().optional().describe('Note or inbox item content'),
-  taskRef: z.string().optional().describe('Reference to existing task'),
-  destination: z.string().optional().describe('Destination board or column'),
+  taskRef: z
+    .string()
+    .optional()
+    .describe('Words from the title of the existing task to complete or move'),
+  destination: z.string().optional().describe('Name of the column or board to move the task to'),
   filter: z.enum(['today', 'tomorrow', 'all']).optional().describe('Task filter for listing'),
   reminderTime: z.string().optional().describe('ISO 8601 datetime string for reminder'),
   boardId: z.string().optional().describe('ID of the board to add task to'),
@@ -83,6 +86,8 @@ ${JSON.stringify(z.toJSONSchema(CommandIntentSchema), null, 2)}
 
 ## Examples
 
+The examples assume it is Thursday 2025-10-16 15:00 in Japan. Never copy their dates. Calculate every date from the current time in the message.
+
 Input: "Buy CD on 25th"
 Output: { "action": "create_task", "title": "Buy CD", "priority": "medium", "deadline": "2025-10-25T00:00:00+09:00" }
 
@@ -111,10 +116,16 @@ Input: "Remind me to call dentist in 30 minutes"
 Output: { "action": "create_reminder", "message": "call dentist", "reminderTime": "2025-10-16T15:30:00+09:00" }
 
 Input: "meeting ideas for Q4"
-Output: { "action": "create_task", "title": "meeting ideas for Q4", "priority": "medium", "deadline": "2025-10-17" }
+Output: { "action": "create_task", "title": "meeting ideas for Q4", "priority": "medium", "deadline": "2025-10-17T00:00:00+09:00" }
 
 Input: "asdfghjkl zzz 123"
 Output: { "action": "create_inbox_item", "content": "asdfghjkl zzz 123" }
+
+Input: "mark deploy staging as done"
+Output: { "action": "complete_task", "taskRef": "deploy staging" }
+
+Input: "move the auth bug to In Progress"
+Output: { "action": "move_task", "taskRef": "auth bug", "destination": "In Progress" }
 
 Input: "Show my tasks for tomorrow"
 Output: { "action": "list_tasks", "filter": "tomorrow" }
@@ -237,7 +248,7 @@ Output: { "action": "create_task", "title": "Work on side project", "labels": ["
      * Look it up in the provided board context
      * Set directToBoard: true, boardId, and columnId
      * Default to "To Do" column if only board is mentioned
-     * If no board mentioned, leave unset (goes to inbox)
+     * If no board mentioned, follow the Smart Board Routing rules
    - **Description**: Extract additional context from the input as description
    - **Labels**: Extract any obvious tags or categories. Common labels include:
      * **Work**: "bug", "feature", "docs", "meeting", "review", "deployment", "testing"
@@ -252,6 +263,8 @@ Output: { "action": "create_task", "title": "Work on side project", "labels": ["
    - Use format: YYYY-MM-DDTHH:mm:ss+09:00
 5. **Intent Detection** (SIMPLE RULES):
    - Contains "remind", "reminder", "remind me" → **create_reminder**
+   - Says an existing task is finished ("mark X as done", "complete X", "finished X", "X is done") → **complete_task**
+   - Moves an existing task ("move X to Y") → **move_task**
    - Everything else (any actionable item, task, todo) → **create_task**
    - ONLY if completely unparseable or cryptic gibberish → **create_inbox_item**
    - Special cases:

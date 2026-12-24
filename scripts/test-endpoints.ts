@@ -651,7 +651,8 @@ async function run() {
   }
 
   if (userId) {
-    await request('Webhook HamBot', 'POST', '/webhook/hambot', {
+    await request('Webhook HamBot refuses unsigned requests', 'POST', '/webhook/hambot', {
+      expect: [401],
       body: {
         userId,
         message: {
@@ -663,7 +664,8 @@ async function run() {
     });
   }
 
-  await request('Webhook GitHub', 'POST', '/webhook/github', {
+  await request('Webhook GitHub refuses unsigned requests', 'POST', '/webhook/github', {
+    expect: [401],
     body: {
       action: 'closed',
       repository: { full_name: 'hamflow/test' }

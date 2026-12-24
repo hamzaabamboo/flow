@@ -1,0 +1,56 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Send to HamFlow</title>
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body class="popup">
+    <section id="setup" hidden>
+      <p>Connect your HamFlow account to start sending pages.</p>
+      <button type="button" id="open-options" class="primary">Open settings</button>
+    </section>
+    <section id="queue" class="notice" role="status" hidden>
+      <span id="queue-text"></span>
+      <button type="button" id="retry">Send again</button>
+    </section>
+    <form id="form" hidden>
+      <fieldset class="segments">
+        <legend class="hidden">Destination</legend>
+        <label><input type="radio" name="kind" value="inbox" /><span>Inbox</span></label>
+        <label><input type="radio" name="kind" value="task" /><span>Task</span></label>
+      </fieldset>
+      <label>Title<textarea id="title" rows="2" required></textarea></label>
+      <label
+        >Space
+        <select id="space">
+          <option value="personal">Personal</option>
+          <option value="work">Work</option>
+        </select>
+      </label>
+      <div id="task-fields">
+        <label>Notes<textarea id="notes" rows="3"></textarea></label>
+        <div class="row">
+          <label>Board<select id="board"></select></label>
+          <label>Column<select id="column"></select></label>
+        </div>
+        <div class="row due-row">
+          <label>Due<input id="due" type="datetime-local" /></label>
+          <label
+            >Priority
+            <select id="priority">
+              <option value="">None</option>
+              <option value="low">Low</option>
+              <option value="medium">Medium</option>
+              <option value="high">High</option>
+              <option value="urgent">Urgent</option>
+            </select>
+          </label>
+        </div>
+      </div>
+      <p id="message" role="status" aria-live="polite"></p>
+      <button type="submit" id="submit" class="primary">Send</button>
+    </form>
+    <script type="module" src="popup.js"></script>
+  </body>
+</html>

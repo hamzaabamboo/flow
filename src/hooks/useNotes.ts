@@ -35,6 +35,9 @@ interface Note {
   url: string | null;
 }
 
+const toError = (value: unknown, fallback: string) =>
+  new Error((value as { error?: string } | null)?.error || fallback);
+
 export function useNotesEnabled() {
   return useQuery({
     queryKey: ['notes', 'enabled'],
@@ -67,7 +70,7 @@ export function useCreateNote() {
     mutationFn: async (params: CreateNoteParams) => {
       const { data, error } = await api.api.notes.create.post(params);
       if (error) {
-        throw new Error(error.value?.message || 'Failed to create note');
+        throw toError(error.value, 'Failed to create note');
       }
       return (data as unknown as { data: unknown }).data; // Eden Treaty response wrapper
     },
@@ -86,7 +89,7 @@ export function useSearchNotes() {
     mutationFn: async (params: SearchNotesParams) => {
       const { data, error } = await api.api.notes.search.post(params);
       if (error) {
-        throw new Error(error.value?.message || 'Failed to search notes');
+        throw toError(error.value, 'Failed to search notes');
       }
       return data && 'documents' in data ? (data.documents as NoteDocument[]) : [];
     }
@@ -100,7 +103,7 @@ export function useLinkNote() {
     mutationFn: async (params: LinkNoteParams) => {
       const { data, error } = await api.api.notes.link.post(params);
       if (error) {
-        throw new Error(error.value?.message || 'Failed to link note');
+        throw toError(error.value, 'Failed to link note');
       }
       return data;
     },
@@ -118,7 +121,7 @@ export function useUnlinkNote() {
     mutationFn: async (taskId: string) => {
       const { data, error } = await api.api.notes.unlink({ taskId }).delete();
       if (error) {
-        throw new Error(error.value?.message || 'Failed to unlink note');
+        throw toError(error.value, 'Failed to unlink note');
       }
       return data;
     },

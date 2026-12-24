@@ -9,12 +9,10 @@ export const useExecuteParsedCommand = () => {
   const currentSpace = useSpaceStore((state) => state.currentSpace);
 
   return useMutation({
-    mutationFn: async (intent: ParsedIntent): Promise<{ message: string }> => {
-      if (!currentSpace) throw new Error('No space selected');
-
-      // @ts-expect-error - Eden Treaty body typing broken by monorepo Elysia mismatch
+    mutationFn: async ({ action, data, task }: ParsedIntent): Promise<{ message: string }> => {
       const { error } = await api.api.command.execute.post({
-        ...intent,
+        action,
+        data: { ...data, ...task },
         space: currentSpace
       });
 

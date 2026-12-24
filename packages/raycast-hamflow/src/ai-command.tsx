@@ -1,59 +1,44 @@
 import { useState, useEffect } from 'react';
 import { Form, ActionPanel, Action, showToast, Toast, open, Icon, LaunchProps } from '@raycast/api';
 import { api } from './lib/api';
+import { captureColumn, sortedColumns } from './utils/destination';
 import { getPreferences } from './utils/preferences';
-import type { Board } from './lib/types';
-
-interface CommandSuggestion {
-  action: string;
-  data: Record<string, unknown>;
-  description: string;
-}
+import type { Board, CommandIntent, Space } from './lib/types';
 
 interface AICommandArguments {
   command?: string;
 }
 
+const INBOX = 'inbox';
+
 function AICommand(props: LaunchProps<{ arguments: AICommandArguments }>) {
   const { command: initialCommand = '' } = props.arguments;
   const [command, setCommand] = useState(initialCommand);
   const [isProcessing, setIsProcessing] = useState(false);
-  const [parsedIntent, setParsedIntent] = useState<CommandSuggestion | null>(null);
+  const [parsedIntent, setParsedIntent] = useState<CommandIntent | null>(null);
   const [boards, setBoards] = useState<Board[]>([]);
-  const [selectedBoardId, setSelectedBoardId] = useState<string>('');
+  const [selectedBoardId, setSelectedBoardId] = useState<string>(INBOX);
   const [selectedColumnId, setSelectedColumnId] = useState<string>('');
 
   const prefs = getPreferences();
+  const selectedBoard = boards.find((board) => board.id === selectedBoardId);
 
-  // Fetch boards when intent is parsed and it's a create_task action
   useEffect(() => {
-    if (parsedIntent && parsedIntent.action === 'create_task') {
-      const fetchBoards = async () => {
-        try {
-          const workBoards = await api.getBoards('work');
-          const personalBoards = await api.getBoards('personal');
-          const boardsData = [...workBoards, ...personalBoards];
-          setBoards(boardsData);
+    if (parsedIntent?.action !== 'create_task') return;
 
-          // Pre-select board/column from AI suggestion
-          const aiBoard = parsedIntent.data.boardId as string | undefined;
-          const aiColumn = parsedIntent.data.columnId as string | undefined;
-
-          if (aiBoard && aiColumn) {
-            setSelectedBoardId(aiBoard);
-            setSelectedColumnId(aiColumn);
-          } else if (boardsData.length > 0) {
-            setSelectedBoardId(boardsData[0].id);
-            if (boardsData[0].columns.length > 0) {
-              setSelectedColumnId(boardsData[0].columns[0].id);
-            }
-          }
-        } catch (error) {
-          console.error('Failed to fetch boards:', error);
-        }
-      };
-      fetchBoards();
-    }
+    const fetchBoards = async () => {
+      try {
+        const spaces = await Promise.all([api.getBoards('work'), api.getBoards('personal')]);
+        const allBoards = spaces.flat();
+        setBoards(allBoards);
+        setSelectedBoardId((current) =>
+          allBoards.some(({ id }) => id === current) ? current : INBOX
+        );
+      } catch (error) {
+        console.error('Failed to fetch boards:', error);
+      }
+    };
+    fetchBoards();
   }, [parsedIntent]);
 
   const handleParse = async () => {
@@ -70,6 +55,14 @@ function AICommand(props: LaunchProps<{ arguments: AICommandArguments }>) {
 
     try {
       const intent = await api.sendCommand(command, 'auto');
+      if (intent.action === 'list_tasks') {
+        await open(`${prefs.serverUrl}${intent.data.path ?? '/'}`);
+        return;
+      }
+
+      const { boardId, columnId } = intent.data as { boardId?: string; columnId?: string };
+      setSelectedBoardId(boardId && columnId ? boardId : INBOX);
+      setSelectedColumnId(boardId && columnId ? columnId : '');
       setParsedIntent(intent);
 
       await showToast({
@@ -94,37 +87,35 @@ function AICommand(props: LaunchProps<{ arguments: AICommandArguments }>) {
     setIsProcessing(true);
 
     try {
-      // Override board/column with user selection if it's a task
-      let finalData = { ...parsedIntent.data };
-      if (parsedIntent.action === 'create_task' && selectedBoardId && selectedColumnId) {
-        finalData = {
-          ...finalData,
-          boardId: selectedBoardId,
-          columnId: selectedColumnId,
-          directToBoard: true
-        };
-      }
+      const space =
+        selectedBoard?.space ?? (parsedIntent.data.space as Space) ?? prefs.defaultSpace ?? 'work';
+      const destination =
+        selectedBoardId !== INBOX && selectedColumnId
+          ? { boardId: selectedBoardId, columnId: selectedColumnId, directToBoard: true }
+          : { boardId: undefined, columnId: undefined, directToBoard: false };
+      const data =
+        parsedIntent.action === 'create_task'
+          ? { ...parsedIntent.data, ...destination }
+          : parsedIntent.data;
 
-      const result = await api.executeCommand(parsedIntent.action, finalData, 'auto');
+      const result = await api.executeCommand(parsedIntent.action, data, space);
+      const isCapture = ['create_task', 'create_inbox_item'].includes(parsedIntent.action);
+      const board = boards.find(({ id }) => id === result.boardId);
+      const url = `${prefs.serverUrl}/${result.boardId ? `board/${result.boardId}` : INBOX}`;
 
       await showToast({
         style: Toast.Style.Success,
-        title: '✓ Created',
-        message: `${parsedIntent.action} executed`
+        title: '✓ Done',
+        message: isCapture
+          ? `Added to ${result.boardId ? (board?.name ?? 'the board') : 'your inbox'}`
+          : parsedIntent.description,
+        ...(isCapture && {
+          primaryAction: { title: 'Open in HamFlow', onAction: () => open(url) }
+        })
       });
 
-      // If task was created on a board, offer to open it
-      if (result.boardId) {
-        const openUrl = `${prefs.serverUrl}/board/${result.boardId}`;
-        await open(openUrl);
-      }
-
-      // Reset for next command
       setCommand('');
-      setParsedIntent(null);
-      setBoards([]);
-      setSelectedBoardId('');
-      setSelectedColumnId('');
+      handleReset();
     } catch (error) {
       await showToast({
         style: Toast.Style.Failure,
@@ -138,8 +129,7 @@ function AICommand(props: LaunchProps<{ arguments: AICommandArguments }>) {
 
   const handleReset = () => {
     setParsedIntent(null);
-    setBoards([]);
-    setSelectedBoardId('');
+    setSelectedBoardId(INBOX);
     setSelectedColumnId('');
   };
 
@@ -203,25 +193,27 @@ function AICommand(props: LaunchProps<{ arguments: AICommandArguments }>) {
             />
           )}
           {parsedIntent.data.deadline && (
-            <Form.Description title="Due Date" text={parsedIntent.data.deadline as string} />
+            <Form.Description
+              title="Due Date"
+              text={new Date(parsedIntent.data.deadline as string).toLocaleString()}
+            />
           )}
 
-          {/* Board/Column picker for create_task */}
+          {/* Destination picker for create_task */}
           {parsedIntent.action === 'create_task' && boards.length > 0 && (
             <>
               <Form.Separator />
               <Form.Dropdown
                 id="board"
-                title="Board"
+                title="Destination"
                 value={selectedBoardId}
                 onChange={(newBoardId) => {
                   setSelectedBoardId(newBoardId);
                   const board = boards.find((b) => b.id === newBoardId);
-                  if (board && board.columns.length > 0) {
-                    setSelectedColumnId(board.columns[0].id);
-                  }
+                  setSelectedColumnId(captureColumn(board)?.id ?? '');
                 }}
               >
+                <Form.Dropdown.Item value={INBOX} title="📥 Inbox" />
                 {boards.map((board) => (
                   <Form.Dropdown.Item
                     key={board.id}
@@ -231,18 +223,16 @@ function AICommand(props: LaunchProps<{ arguments: AICommandArguments }>) {
                 ))}
               </Form.Dropdown>
 
-              {selectedBoardId && (
+              {selectedBoard && (
                 <Form.Dropdown
                   id="column"
                   title="Column"
                   value={selectedColumnId}
                   onChange={setSelectedColumnId}
                 >
-                  {boards
-                    .find((b) => b.id === selectedBoardId)
-                    ?.columns.map((column) => (
-                      <Form.Dropdown.Item key={column.id} value={column.id} title={column.name} />
-                    ))}
+                  {sortedColumns(selectedBoard).map((column) => (
+                    <Form.Dropdown.Item key={column.id} value={column.id} title={column.name} />
+                  ))}
                 </Form.Dropdown>
               )}
             </>

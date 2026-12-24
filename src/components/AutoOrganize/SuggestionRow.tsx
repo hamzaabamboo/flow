@@ -13,6 +13,8 @@ import { SimpleDatePicker } from '../ui/simple-date-picker';
 import { PriorityBadge } from '../PriorityBadge';
 import type { AutoOrganizeSuggestion } from '../../shared/types/autoOrganize';
 import type { BoardWithColumns } from '../../shared/types';
+import { pickCaptureColumn } from '../../shared/utils/captureColumn';
+import { getJstDayStart, getJstMsOfDay, toJstDateKey } from '../../shared/utils/timezone';
 import { api } from '../../api/client';
 
 interface SuggestionRowProps {
@@ -92,11 +94,8 @@ export function SuggestionRow({
                 onValueChange={(details) => {
                   const newBoardId = details.value[0];
                   const newBoard = boards.find((b) => b.id === newBoardId);
-                  if (
-                    newBoard &&
-                    newBoard.columns.length > 0 &&
-                    editedSuggestion.details.type === 'column_move'
-                  ) {
+                  const newColumn = pickCaptureColumn(newBoard?.columns ?? []);
+                  if (newBoard && newColumn && editedSuggestion.details.type === 'column_move') {
                     setEditedSuggestion({
                       ...editedSuggestion,
                       details: {
@@ -107,8 +106,8 @@ export function SuggestionRow({
                         currentColumnName: editedSuggestion.details.currentColumnName,
                         suggestedBoardId: newBoardId,
                         suggestedBoardName: newBoard.name,
-                        suggestedColumnId: newBoard.columns[0].id,
-                        suggestedColumnName: newBoard.columns[0].name
+                        suggestedColumnId: newColumn.id,
+                        suggestedColumnName: newColumn.name
                       }
                     });
                   }
@@ -223,15 +222,20 @@ export function SuggestionRow({
         case 'due_date_adjust':
           return (
             <SimpleDatePicker
-              value={editedSuggestion.details.suggestedDueDate.split('T')[0]}
+              value={toJstDateKey(editedSuggestion.details.suggestedDueDate)}
               onChange={(dateString) => {
                 if (dateString && editedSuggestion.details.type === 'due_date_adjust') {
+                  const timeOfDay = getJstMsOfDay(
+                    new Date(editedSuggestion.details.suggestedDueDate)
+                  );
                   setEditedSuggestion({
                     ...editedSuggestion,
                     details: {
                       type: 'due_date_adjust',
                       currentDueDate: editedSuggestion.details.currentDueDate,
-                      suggestedDueDate: new Date(dateString).toISOString()
+                      suggestedDueDate: new Date(
+                        getJstDayStart(dateString).getTime() + timeOfDay
+                      ).toISOString()
                     }
                   });
                 }
@@ -310,6 +314,7 @@ export function SuggestionRow({
                 size="xs"
                 onClick={() => setIsEditing(true)}
                 disabled={!suggestion.included}
+                aria-label={`Edit suggestion for ${suggestion.taskTitle}`}
               >
                 <Edit2 size={14} />
               </Button>
@@ -332,7 +337,7 @@ export function SuggestionRow({
 
           {/* Confidence Score */}
           <HStack gap="2" alignItems="center">
-            <Text fontSize="xs" color="fg.subtle">
+            <Text fontSize="xs" color="fg.muted">
               Confidence:
             </Text>
             <Box

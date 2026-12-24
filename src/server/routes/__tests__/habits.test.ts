@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi, type Mock } from 'vitest';
 import { Elysia } from 'elysia';
 import { PgSelectBuilder, PgInsertBuilder, PgUpdateBuilder } from 'drizzle-orm/pg-core';
 import { PostgresJsDatabase } from 'drizzle-orm/postgres-js';
 import * as schema from '../../../../drizzle/schema';
-import { habits } from '../../../../drizzle/schema';
+import { habits, reminders } from '../../../../drizzle/schema';
 
 type Habit = typeof habits.$inferSelect;
 interface CalendarHabit extends Habit {
@@ -25,6 +25,7 @@ const createMockQueryBuilder = (resolvedValue: unknown) => {
     groupBy: vi.fn().mockReturnThis(),
     returning: vi.fn().mockResolvedValue(resolvedValue), // For insert/update returning
     values: vi.fn().mockReturnThis(),
+    onConflictDoNothing: vi.fn().mockReturnThis(),
     set: vi.fn().mockReturnThis(),
     // oxlint-disable-next-line unicorn/no-thenable
     then: (resolve: (value: unknown) => void) => Promise.resolve(resolvedValue).then(resolve)
@@ -58,6 +59,13 @@ vi.mock('../../auth/withAuth', () => ({
 import { habitsRoutes } from '../habits';
 import { db } from '../../db';
 
+const logRequest = (body: { date: string; completed: boolean }) =>
+  new Request('http://localhost/habits/h1/log', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body)
+  });
+
 describe('Habit Routes', () => {
   let app: { handle: (request: Request) => Promise<Response> };
 
@@ -68,6 +76,9 @@ describe('Habit Routes', () => {
     vi.mocked(db.select).mockReturnValue(createMockQueryBuilder([]));
     vi.mocked(db.insert).mockReturnValue(createMockQueryBuilder([]));
     vi.mocked(db.update).mockReturnValue(createMockQueryBuilder([]));
+    vi.mocked(db.delete).mockReturnValue(
+      createMockQueryBuilder([]) as unknown as ReturnType<typeof db.delete>
+    );
 
     app = new Elysia()
       .decorate('db', db as unknown as PostgresJsDatabase<typeof schema>)
@@ -78,7 +89,14 @@ describe('Habit Routes', () => {
   describe('GET /habits', () => {
     it('should list user habits', async () => {
       const mockHabits = [
-        { id: 'h1', name: 'Exercise', active: true, userId: 'user-1', frequency: 'daily' }
+        {
+          id: 'h1',
+          name: 'Exercise',
+          active: true,
+          userId: 'user-1',
+          frequency: 'daily',
+          createdAt: new Date()
+        }
       ];
       vi.mocked(db.select).mockReturnValue(createMockQueryBuilder(mockHabits));
 
@@ -87,7 +105,7 @@ describe('Habit Routes', () => {
       const data = await response.json();
       expect(response.status).toBe(200);
       expect(data).toHaveLength(1);
-      expect(data[0].name).toBe('Exercise');
+      expect(data[0]).toMatchObject({ name: 'Exercise', currentStreak: 0, totalCompletions: 0 });
     });
 
     it('should filter habits by date (active=true)', async () => {
@@ -214,119 +232,196 @@ describe('Habit Routes', () => {
     });
   });
 
+  describe('reminders after a change', () => {
+    const habit = {
+      id: 'h1',
+      name: 'Run',
+      active: true,
+      userId: 'user-1',
+      frequency: 'daily',
+      reminderTime: '21:00'
+    };
+
+    const renameHabit = () =>
+      app.handle(
+        new Request('http://localhost/habits/h1', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name: 'Evening run' })
+        })
+      );
+
+    beforeEach(() => {
+      vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([habit]));
+      vi.mocked(db.update).mockReturnValueOnce(
+        createMockQueryBuilder([{ ...habit, name: 'Evening run' }])
+      );
+    });
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("should keep today's reminder when a habit is edited in the afternoon in Japan", async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-24T07:00:00Z'), toFake: ['Date'] });
+      const insert = createMockQueryBuilder([]);
+      vi.mocked(db.insert).mockReturnValue(insert);
+
+      await renameHabit();
+
+      expect(db.delete).toHaveBeenCalledTimes(1);
+      expect((insert as unknown as { values: Mock }).values).toHaveBeenCalledWith({
+        userId: 'user-1',
+        reminderTime: new Date('2026-12-24T12:00:00Z'),
+        message: 'Habit reminder: Evening run'
+      });
+    });
+
+    it('should not remind again about a habit already done today', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-24T07:00:00Z'), toFake: ['Date'] });
+      vi.mocked(db.select).mockReturnValueOnce(
+        createMockQueryBuilder([{ habitId: 'h1', date: new Date('2026-12-24T00:00:00Z') }])
+      );
+
+      await renameHabit();
+
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+  });
+
   describe('DELETE /habits/:id', () => {
-    it('should soft delete habit (set active=false)', async () => {
-      vi.mocked(db.update).mockReturnValue(createMockQueryBuilder([]));
+    it('should turn the habit off and mark it as deleted', async () => {
+      const update = createMockQueryBuilder([]);
+      vi.mocked(db.select).mockReturnValueOnce(
+        createMockQueryBuilder([
+          { id: 'h1', name: 'Run', userId: 'user-1', metadata: { link: 'https://example.com' } }
+        ])
+      );
+      vi.mocked(db.update).mockReturnValue(update);
 
       const response = await app.handle(
         new Request('http://localhost/habits/h1', { method: 'DELETE' })
       );
 
       expect(response.status).toBe(200);
+      expect((update as unknown as { set: Mock }).set).toHaveBeenCalledWith(
+        expect.objectContaining({
+          active: false,
+          metadata: {
+            link: 'https://example.com',
+            customFields: { deletedAt: expect.any(String) }
+          }
+        })
+      );
+      expect(db.delete).toHaveBeenCalledTimes(1);
     });
   });
 
   describe('POST /habits/:id/log', () => {
-    it('should log a habit completion', async () => {
-      const logData = { date: '2024-01-01', completed: true };
+    beforeEach(() => {
+      vi.mocked(db.select).mockReturnValueOnce(
+        createMockQueryBuilder([{ id: 'h1', name: 'Run', userId: 'user-1' }])
+      );
+    });
 
-      // 1. Check existing log (empty)
-      vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([]));
-      // 2. Insert new log
+    it('should log a habit completion', async () => {
       vi.mocked(db.insert).mockReturnValueOnce(
         createMockQueryBuilder([{ id: 'l1', completed: true }])
       );
 
-      const response = await app.handle(
-        new Request('http://localhost/habits/h1/log', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(logData)
-        })
-      );
+      const response = await app.handle(logRequest({ date: '2024-01-01', completed: true }));
 
       const data = await response.json();
       expect(response.status).toBe(200);
       expect(data.completed).toBe(true);
+      expect(db.insert).toHaveBeenCalledTimes(1);
     });
 
-    it('should update existing log', async () => {
-      const logData = { date: '2024-01-01', completed: false };
+    it('should accept a second tap that arrives at the same moment', async () => {
+      const insert = createMockQueryBuilder([]);
+      vi.mocked(db.insert).mockReturnValueOnce(insert);
 
-      // 1. Check existing log (found)
-      vi.mocked(db.select).mockReturnValueOnce(
-        createMockQueryBuilder([{ id: 'l1', completed: true }])
-      );
-      // 2. Update log
+      const response = await app.handle(logRequest({ date: '2024-01-01', completed: true }));
+
+      expect(response.status).toBe(200);
+      expect(
+        (insert as unknown as { onConflictDoNothing: Mock }).onConflictDoNothing
+      ).toHaveBeenCalled();
+    });
+
+    it('should update an existing log instead of adding another', async () => {
       vi.mocked(db.update).mockReturnValueOnce(
         createMockQueryBuilder([{ id: 'l1', completed: false }])
       );
 
-      const response = await app.handle(
-        new Request('http://localhost/habits/h1/log', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(logData)
-        })
-      );
+      const response = await app.handle(logRequest({ date: '2024-01-01', completed: false }));
 
       const data = await response.json();
       expect(response.status).toBe(200);
       expect(data.completed).toBe(false);
+      expect(db.insert).not.toHaveBeenCalled();
+    });
+
+    it('should silence the reminder of the day the habit was completed on', async () => {
+      const reminderUpdate = createMockQueryBuilder([]);
+      vi.mocked(db.update)
+        .mockReturnValueOnce(createMockQueryBuilder([{ id: 'l1', completed: true }]))
+        .mockReturnValueOnce(reminderUpdate);
+
+      await app.handle(logRequest({ date: '2024-01-01', completed: true }));
+
+      expect(db.update).toHaveBeenLastCalledWith(reminders);
+      expect((reminderUpdate as unknown as { set: Mock }).set).toHaveBeenCalledWith({ sent: true });
+    });
+
+    it('should reject a date that is not a calendar day', async () => {
+      const response = await app.handle(
+        logRequest({ date: '2024-01-01T08:00:00Z', completed: true })
+      );
+
+      expect(response.status).toBe(422);
     });
   });
 
   describe('GET /habits/:id/stats', () => {
-    it('should calculate stats', async () => {
-      const mockHabit = {
-        id: 'h1',
-        name: 'Run',
-        frequency: 'daily',
-        userId: 'user-1',
-        createdAt: new Date(Date.now() - 10 * 24 * 60 * 60 * 1000) // 10 days ago
-      };
+    it('should calculate stats and the streak from the completion log', async () => {
+      vi.useFakeTimers({ now: new Date('2024-01-10T03:00:00Z'), toFake: ['Date'] });
 
-      // 1. Get Habit
-      vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([mockHabit]));
-      // 2. Get Completion Count
-      vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([{ count: 5 }]));
+      vi.mocked(db.select)
+        .mockReturnValueOnce(
+          createMockQueryBuilder([
+            {
+              id: 'h1',
+              name: 'Run',
+              frequency: 'daily',
+              userId: 'user-1',
+              createdAt: new Date('2024-01-01T03:00:00Z')
+            }
+          ])
+        )
+        .mockReturnValueOnce(
+          createMockQueryBuilder(
+            ['2024-01-07', '2024-01-08', '2024-01-09'].map((day) => ({
+              habitId: 'h1',
+              date: new Date(`${day}T00:00:00Z`),
+              completed: true
+            }))
+          )
+        );
 
       const response = await app.handle(new Request('http://localhost/habits/h1/stats'));
-
       const data = await response.json();
+      vi.useRealTimers();
+
       expect(response.status).toBe(200);
-      expect(data.totalCompletions).toBe(5);
-      expect(data.expectedOccurrences).toBeGreaterThan(0);
+      expect(data).toEqual({
+        habitId: 'h1',
+        currentStreak: 3,
+        totalCompletions: 3,
+        expectedOccurrences: 9,
+        completionRate: 33
+      });
     });
-  });
-  it('should calculate stats including complex weekly frequency', async () => {
-    // Create a habit created 15 days ago
-    // If today is Monday. 15 days ago = Sunday 2 weeks ago.
-    // Range: 15 days.
-    // Frequency: Weekly on Monday (1) and Wednesday (3).
-    // Occurrences should be calculated correctly.
-
-    const createdDate = new Date();
-    createdDate.setDate(createdDate.getDate() - 15);
-
-    const mockHabit = {
-      id: 'h2',
-      name: 'Gym',
-      frequency: 'weekly',
-      targetDays: [1, 3], // Mon, Wed
-      userId: 'user-1',
-      createdAt: createdDate
-    };
-
-    vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([mockHabit]));
-    vi.mocked(db.select).mockReturnValueOnce(createMockQueryBuilder([{ count: 2 }])); // 2 completions
-
-    const response = await app.handle(new Request('http://localhost/habits/h2/stats'));
-    const data = await response.json();
-    expect(response.status).toBe(200);
-    // Just verify it runs the logic without error and returns a number
-    expect(typeof data.expectedOccurrences).toBe('number');
-    expect(data.completionRate).toBeGreaterThanOrEqual(0);
   });
 
   describe('GET /habits?view=week (Advanced)', () => {

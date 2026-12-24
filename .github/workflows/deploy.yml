@@ -8,15 +8,19 @@ on:
 
 concurrency:
   group: deploy-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 env:
   IMAGE: registry.ham-san.net/hamflow
 
 jobs:
+  check:
+    uses: ./.github/workflows/ci.yml
+
   build-push:
     runs-on: ubuntu-latest
     environment: prod
+    needs: check
     steps:
       - uses: actions/checkout@v4
       - uses: docker/setup-buildx-action@v3
@@ -30,6 +34,8 @@ jobs:
           context: .
           file: Dockerfile
           push: true
+          build-args: |
+            APP_REVISION=${{ github.sha }}
           tags: |
             ${{ env.IMAGE }}:sha-${{ github.sha }}
             ${{ env.IMAGE }}:latest
@@ -42,7 +48,7 @@ jobs:
     needs: build-push
     steps:
       - uses: actions/checkout@v4
-      - name: Upload compose file
+      - name: Upload compose file and release scripts
         env:
           SSH_KEY: ${{ secrets.PRIVATE_KEY }}
           SSH_HOST: ${{ secrets.HOST }}
@@ -50,15 +56,12 @@ jobs:
         run: |
           install -m 600 /dev/null "$RUNNER_TEMP/deploy_key"
           printf '%s\n' "$SSH_KEY" > "$RUNNER_TEMP/deploy_key"
-          scp -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=accept-new docker-compose.prod.yml "$SSH_USER@$SSH_HOST:/home/hamweb/hamflow/"
+          scp -i "$RUNNER_TEMP/deploy_key" -o StrictHostKeyChecking=accept-new docker-compose.prod.yml .github/workflows/release.sh .github/workflows/check-pages.sh "$SSH_USER@$SSH_HOST:/home/hamweb/hamflow/"
           rm -f "$RUNNER_TEMP/deploy_key"
       - uses: appleboy/ssh-action@v1
         with:
           host: ${{ secrets.HOST }}
           username: ${{ secrets.USERNAME }}
           key: ${{ secrets.PRIVATE_KEY }}
-          script: |
-            cd /home/hamweb/hamflow
-            docker compose -f docker-compose.prod.yml pull hamflow
-            docker compose -f docker-compose.prod.yml up -d --no-build hamflow
-            docker image prune -f
+          command_timeout: 45m # the default of 10m is shorter than a slow start plus a rollback
+          script: cd /home/hamweb/hamflow && sh release.sh sha-${{ github.sha }}

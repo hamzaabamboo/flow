@@ -1,5 +1,5 @@
 # Build stage
-FROM oven/bun:alpine AS builder
+FROM oven/bun:1.3.14-alpine AS builder
 
 WORKDIR /app
 
@@ -16,7 +16,10 @@ RUN bun build src/server/index.ts --outfile=./build/server --compile --minify-wh
     chmod +x ./build/server
 
 # Production stage
-FROM oven/bun:alpine
+FROM oven/bun:1.3.14-alpine
+
+ARG APP_REVISION=unknown
+ENV APP_REVISION=${APP_REVISION}
 
 WORKDIR /app
 
@@ -37,3 +40,6 @@ CMD ["./server"]
 
 # Expose application port
 EXPOSE 3000
+
+HEALTHCHECK --interval=30s --timeout=5s --start-period=60s --retries=3 \
+    CMD wget -q -T 4 -O /dev/null http://127.0.0.1:3000/healthz || exit 1

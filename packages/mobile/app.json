@@ -44,8 +44,7 @@
       ],
       "expo-secure-store",
       "expo-notifications",
-      "./plugins/withAndroidShareTarget",
-      "./plugins/withAndroidAgendaWidget"
+      "./plugins/withAndroidShareTarget"
     ],
     "experiments": {
       "typedRoutes": true

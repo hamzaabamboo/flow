@@ -1,0 +1,10 @@
+BEGIN;
+DROP INDEX "boards_user_id_idx";
+DROP INDEX "columns_board_id_idx";
+DROP INDEX "reminders_task_id_idx";
+DROP INDEX "reminders_unsent_time_idx";
+DROP INDEX "subtasks_task_id_idx";
+DROP INDEX "tasks_user_id_idx";
+DROP INDEX "tasks_column_id_idx";
+DELETE FROM drizzle.__drizzle_migrations WHERE created_at = 1798043836937;
+COMMIT;

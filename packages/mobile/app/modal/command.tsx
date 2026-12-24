@@ -1,4 +1,4 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useRef } from 'react';
 import { View, StyleSheet, ScrollView, Platform } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
@@ -14,8 +14,8 @@ import {
   Card,
   Divider
 } from 'react-native-paper';
-import { useRouter } from 'expo-router';
-import { useParseCommand, type ParsedIntent } from '@/hooks/useParseCommand';
+import { useRouter, useLocalSearchParams } from 'expo-router';
+import { useParseCommand, type ParsedIntent, type Priority } from '@/hooks/useParseCommand';
 import { useExecuteParsedCommand } from '@/hooks/useExecuteParsedCommand';
 import { useCommandHistoryStore } from '@/store/commandHistoryStore';
 import * as Haptics from 'expo-haptics';
@@ -24,18 +24,21 @@ import { DatePickerModal } from 'react-native-paper-dates';
 import { format } from 'date-fns';
 
 const SUGGESTIONS = [
-  'Add task "Review PR" tomorrow at 2pm',
-  "What's on my agenda today?",
-  'Create task "Team meeting" urgent',
-  'Add habit "Morning workout" daily'
+  'Review PR tomorrow at 2pm',
+  'Buy milk on Friday',
+  'Remind me to call the dentist in 30 minutes',
+  'Urgent: prepare team meeting'
 ];
 
 const isExpoGo = Constants.executionEnvironment === 'storeClient';
 
-type Priority = 'low' | 'medium' | 'high' | 'urgent';
+interface Subscription {
+  remove: () => void;
+}
 
 export default function CommandModal() {
-  const [command, setCommand] = useState('');
+  const { commandText = '' } = useLocalSearchParams<{ commandText?: string }>();
+  const [command, setCommand] = useState(commandText);
   const [parsedIntent, setParsedIntent] = useState<ParsedIntent | null>(null);
 
   // Editable fields
@@ -45,8 +48,9 @@ export default function CommandModal() {
   const [editDueDate, setEditDueDate] = useState<Date | undefined>();
   const [showDatePicker, setShowDatePicker] = useState(false);
 
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<{ ok: boolean; message: string } | null>(null);
   const [isListening, setIsListening] = useState(false);
+  const voiceSubscriptions = useRef<Subscription[]>([]);
   const [voiceAvailable, setVoiceAvailable] = useState(false);
 
   const theme = useTheme();
@@ -62,23 +66,40 @@ export default function CommandModal() {
   }, [loadHistory]);
 
   useEffect(() => {
+    if (commandText) setCommand(commandText);
+  }, [commandText]);
+
+  useEffect(() => {
     if (parsedIntent?.task) {
-      setEditTitle(parsedIntent.task.title || '');
-      setEditDescription(parsedIntent.task.description || '');
-      setEditPriority((parsedIntent.task.priority as Priority) || 'medium');
-      setEditDueDate(parsedIntent.task.dueDate ? new Date(parsedIntent.task.dueDate) : undefined);
+      const { title, description, priority, deadline } = parsedIntent.task;
+      setEditTitle(title || '');
+      setEditDescription(description || '');
+      setEditPriority(priority || 'medium');
+      setEditDueDate(deadline ? new Date(deadline) : undefined);
     }
   }, [parsedIntent]);
+
+  const stopListening = () => {
+    voiceSubscriptions.current.forEach((subscription) => subscription.remove());
+    voiceSubscriptions.current = [];
+    setIsListening(false);
+  };
+
+  useEffect(() => stopListening, []);
 
   const handleParse = async () => {
     if (!command.trim()) return;
 
     try {
       const intent = await parseCommand.mutateAsync(command);
+      if (intent.action === 'list_tasks') {
+        router.replace(intent.data.path === '/tasks' ? '/tasks' : '/');
+        return;
+      }
       setParsedIntent(intent);
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch (error) {
-      setResult('Failed to parse command. Please try again.');
+      setResult({ ok: false, message: 'Failed to parse command. Please try again.' });
       console.error(error);
     }
   };
@@ -87,29 +108,24 @@ export default function CommandModal() {
     if (!parsedIntent) return;
 
     try {
-      // Update intent with edited values
-      const finalIntent: ParsedIntent = {
+      await executeCommand.mutateAsync({
         ...parsedIntent,
-        task: parsedIntent.task
-          ? {
-              ...parsedIntent.task,
-              title: editTitle,
-              description: editDescription || undefined,
-              priority: editPriority,
-              dueDate: editDueDate ? editDueDate.toISOString() : undefined
-            }
-          : undefined
-      };
-
-      await executeCommand.mutateAsync(finalIntent);
+        task: parsedIntent.task && {
+          ...parsedIntent.task,
+          title: editTitle.trim(),
+          description: editDescription.trim() || undefined,
+          priority: editPriority,
+          deadline: editDueDate?.toISOString()
+        }
+      });
       await addToHistory(command);
-      setResult('Command executed successfully!');
+      setResult({ ok: true, message: 'Saved' });
 
       setTimeout(() => {
         router.back();
       }, 1500);
     } catch (error) {
-      setResult('Failed to execute command. Please try again.');
+      setResult({ ok: false, message: 'Not saved. Check your connection and try again.' });
       console.error(error);
     }
   };
@@ -134,29 +150,37 @@ export default function CommandModal() {
 
       if (isListening) {
         ExpoSpeechRecognitionModule.abort();
-        setIsListening(false);
+        stopListening();
         await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
         return;
       }
 
       const { granted } = await ExpoSpeechRecognitionModule.requestPermissionsAsync();
       if (!granted) {
-        setResult('Microphone permission denied');
+        setResult({ ok: false, message: 'Microphone permission denied' });
         return;
       }
 
       await Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+      stopListening();
       setIsListening(true);
 
-      ExpoSpeechRecognitionModule.addListener('result', (event: any) => {
-        if (event.results && event.results.length > 0) {
-          const transcript = event.results[0].transcript;
+      voiceSubscriptions.current = [
+        ExpoSpeechRecognitionModule.addListener('result', ({ results }) => {
+          const transcript = results[0]?.transcript;
+          if (!transcript) return;
           setCommand(transcript);
-          setIsListening(false);
           setParsedIntent(null);
           Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-        }
-      });
+        }),
+        ExpoSpeechRecognitionModule.addListener('error', ({ error, message }) => {
+          if (error !== 'aborted') {
+            setResult({ ok: false, message: `Voice input failed: ${message}` });
+          }
+          stopListening();
+        }),
+        ExpoSpeechRecognitionModule.addListener('end', stopListening)
+      ];
 
       ExpoSpeechRecognitionModule.start({
         lang: 'en-US',
@@ -166,8 +190,8 @@ export default function CommandModal() {
       });
     } catch (error) {
       console.error('Voice input error:', error);
-      setIsListening(false);
-      setResult('Voice input failed: ' + (error as Error).message);
+      stopListening();
+      setResult({ ok: false, message: `Voice input failed: ${(error as Error).message}` });
       await Haptics.notificationAsync(Haptics.NotificationFeedbackType.Error);
     }
   };
@@ -191,6 +215,15 @@ export default function CommandModal() {
           </View>
 
           <Divider style={{ marginVertical: 12 }} />
+
+          {parsedIntent.description && (
+            <Text
+              variant="bodyMedium"
+              style={{ marginBottom: 12, color: theme.colors.onSurfaceVariant }}
+            >
+              {parsedIntent.description}
+            </Text>
+          )}
 
           {parsedIntent.task && (
             <View style={styles.taskPreview}>
@@ -262,24 +295,6 @@ export default function CommandModal() {
                   )}
                 </View>
               </View>
-            </View>
-          )}
-
-          {parsedIntent.habit && (
-            <View style={styles.habitPreview}>
-              <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-                <Text style={{ fontWeight: '700' }}>Habit: </Text>
-                {parsedIntent.habit.name}
-              </Text>
-              {parsedIntent.habit.frequency && (
-                <Text
-                  variant="bodySmall"
-                  style={{ color: theme.colors.onSurfaceVariant, marginTop: 4 }}
-                >
-                  <Text style={{ fontWeight: '700' }}>Frequency: </Text>
-                  {parsedIntent.habit.frequency}
-                </Text>
-              )}
             </View>
           )}
         </Card.Content>
@@ -376,7 +391,7 @@ export default function CommandModal() {
                 mode="contained"
                 onPress={handleExecute}
                 loading={executeCommand.isPending}
-                disabled={executeCommand.isPending || !editTitle.trim()}
+                disabled={executeCommand.isPending || (!!parsedIntent.task && !editTitle.trim())}
                 style={[styles.button, { marginTop: 16 }]}
                 icon="send"
               >
@@ -396,10 +411,24 @@ export default function CommandModal() {
 
             {result && (
               <View
-                style={[styles.resultContainer, { backgroundColor: theme.colors.primaryContainer }]}
+                style={[
+                  styles.resultContainer,
+                  {
+                    backgroundColor: result.ok
+                      ? theme.colors.primaryContainer
+                      : theme.colors.errorContainer
+                  }
+                ]}
               >
-                <Text variant="bodyMedium" style={{ color: theme.colors.onPrimaryContainer }}>
-                  ✓ {result}
+                <Text
+                  variant="bodyMedium"
+                  style={{
+                    color: result.ok
+                      ? theme.colors.onPrimaryContainer
+                      : theme.colors.onErrorContainer
+                  }}
+                >
+                  {result.ok ? `✓ ${result.message}` : result.message}
                 </Text>
               </View>
             )}
@@ -524,9 +553,6 @@ const styles = StyleSheet.create({
   },
   taskPreview: {
     gap: 12
-  },
-  habitPreview: {
-    gap: 8
   },
   editField: {
     backgroundColor: 'transparent'

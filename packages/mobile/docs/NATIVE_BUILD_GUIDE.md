@@ -16,7 +16,10 @@
   - Today's Agenda
   - Habits
 
-### 3. Agenda Widget (#16)
+### 3. Agenda Widget (#16), not in the build
+
+Not registered in `app.json`. See `NATIVE_FEATURES_DONE.md` for what it still needs.
+
 **Status: Ready to test**
 - Home screen widget showing today's tasks
 - Fetches data from HamFlow API
@@ -120,7 +123,7 @@ packages/mobile/
 ├── android-widget/
 │   └── AgendaWidgetProvider.kt
 ├── src/hooks/
-│   ├── useDeepLinking.ts
+│   ├── useToday.ts
 │   └── useQuickActions.ts
 └── app/modal/quick-add.tsx (updated)
 ```

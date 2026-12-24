@@ -9,6 +9,9 @@ const createMockChain = (returnValue: unknown) => {
     select: vi.fn().mockReturnThis(),
     from: vi.fn().mockReturnThis(),
     where: vi.fn().mockReturnThis(),
+    leftJoin: vi.fn().mockReturnThis(),
+    innerJoin: vi.fn().mockReturnThis(),
+    groupBy: vi.fn().mockReturnThis(),
     insert: vi.fn().mockReturnThis(),
     values: vi.fn().mockReturnThis(),
     returning: vi.fn().mockReturnThis(),
@@ -224,7 +227,9 @@ describe('Authentication Flow Integration', () => {
 
     it('should access protected routes with valid token', async () => {
       // Mock user lookup for middleware
-      mockDb.select.mockReturnValue(createMockChain([{ id: 'user-1', email: testUser.email }]));
+      mockDb.select.mockReturnValue(
+        createMockChain([{ id: 'user-1', email: testUser.email, updatedAt: new Date() }])
+      );
 
       const response = await handleRequest('/api/boards?space=work', {
         headers: {

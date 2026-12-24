@@ -63,28 +63,3 @@ export interface Board {
 export interface BoardWithColumns extends Board {
   columns: Column[];
 }
-
-export interface BoardInfo {
-  id: string;
-  name: string;
-  taskCount: number;
-  overdueCount?: number;
-  todayCount?: number;
-  columnCount?: number;
-  updatedAt?: string;
-}
-
-export interface ColumnData {
-  id: string;
-  name: string;
-  taskOrder: string[];
-  tasks: Task[];
-}
-
-export interface BoardData {
-  id: string;
-  name: string;
-  space: string;
-  columnOrder: string[];
-  columns: ColumnData[];
-}

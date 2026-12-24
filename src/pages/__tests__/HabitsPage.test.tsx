@@ -14,6 +14,12 @@ vi.mock('../../api/client', async () => {
   };
 });
 
+const confirmMock = vi.fn();
+
+vi.mock('../../utils/useDialogs', () => ({
+  useDialogs: () => ({ confirm: confirmMock })
+}));
+
 const mockSpaceContext = {
   currentSpace: 'personal' as const,
   setCurrentSpace: vi.fn(),
@@ -46,6 +52,8 @@ describe('HabitsPage', () => {
       frequency: 'daily',
       active: true,
       currentStreak: 5,
+      totalCompletions: 20,
+      completionRate: 85,
       space: 'personal',
       color: '#3b82f6'
     },
@@ -55,45 +63,24 @@ describe('HabitsPage', () => {
       frequency: 'weekly',
       targetDays: [1, 3, 5],
       active: true,
-      currentStreak: 2,
+      currentStreak: 1,
+      totalCompletions: 10,
+      completionRate: 60,
       space: 'personal'
     }
   ];
 
-  const mockStats = [
-    { habitId: 'h1', totalCompletions: 20, completionRate: 85 },
-    { habitId: 'h2', totalCompletions: 10, completionRate: 60 }
-  ];
-
   beforeEach(() => {
     vi.clearAllMocks();
+    confirmMock.mockResolvedValue(true);
 
     const habitsRoute = getMockRoute(mockApi.api.habits);
     habitsRoute.get.mockResolvedValue({ data: mockHabits, error: null });
 
-    getMockFn(habitsRoute).mockImplementation((params: unknown) => {
-      const id =
-        params && typeof params === 'object' && 'id' in params
-          ? (params as { id: string }).id
-          : params;
-      return {
-        stats: {
-          get: vi.fn().mockResolvedValue({
-            data: mockStats.find((s) => s.habitId === id) || {
-              habitId: id,
-              totalCompletions: 0,
-              completionRate: 0
-            },
-            error: null
-          })
-        },
-        patch: vi.fn().mockResolvedValue({ data: {}, error: null }),
-        delete: vi.fn().mockResolvedValue({ data: {}, error: null }),
-        log: {
-          post: vi.fn().mockResolvedValue({ data: {}, error: null })
-        }
-      };
-    });
+    getMockFn(habitsRoute).mockImplementation(() => ({
+      patch: vi.fn().mockResolvedValue({ data: {}, error: null }),
+      delete: vi.fn().mockResolvedValue({ data: {}, error: null })
+    }));
   });
 
   it('should render habits and stats', async () => {
@@ -105,10 +92,62 @@ describe('HabitsPage', () => {
     // Check summary stats
     expect(screen.getByText('Active Habits')).toBeInTheDocument();
     expect(screen.getByText('2')).toBeInTheDocument();
+    expect(screen.getByText('3 days')).toBeInTheDocument();
 
-    // Wait for stats to load
-    expect(await screen.findByText(/20 times/i)).toBeInTheDocument();
+    expect(screen.getByText(/20 times/i)).toBeInTheDocument();
     expect(screen.getByText(/85%/)).toBeInTheDocument();
+    expect(screen.getByText('5 days')).toBeInTheDocument();
+    expect(screen.getByText('1 day')).toBeInTheDocument();
+  });
+
+  it('should leave paused habits out of the summary', async () => {
+    getMockRoute(mockApi.api.habits).get.mockResolvedValue({
+      data: [mockHabits[0], { ...mockHabits[1], active: false }],
+      error: null
+    });
+
+    renderWithProviders(<HabitsPage />);
+
+    const label = await screen.findByText('Active Habits');
+    expect(label.parentElement).toHaveTextContent('Active Habits1');
+    expect(screen.getByText('Weekly Habits').parentElement).toHaveTextContent('Weekly Habits0');
+  });
+
+  it('should mark a paused habit and name the habit on each button', async () => {
+    getMockRoute(mockApi.api.habits).get.mockResolvedValue({
+      data: [mockHabits[0], { ...mockHabits[1], active: false }],
+      error: null
+    });
+
+    renderWithProviders(<HabitsPage />);
+
+    expect(await screen.findByRole('button', { name: 'Disable habit Morning Run' })).toBeVisible();
+    expect(screen.getByRole('button', { name: 'Enable habit Read Books' })).toBeVisible();
+    expect(screen.getAllByText('Paused')).toHaveLength(1);
+    expect(screen.getAllByRole('heading', { level: 1 })).toHaveLength(1);
+    expect(document.title).toBe('Habits · HamFlow');
+  });
+
+  it('should load the habits again after a failed load', async () => {
+    const user = userEvent.setup();
+    getMockRoute(mockApi.api.habits).get.mockResolvedValueOnce({
+      data: null,
+      error: { status: 502 }
+    });
+
+    renderWithProviders(<HabitsPage />);
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Morning Run')).toBeInTheDocument();
+  });
+
+  it('should say when habits cannot be loaded', async () => {
+    getMockRoute(mockApi.api.habits).get.mockResolvedValue({ data: null, error: { status: 502 } });
+
+    renderWithProviders(<HabitsPage />);
+
+    expect(await screen.findByText('Could not load your habits.')).toBeInTheDocument();
+    expect(screen.queryByText('No habits yet')).not.toBeInTheDocument();
   });
 
   it('should open create dialog and create a daily habit', async () => {
@@ -169,20 +208,7 @@ describe('HabitsPage', () => {
     const user = userEvent.setup();
     const patchMock = vi.fn().mockResolvedValue({ data: {}, error: null });
 
-    getMockFn(mockApi.api.habits).mockImplementation((params: unknown) => {
-      const id =
-        params && typeof params === 'object' && 'id' in params
-          ? (params as { id: string }).id
-          : params;
-      return {
-        patch: patchMock,
-        stats: {
-          get: vi
-            .fn()
-            .mockResolvedValue({ data: mockStats.find((s) => s.habitId === id), error: null })
-        }
-      };
-    });
+    getMockFn(mockApi.api.habits).mockImplementation(() => ({ patch: patchMock }));
 
     renderWithProviders(<HabitsPage />);
     await screen.findByText('Morning Run');
@@ -197,20 +223,7 @@ describe('HabitsPage', () => {
     const user = userEvent.setup();
     const deleteMock = vi.fn().mockResolvedValue({ data: {}, error: null });
 
-    getMockFn(mockApi.api.habits).mockImplementation((params: unknown) => {
-      const id =
-        params && typeof params === 'object' && 'id' in params
-          ? (params as { id: string }).id
-          : params;
-      return {
-        delete: deleteMock,
-        stats: {
-          get: vi
-            .fn()
-            .mockResolvedValue({ data: mockStats.find((s) => s.habitId === id), error: null })
-        }
-      };
-    });
+    getMockFn(mockApi.api.habits).mockImplementation(() => ({ delete: deleteMock }));
 
     renderWithProviders(<HabitsPage />);
     await screen.findByText('Morning Run');
@@ -221,30 +234,31 @@ describe('HabitsPage', () => {
     expect(deleteMock).toHaveBeenCalled();
   });
 
+  it('should keep a habit when the delete is not confirmed', async () => {
+    const user = userEvent.setup();
+    const deleteMock = vi.fn();
+    confirmMock.mockResolvedValue(false);
+    getMockFn(mockApi.api.habits).mockImplementation(() => ({ delete: deleteMock }));
+
+    renderWithProviders(<HabitsPage />);
+    await screen.findByText('Morning Run');
+    await user.click(screen.getAllByLabelText(/Delete habit/i)[0]);
+
+    expect(confirmMock).toHaveBeenCalled();
+    expect(deleteMock).not.toHaveBeenCalled();
+  });
+
   it('should open edit dialog and update habit', async () => {
     const user = userEvent.setup();
     const patchMock = vi.fn().mockResolvedValue({ data: {}, error: null });
 
-    getMockFn(mockApi.api.habits).mockImplementation((params: unknown) => {
-      const id =
-        params && typeof params === 'object' && 'id' in params
-          ? (params as { id: string }).id
-          : params;
-      return {
-        patch: patchMock,
-        stats: {
-          get: vi
-            .fn()
-            .mockResolvedValue({ data: mockStats.find((s) => s.habitId === id), error: null })
-        }
-      };
-    });
+    getMockFn(mockApi.api.habits).mockImplementation(() => ({ patch: patchMock }));
 
     renderWithProviders(<HabitsPage />);
 
     await waitFor(() => expect(screen.getByText('Morning Run')).toBeInTheDocument());
 
-    const editBtns = screen.getAllByLabelText('Edit habit');
+    const editBtns = screen.getAllByLabelText(/^Edit habit/);
     await user.click(editBtns[0]);
 
     expect(screen.getByText('Edit Habit')).toBeInTheDocument();

@@ -1,5 +1,6 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
 import * as Haptics from 'expo-haptics';
+import { format } from 'date-fns';
 import { api } from '@/api/client';
 
 interface CompleteHabitParams {
@@ -13,14 +14,8 @@ export const useCompleteHabit = () => {
 
   return useMutation({
     mutationFn: async ({ habitId, date, completed }: CompleteHabitParams) => {
-      console.log('[useCompleteHabit] Toggling habit:', habitId, 'for date:', date, 'completed:', completed);
-
-      // Format date as YYYY-MM-DD
-      const dateStr = date.toISOString().split('T')[0];
-
-      // Use the correct endpoint: POST /api/habits/{id}/log
       const { data, error } = await api.api.habits({ id: habitId }).log.post({
-        date: dateStr,
+        date: format(date, 'yyyy-MM-dd'),
         completed
       });
 
@@ -29,7 +24,6 @@ export const useCompleteHabit = () => {
         throw new Error(`Failed to toggle habit: ${error.status}`);
       }
 
-      console.log('[useCompleteHabit] Habit toggled successfully');
       return data;
     },
     onSuccess: () => {

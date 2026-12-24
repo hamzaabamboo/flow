@@ -1,20 +1,19 @@
 import { useQuery } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
+import { format } from 'date-fns';
 import { useAuthStore } from '@/store/authStore';
 import { api } from '@/api/client';
 import type { Habit, Space } from '@/types';
 
-export const useHabits = (space: Space, date?: Date) => {
+export const useHabits = (space: Space, date: Date = new Date()) => {
   const router = useRouter();
   const logout = useAuthStore((state) => state.logout);
 
-  const dateStr = date ? date.toISOString().split('T')[0] : new Date().toISOString().split('T')[0];
+  const dateStr = format(date, 'yyyy-MM-dd');
 
   const query = useQuery({
     queryKey: ['habits', space, dateStr],
     queryFn: async (): Promise<Habit[]> => {
-      console.log('[useHabits] Fetching habits for space:', space, 'date:', dateStr);
-
       const { data, error } = await api.api.habits.get({
         query: { space, date: dateStr }
       });
@@ -31,11 +30,7 @@ export const useHabits = (space: Space, date?: Date) => {
         throw new Error(`Failed to fetch habits: ${error.status}`);
       }
 
-      const habits = (data ?? []) as Habit[];
-      console.log('[useHabits] Received habits:', habits.length);
-      console.log('[useHabits] First habit:', habits[0]);
-      console.log('[useHabits] Completed habits:', habits.filter(h => h.completedToday).length);
-      return habits;
+      return (data ?? []) as Habit[];
     },
     retry: (failureCount, error) => {
       // Don't retry on 401

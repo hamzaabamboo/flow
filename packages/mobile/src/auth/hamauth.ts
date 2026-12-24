@@ -137,32 +137,24 @@ export async function fetchUserInfo(accessToken: string): Promise<HamAuthUserInf
 
 /**
  * Refresh access token using refresh token
- * @param refreshToken - The refresh token
- * @returns New tokens
+ * Throws the OAuth error when HamAuth refuses the token, or the network error
  */
-export async function refreshAccessToken(refreshToken: string): Promise<HamAuthTokens | null> {
-  try {
-    const discovery = createDiscovery();
+export async function refreshAccessToken(refreshToken: string): Promise<HamAuthTokens> {
+  const tokenResult = await AuthSession.refreshAsync(
+    {
+      clientId: HAMAUTH_CONFIG.clientId,
+      refreshToken
+    },
+    createDiscovery()
+  );
 
-    const tokenResult = await AuthSession.refreshAsync(
-      {
-        clientId: HAMAUTH_CONFIG.clientId,
-        refreshToken
-      },
-      discovery
-    );
-
-    return {
-      accessToken: tokenResult.accessToken,
-      refreshToken: tokenResult.refreshToken,
-      idToken: tokenResult.idToken,
-      expiresIn: tokenResult.expiresIn,
-      tokenType: tokenResult.tokenType || 'Bearer'
-    };
-  } catch (error) {
-    console.error('Error refreshing token:', error);
-    return null;
-  }
+  return {
+    accessToken: tokenResult.accessToken,
+    refreshToken: tokenResult.refreshToken,
+    idToken: tokenResult.idToken,
+    expiresIn: tokenResult.expiresIn,
+    tokenType: tokenResult.tokenType || 'Bearer'
+  };
 }
 
 /**

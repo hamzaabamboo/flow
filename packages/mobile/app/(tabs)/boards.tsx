@@ -1,5 +1,6 @@
 import { View, StyleSheet, ScrollView, RefreshControl } from 'react-native';
-import { Surface, Text, useTheme, Card, FAB, IconButton } from 'react-native-paper';
+import { Surface, Text, useTheme, Button, Card, IconButton } from 'react-native-paper';
+import { useRouter } from 'expo-router';
 import * as Haptics from 'expo-haptics';
 import { useBoards } from '@/hooks/useBoards';
 import { useSpaceStore } from '@/store/spaceStore';
@@ -57,19 +58,14 @@ function BoardCard({ board, onPress }: BoardCardProps) {
 export default function BoardsScreen() {
   const theme = useTheme();
   const currentSpace = useSpaceStore((state) => state.currentSpace);
-  const { data: boards, isLoading, refetch } = useBoards(currentSpace);
+  const router = useRouter();
+  const { data: boards, isLoading, isError, refetch } = useBoards(currentSpace);
 
-  // eslint-disable-next-line unicorn/consistent-function-scoping
-  const handleBoardPress = (boardId: string) => {
-    // TODO: Navigate to board detail/kanban view
-    console.log('Open board:', boardId);
-  };
-
-  const handleCreateBoard = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
-    // TODO: Open create board modal
-    console.log('Create new board');
-  };
+  const openBoard = (board: Board) =>
+    router.navigate({
+      pathname: '/tasks',
+      params: { boardId: board.id, boardName: board.name }
+    });
 
   return (
     <Surface style={[styles.container, { backgroundColor: theme.colors.background }]}>
@@ -79,7 +75,7 @@ export default function BoardsScreen() {
           Boards
         </Text>
         <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant }}>
-          Organize tasks with Kanban boards
+          Tap a board to see its open tasks
         </Text>
       </View>
 
@@ -87,11 +83,17 @@ export default function BoardsScreen() {
       {!boards || boards.length === 0 ? (
         <View style={styles.emptyState}>
           <Text variant="bodyLarge" style={{ color: theme.colors.onSurfaceVariant }}>
-            {isLoading ? 'Loading boards...' : 'No boards yet'}
+            {isLoading
+              ? 'Loading boards...'
+              : isError
+                ? 'Could not load your boards'
+                : 'No boards in this space'}
           </Text>
-          <Text variant="bodyMedium" style={{ color: theme.colors.onSurfaceVariant, marginTop: 8 }}>
-            Create your first board to get started
-          </Text>
+          {isError && (
+            <Button mode="outlined" onPress={() => refetch()} style={styles.retry}>
+              Try again
+            </Button>
+          )}
         </View>
       ) : (
         <ScrollView
@@ -100,18 +102,10 @@ export default function BoardsScreen() {
           refreshControl={<RefreshControl refreshing={isLoading} onRefresh={refetch} />}
         >
           {boards.map((board) => (
-            <BoardCard key={board.id} board={board} onPress={() => handleBoardPress(board.id)} />
+            <BoardCard key={board.id} board={board} onPress={() => openBoard(board)} />
           ))}
         </ScrollView>
       )}
-
-      {/* FAB */}
-      <FAB
-        icon="plus"
-        label="New Board"
-        style={[styles.fab, { backgroundColor: theme.colors.primary }]}
-        onPress={handleCreateBoard}
-      />
     </Surface>
   );
 }
@@ -168,10 +162,7 @@ const styles = StyleSheet.create({
     marginTop: 8,
     gap: 12
   },
-  fab: {
-    position: 'absolute',
-    margin: 16,
-    right: 0,
-    bottom: 0
+  retry: {
+    marginTop: 12
   }
 });

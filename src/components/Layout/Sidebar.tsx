@@ -1,24 +1,23 @@
-import React from 'react';
-import { SidebarContent } from './SidebarContent';
+import type { ComponentProps } from 'react';
 import { Box } from 'styled-system/jsx';
+import { SidebarContent } from './SidebarContent';
 
-export function Sidebar() {
+export function Sidebar(props: ComponentProps<typeof SidebarContent>) {
   return (
     <Box
-      display="flex"
+      as="aside"
+      display={{ base: 'none', lg: 'block' }}
       zIndex="40"
       position="fixed"
       top="0"
       left="0"
-      flexDirection="column"
-      borderColor="border.default"
+      borderColor="border.subtle"
       borderRightWidth="1px"
-      width="280px"
-      height="100vh"
+      w="232px"
+      h="100dvh"
       bg="bg.default"
-      overflow="hidden"
     >
-      <SidebarContent />
+      <SidebarContent {...props} />
     </Box>
   );
 }

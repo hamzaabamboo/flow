@@ -1,10 +1,7 @@
 import { render, screen, fireEvent } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { CarryOverControls } from '../CarryOverControls';
-import { endOfDay, addDays, addWeeks, endOfMonth } from 'date-fns';
-import { nowInJst } from '../../../shared/utils/timezone';
-import React from 'react';
 
 // Mock SimpleDatePicker to avoid complex Ark UI interactions in this test
 vi.mock('../../ui/simple-date-picker', () => ({
@@ -21,25 +18,29 @@ describe('CarryOverControls', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
+    vi.useFakeTimers({ now: new Date('2026-12-24T00:30:00+09:00'), toFake: ['Date'] });
   });
 
-  it('should render correct options and call onCarryOver for "End of Today"', async () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('should render correct options and call onCarryOver for "Today"', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     // Check for title
-    expect(screen.getByText('Carry Over Task')).toBeInTheDocument();
+    expect(screen.getByText('Carry over 2 tasks')).toBeInTheDocument();
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
-    const expectedDate = endOfDay(nowInJst());
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(expectedDate);
+    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2026-12-24');
   });
 
   it('should call onCarryOver for "Tomorrow"', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     // Open select (trigger has role combobox)
     const trigger = screen.getByRole('combobox');
@@ -49,16 +50,15 @@ describe('CarryOverControls', () => {
     const option = await screen.findByRole('option', { name: 'Tomorrow' });
     await user.click(option);
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
-    const expectedDate = endOfDay(addDays(nowInJst(), 1));
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(expectedDate);
+    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2026-12-25');
   });
 
   it('should call onCarryOver for "Next Week"', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     const trigger = screen.getByRole('combobox');
     await user.click(trigger);
@@ -66,16 +66,15 @@ describe('CarryOverControls', () => {
     const option = await screen.findByRole('option', { name: 'Next Week' });
     await user.click(option);
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
-    const expectedDate = endOfDay(addWeeks(nowInJst(), 1));
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(expectedDate);
+    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2026-12-31');
   });
 
   it('should call onCarryOver for "End of Month"', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     const trigger = screen.getByRole('combobox');
     await user.click(trigger);
@@ -83,16 +82,15 @@ describe('CarryOverControls', () => {
     const option = await screen.findByRole('option', { name: 'End of Month' });
     await user.click(option);
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
-    const expectedDate = endOfMonth(nowInJst());
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(expectedDate);
+    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2026-12-31');
   });
 
   it('should handle custom date selection', async () => {
     const user = userEvent.setup();
-    render(<CarryOverControls open={true} {...mockHandlers} />);
+    render(<CarryOverControls open={true} title="Carry over 2 tasks" {...mockHandlers} />);
 
     const trigger = screen.getByRole('combobox');
     await user.click(trigger);
@@ -102,15 +100,12 @@ describe('CarryOverControls', () => {
 
     // Should show date picker
     const datePicker = screen.getByRole('textbox');
-    fireEvent.change(datePicker, { target: { value: '2026-12-31' } });
+    fireEvent.change(datePicker, { target: { value: '2027-01-15' } });
 
-    const submitBtn = screen.getByRole('button', { name: /Move Task/i });
+    const submitBtn = screen.getByRole('button', { name: 'Carry over' });
     await user.click(submitBtn);
 
-    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith(expect.any(Date));
-    const calledDate = mockHandlers.onCarryOver.mock.calls[0][0];
-    expect(calledDate.getFullYear()).toBe(2026);
-    expect(calledDate.getMonth()).toBe(11); // December
-    expect(calledDate.getDate()).toBe(31);
+    expect(mockHandlers.onCarryOver).toHaveBeenCalledWith('2027-01-15');
+    expect(screen.getByText('Fri, Jan 15, 2027')).toBeInTheDocument();
   });
 });

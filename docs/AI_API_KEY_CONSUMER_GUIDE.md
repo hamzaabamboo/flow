@@ -126,8 +126,8 @@ All routes below are under `/api` unless noted.
 - External calendars: `GET /external-calendars`, `POST /external-calendars`, `PATCH /external-calendars/:id`, `DELETE /external-calendars/:id`
 
 ### Non-`/api` interfaces
-- Webhooks (public): `POST /webhook/hambot`, `POST /webhook/github`
-- WebSocket realtime: `GET /ws?token=<jwt>`
+- Webhooks: `POST /webhook/hambot`, `POST /webhook/github`. Refused unless `HAMBOT_WEBHOOK_SECRET` or `GITHUB_WEBHOOK_SECRET` is set and the raw body is signed with it (HMAC-SHA256, hex) in `x-hambot-signature` or `x-hub-signature-256: sha256=...`
+- WebSocket realtime: `GET /ws`, authenticated by the session cookie
 
 ## 6) End-to-End Example (cURL)
 

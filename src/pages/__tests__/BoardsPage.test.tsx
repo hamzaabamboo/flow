@@ -78,8 +78,8 @@ const renderWithProviders = (
 
 describe('BoardsPage', () => {
   const mockBoards = [
-    { id: 'b1', name: 'Project Alpha', updatedAt: new Date().toISOString() },
-    { id: 'b2', name: 'Project Beta', updatedAt: new Date(Date.now() - 1000).toISOString() }
+    { id: 'b2', name: 'Project Beta', taskCount: 12, lastActivityAt: '2026-12-20T03:00:00Z' },
+    { id: 'b1', name: 'Project Alpha', taskCount: 1, lastActivityAt: '2026-12-24T03:00:00Z' }
   ];
 
   beforeEach(() => {
@@ -94,7 +94,27 @@ describe('BoardsPage', () => {
     renderWithProviders(<BoardsPage />);
 
     expect(await screen.findByText('Project Alpha')).toBeInTheDocument();
-    expect(screen.getByText('Project Beta')).toBeInTheDocument();
+    expect(
+      screen.getAllByRole('heading', { level: 2 }).map(({ textContent }) => textContent)
+    ).toEqual(['Project Alpha', 'Project Beta']);
+    expect(screen.getByText('1 open task')).toBeInTheDocument();
+    expect(screen.getByText('12 open tasks')).toBeInTheDocument();
+    expect(screen.getByText(/Last activity Dec 24/)).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: /Project Alpha/ })).toHaveAttribute(
+      'href',
+      '/board/b1'
+    );
+    expect(screen.getByRole('heading', { level: 1, name: 'Boards' })).toBeInTheDocument();
+  });
+
+  it('should not claim there are no boards when loading fails', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response('', { status: 500 }));
+    const user = userEvent.setup();
+    renderWithProviders(<BoardsPage />);
+
+    await user.click(await screen.findByRole('button', { name: 'Try again' }));
+
+    expect(await screen.findByText('Project Alpha')).toBeInTheDocument();
   });
 
   it('should show login prompt when not authenticated', () => {

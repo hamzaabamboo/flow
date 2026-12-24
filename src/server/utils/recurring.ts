@@ -1,7 +1,12 @@
 import type { Task } from '../../shared/types/board';
 import type { CalendarEvent } from '../../shared/types/calendar';
 import { getTaskCompletionState } from './taskCompletion';
-import { getJstDateComponents } from '../../shared/utils/timezone';
+import {
+  fromJstDayNumber,
+  getJstMsOfDay,
+  toJstDateKey,
+  toJstDayNumber
+} from '../../shared/utils/timezone';
 
 type RecurringTaskSource = Task | CalendarEvent;
 
@@ -27,10 +32,20 @@ export interface ResolveRecurringOptions {
   maxOverduePerTask?: number;
 }
 
-export const toInstanceDateKey = (date: Date) => {
-  const { year, month, day } = getJstDateComponents(date);
-  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-};
+const DAY_MS = 24 * 60 * 60 * 1000;
+const MINUTE_MS = 60 * 1000;
+const DAYS_PER_STEP = new Map([
+  ['daily', 1],
+  ['weekly', 7],
+  ['biweekly', 14]
+]);
+const MONTHS_PER_STEP = new Map([
+  ['monthly', 1],
+  ['end_of_month', 1],
+  ['yearly', 12]
+]);
+
+export const toInstanceDateKey = (date: Date) => toJstDateKey(date);
 
 export const isSeriesEndedBy = (
   recurringEndDate: Date | string | null | undefined,
@@ -54,12 +69,6 @@ export function buildExceptionsMap(
   }
   return map;
 }
-
-const isAfterRecurringEndDate = (instanceDateKey: string, recurringEndDate: Date | null) =>
-  Boolean(recurringEndDate && instanceDateKey > toInstanceDateKey(recurringEndDate));
-
-const isWithinWindow = (date: Date, startDate: Date, endDate: Date) =>
-  date >= startDate && date <= endDate;
 
 const buildRecurringEvent = (
   formattedTask: CalendarEvent,
@@ -92,111 +101,52 @@ const buildRecurringEvent = (
   return event;
 };
 
-const generateRawOccurrences = (
-  taskDueDate: Date,
+const dueTime = (event: CalendarEvent) => new Date(event.dueDate!).getTime();
+
+const listMonthlyOccurrenceDays = (
   pattern: string,
-  startDate: Date,
-  effectiveEndDate: Date,
-  recurringEndDate: Date | null
-): Array<{ date: Date; instanceDate: string }> => {
-  const results: Array<{ date: Date; instanceDate: string }> = [];
+  step: number,
+  anchorDay: number,
+  firstDay: number,
+  lastDay: number
+): number[] => {
+  const days: number[] = [];
+  const anchor = new Date(anchorDay * DAY_MS);
+  const first = new Date(firstDay * DAY_MS);
+  const anchorMonth = anchor.getUTCFullYear() * 12 + anchor.getUTCMonth();
+  const firstMonth = first.getUTCFullYear() * 12 + first.getUTCMonth();
+  const skippedSteps = Math.max(0, Math.floor((firstMonth - anchorMonth) / step));
 
-  if (pattern === 'daily') {
-    const startDay = new Date(startDate);
-    startDay.setUTCHours(0, 0, 0, 0);
+  for (let month = anchorMonth + skippedSteps * step; ; month += step) {
+    const year = Math.floor(month / 12);
+    const lastDayOfMonth = new Date(Date.UTC(year, (month % 12) + 1, 0)).getUTCDate();
+    const dayOfMonth =
+      pattern === 'end_of_month' ? lastDayOfMonth : Math.min(anchor.getUTCDate(), lastDayOfMonth);
+    const day = Date.UTC(year, month % 12, dayOfMonth) / DAY_MS;
 
-    const taskStartDay = new Date(taskDueDate);
-    taskStartDay.setUTCHours(0, 0, 0, 0);
-
-    const currentDay = taskStartDay < startDay ? new Date(startDay) : new Date(taskStartDay);
-    currentDay.setUTCHours(0, 0, 0, 0);
-
-    for (
-      ;
-      currentDay.getTime() <= effectiveEndDate.getTime();
-      currentDay.setUTCDate(currentDay.getUTCDate() + 1)
-    ) {
-      const instance = new Date(currentDay);
-      instance.setUTCHours(taskDueDate.getUTCHours(), taskDueDate.getUTCMinutes(), 0, 0);
-      if (!isWithinWindow(instance, startDate, effectiveEndDate)) continue;
-
-      const dateStr = toInstanceDateKey(instance);
-      if (isAfterRecurringEndDate(dateStr, recurringEndDate)) break;
-      results.push({ date: instance, instanceDate: dateStr });
-    }
-  } else if (pattern === 'weekly') {
-    const current = new Date(Math.max(taskDueDate.getTime(), startDate.getTime()));
-    current.setUTCHours(taskDueDate.getUTCHours(), taskDueDate.getUTCMinutes(), 0, 0);
-
-    for (
-      ;
-      current.getTime() <= effectiveEndDate.getTime();
-      current.setUTCDate(current.getUTCDate() + 1)
-    ) {
-      if (current >= startDate && current.getUTCDay() === taskDueDate.getUTCDay()) {
-        const dateStr = toInstanceDateKey(current);
-        if (isAfterRecurringEndDate(dateStr, recurringEndDate)) break;
-        results.push({ date: new Date(current), instanceDate: dateStr });
-      }
-    }
-  } else if (pattern === 'biweekly') {
-    const current = new Date(Math.max(taskDueDate.getTime(), startDate.getTime()));
-    current.setUTCHours(taskDueDate.getUTCHours(), taskDueDate.getUTCMinutes(), 0, 0);
-
-    for (
-      ;
-      current.getTime() <= effectiveEndDate.getTime();
-      current.setUTCDate(current.getUTCDate() + 1)
-    ) {
-      if (current >= startDate && current.getUTCDay() === taskDueDate.getUTCDay()) {
-        const weeksDiff = Math.floor(
-          (current.getTime() - taskDueDate.getTime()) / (7 * 24 * 60 * 60 * 1000)
-        );
-        if (weeksDiff % 2 === 0) {
-          const dateStr = toInstanceDateKey(current);
-          if (isAfterRecurringEndDate(dateStr, recurringEndDate)) break;
-          results.push({ date: new Date(current), instanceDate: dateStr });
-        }
-      }
-    }
-  } else if (pattern === 'monthly') {
-    const current = new Date(taskDueDate);
-    current.setUTCHours(taskDueDate.getUTCHours(), taskDueDate.getUTCMinutes(), 0, 0);
-
-    for (
-      ;
-      current.getTime() <= effectiveEndDate.getTime();
-      current.setUTCMonth(current.getUTCMonth() + 1)
-    ) {
-      if (current >= startDate) {
-        const dateStr = toInstanceDateKey(current);
-        if (isAfterRecurringEndDate(dateStr, recurringEndDate)) break;
-        results.push({ date: new Date(current), instanceDate: dateStr });
-      }
-    }
-  } else if (pattern === 'end_of_month') {
-    const current = new Date(taskDueDate);
-    current.setUTCDate(1);
-    current.setUTCHours(taskDueDate.getUTCHours(), taskDueDate.getUTCMinutes(), 0, 0);
-
-    for (
-      ;
-      current.getTime() <= effectiveEndDate.getTime();
-      current.setUTCMonth(current.getUTCMonth() + 1)
-    ) {
-      const lastDayTimestamp = Date.UTC(current.getUTCFullYear(), current.getUTCMonth() + 1, 0);
-      const lastDay = new Date(lastDayTimestamp);
-      lastDay.setUTCHours(taskDueDate.getUTCHours(), taskDueDate.getUTCMinutes(), 0, 0);
-
-      if (lastDay >= startDate && lastDay <= effectiveEndDate) {
-        const dateStr = toInstanceDateKey(lastDay);
-        if (isAfterRecurringEndDate(dateStr, recurringEndDate)) break;
-        results.push({ date: new Date(lastDay), instanceDate: dateStr });
-      }
-    }
+    if (day > lastDay) return days;
+    if (day >= firstDay) days.push(day);
   }
+};
 
-  return results;
+const listOccurrenceDays = (
+  pattern: string,
+  anchorDay: number,
+  firstDay: number,
+  lastDay: number
+): number[] => {
+  const months = MONTHS_PER_STEP.get(pattern);
+  if (months) return listMonthlyOccurrenceDays(pattern, months, anchorDay, firstDay, lastDay);
+
+  const step = DAYS_PER_STEP.get(pattern);
+  if (!step) return anchorDay >= firstDay && anchorDay <= lastDay ? [anchorDay] : [];
+
+  const days: number[] = [];
+  const skippedSteps = Math.max(0, Math.ceil((firstDay - anchorDay) / step));
+  for (let day = anchorDay + skippedSteps * step; day <= lastDay; day += step) {
+    days.push(day);
+  }
+  return days;
 };
 
 const isInModeWindow = (
@@ -257,90 +207,55 @@ export function resolveRecurringInstances({
       continue;
     }
 
-    const pattern = task.recurringPattern.toLowerCase();
-    const recurringEndDate = task.recurringEndDate ? new Date(task.recurringEndDate) : null;
-    const effectiveEndDate =
-      recurringEndDate && recurringEndDate < windowEnd ? recurringEndDate : windowEnd;
-
-    const knownPatterns = new Set(['daily', 'weekly', 'biweekly', 'monthly', 'end_of_month']);
-    if (!knownPatterns.has(pattern)) {
-      if (isInModeWindow(taskDueDate, windowStart, windowEnd, mode)) {
-        events.push({
-          ...formattedTask,
-          dueDate: task.dueDate,
-          completed: getTaskCompletionState(task)
-        });
-      }
-      continue;
-    }
-
+    const anchorDay = toJstDayNumber(taskDueDate);
+    const timeOfDay = Math.floor(getJstMsOfDay(taskDueDate) / MINUTE_MS) * MINUTE_MS;
+    const seriesEndDay = task.recurringEndDate
+      ? toJstDayNumber(new Date(task.recurringEndDate))
+      : Infinity;
     const taskExceptions = exceptionsMap?.get(task.id);
     const taskCompletedDates = completionMap.get(task.id);
-    const emittedKeys = new Set<string>();
     const taskEvents: CalendarEvent[] = [];
 
-    const rawOccurrences = generateRawOccurrences(
-      taskDueDate,
-      pattern,
-      windowStart,
-      effectiveEndDate,
-      recurringEndDate
+    const addInstance = (
+      dueDate: Date,
+      instanceDate: string,
+      exception?: RecurrenceExceptionRecord
+    ) => {
+      if (!isInModeWindow(dueDate, windowStart, windowEnd, mode)) return;
+      const isCompleted = taskCompletedDates?.has(instanceDate) ?? false;
+      if (mode === 'overdue' && isCompleted) return;
+      taskEvents.push(
+        buildRecurringEvent(formattedTask, dueDate, instanceDate, isCompleted, exception)
+      );
+    };
+
+    const occurrenceDays = listOccurrenceDays(
+      task.recurringPattern.toLowerCase(),
+      anchorDay,
+      toJstDayNumber(windowStart),
+      Math.min(toJstDayNumber(windowEnd), seriesEndDay)
     );
 
-    for (const occ of rawOccurrences) {
-      const exc = taskExceptions?.get(occ.instanceDate);
-      if (exc?.kind === 'skip') {
-        emittedKeys.add(occ.instanceDate);
-        continue;
-      }
-
-      if (exc?.kind === 'move' && exc.movedTo) {
-        const movedToDate = exc.movedTo instanceof Date ? exc.movedTo : new Date(exc.movedTo);
-        emittedKeys.add(occ.instanceDate);
-        if (isInModeWindow(movedToDate, windowStart, windowEnd, mode)) {
-          const isCompleted = taskCompletedDates?.has(occ.instanceDate) ?? false;
-          if (mode === 'overdue' && isCompleted) continue;
-          taskEvents.push(
-            buildRecurringEvent(formattedTask, movedToDate, occ.instanceDate, isCompleted, exc)
-          );
-        }
-        continue;
-      }
-
-      if (!isInModeWindow(occ.date, windowStart, windowEnd, mode)) continue;
-      if (emittedKeys.has(occ.instanceDate)) continue;
-      emittedKeys.add(occ.instanceDate);
-      const isCompleted = taskCompletedDates?.has(occ.instanceDate) ?? false;
-      if (mode === 'overdue' && isCompleted) continue;
-      taskEvents.push(
-        buildRecurringEvent(formattedTask, occ.date, occ.instanceDate, isCompleted, exc)
-      );
+    for (const day of occurrenceDays) {
+      const occurrence = fromJstDayNumber(day, timeOfDay);
+      const instanceDate = toInstanceDateKey(occurrence);
+      const exception = taskExceptions?.get(instanceDate);
+      const isMovedAway = exception?.kind === 'move' && exception.movedTo;
+      if (exception?.kind === 'skip' || isMovedAway) continue;
+      addInstance(occurrence, instanceDate, exception);
     }
 
-    if (taskExceptions) {
-      for (const exc of taskExceptions.values()) {
-        if (exc.kind !== 'move' || !exc.movedTo) continue;
-        if (emittedKeys.has(exc.instanceDate)) continue;
-        const movedToDate = exc.movedTo instanceof Date ? exc.movedTo : new Date(exc.movedTo);
-        if (!isInModeWindow(movedToDate, windowStart, windowEnd, mode)) continue;
-        const isCompleted = taskCompletedDates?.has(exc.instanceDate) ?? false;
-        if (mode === 'overdue' && isCompleted) continue;
-        emittedKeys.add(exc.instanceDate);
-        taskEvents.push(
-          buildRecurringEvent(formattedTask, movedToDate, exc.instanceDate, isCompleted, exc)
-        );
-      }
+    for (const exception of taskExceptions?.values() ?? []) {
+      if (exception.kind !== 'move' || !exception.movedTo) continue;
+      if (Date.parse(exception.instanceDate) / DAY_MS > seriesEndDay) continue;
+      addInstance(new Date(exception.movedTo), exception.instanceDate, exception);
     }
 
     if (mode === 'overdue' && maxOverduePerTask && taskEvents.length > maxOverduePerTask) {
-      taskEvents.sort((a, b) => {
-        const aTime = a.dueDate ? new Date(a.dueDate).getTime() : 0;
-        const bTime = b.dueDate ? new Date(b.dueDate).getTime() : 0;
-        return bTime - aTime;
-      });
+      taskEvents.sort((a, b) => dueTime(b) - dueTime(a));
       events.push(...taskEvents.slice(0, maxOverduePerTask));
     } else {
-      events.push(...taskEvents);
+      events.push(...taskEvents.toSorted((a, b) => dueTime(a) - dueTime(b)));
     }
   }
 
