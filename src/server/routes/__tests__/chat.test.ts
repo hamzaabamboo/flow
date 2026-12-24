@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Elysia } from 'elysia';
 import { chatAssistant } from '../../../mastra/agents/chatAssistant';
 import { db } from '../../db';
+import { loadExternalEvents } from '../../services/agenda-events';
 import { chatRoutes } from '../chat';
 
 const builders = vi.hoisted(() => ({ queue: [] as unknown[][], limits: [] as number[] }));
@@ -35,6 +36,10 @@ vi.mock('../../auth/withAuth', async () => {
   };
 });
 
+vi.mock('../../services/agenda-events', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../../services/agenda-events')>()),
+  loadExternalEvents: vi.fn()
+}));
 vi.mock('../../websocket', () => ({ wsManager: { broadcastToUser: vi.fn() } }));
 vi.mock('../../services/reminder-sync', () => ({ ReminderSyncService: vi.fn() }));
 vi.mock('../../../mastra/agents/chatAssistant', async (importOriginal) => ({
@@ -88,6 +93,7 @@ describe('Chat Routes', () => {
     builders.limits = [];
     builders.queue = [[board], boardColumns, [openTask({})]];
     mockAnswer({ reply: 'One open task: Fix login.' });
+    vi.mocked(loadExternalEvents).mockResolvedValue([]);
   });
 
   afterEach(() => {
@@ -119,6 +125,30 @@ describe('Chat Routes', () => {
     expect(content).toContain('"repeats":"daily","firstDue":"2026-01-01T09:00:00+09:00"');
     expect(content).toContain('What is due today?');
     expect(builders.limits).toEqual([30]);
+  });
+
+  it('should give the assistant the week and the calendar events of the next 14 days', async () => {
+    const event = { type: 'external', externalCalendarName: 'Eventernote' } as const;
+    vi.mocked(loadExternalEvents).mockResolvedValue([
+      { ...event, id: 'e2', title: 'Concert', dueDate: '2026-12-26T01:30:00.000Z' },
+      { ...event, id: 'e1', title: 'Screening', dueDate: '2026-12-25T09:00:00.000Z' }
+    ]);
+
+    await post({ message: 'What is on this week?', space: 'personal' });
+
+    expect(loadExternalEvents).toHaveBeenCalledWith(db, {
+      userId: 'user-1',
+      space: 'personal',
+      start: new Date('2026-12-24T15:00:00.000Z'),
+      end: new Date('2027-01-08T14:59:59.000Z')
+    });
+    const { content } = sentMessages().at(-1)!;
+    expect(content).toContain('This week: 2026-12-21 to 2026-12-27');
+    expect(content).toContain('Next week: 2026-12-28 to 2027-01-03');
+    expect(content).toContain(
+      '{"title":"Screening","start":"2026-12-25T18:00:00+09:00","calendar":"Eventernote"}\n' +
+        '{"title":"Concert","start":"2026-12-26T10:30:00+09:00","calendar":"Eventernote"}'
+    );
   });
 
   it('should tell the assistant which space is open', async () => {
