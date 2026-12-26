@@ -4,7 +4,11 @@ import type { Task } from '../../shared/types';
 import { useSpace } from '../../contexts/SpaceContext';
 import { useToaster } from '../../contexts/ToasterContext';
 import { TaskDialog } from '../../components/Board/TaskDialog';
-import { readTaskForm, type TaskFormValues } from '../../components/Board/taskForm';
+import {
+  pickTaskChanges,
+  readTaskForm,
+  type TaskFormValues
+} from '../../components/Board/taskForm';
 import { TaskItem } from '../../components/Agenda/TaskItem';
 import { MoveTaskDialog } from '../../components/MoveTaskDialog';
 import { FilterSelect } from '../../components/Tasks/FilterSelect';
@@ -174,7 +178,10 @@ export default function TasksPage() {
   const handleTaskSubmit = (e: React.FormEvent<HTMLFormElement>): void => {
     e.preventDefault();
     if (!editingTask) return;
-    updateTaskMutation.mutate({ taskId: editingTask.id, updates: readTaskForm(e.currentTarget) });
+    updateTaskMutation.mutate({
+      taskId: editingTask.id,
+      updates: pickTaskChanges(readTaskForm(e.currentTarget), editingTask)
+    });
   };
 
   return (

@@ -1,6 +1,7 @@
 import { inboxItems } from '../../../drizzle/schema';
 import type { Database } from '../db';
 import { logger } from '../logger';
+import { splitCaptureText } from '../utils/capture';
 
 interface HamBotMessage {
   id: string;
@@ -84,10 +85,16 @@ export class HamBotIntegration {
   // Receive messages from HamBot webhook
   async receiveMessage(message: HamBotMessage, userId: string): Promise<void> {
     try {
-      // Add message to inbox
+      const { title, description, link } = splitCaptureText(message.text);
       await this.db.insert(inboxItems).values({
-        title: message.text,
-        description: `From: ${message.from} at ${message.timestamp}`,
+        title,
+        description: [
+          description,
+          link && !`${title} ${description}`.includes(link) && link,
+          `From: ${message.from} at ${message.timestamp}`
+        ]
+          .filter(Boolean)
+          .join('\n\n'),
         space: 'personal', // Default to personal space for external messages
         source: 'hambot',
         userId,

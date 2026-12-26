@@ -5,8 +5,10 @@ import { boards, columns, tasks, subtasks } from '../../../drizzle/schema';
 import { logger } from '../logger';
 import { reconcileRecurringTasks } from '../services/recurrence-reconcile';
 import {
+  completeInstance,
   completeTask,
   findCompletionColumnId,
+  isDoneColumn,
   syncTaskReminders
 } from '../services/task-completion';
 import {
@@ -16,7 +18,7 @@ import {
   toDate,
   toSubtaskRows
 } from '../services/task-records';
-import { changeInstance, setInstanceCompletion, splitSeries } from '../services/task-recurrence';
+import { changeInstance, splitSeries } from '../services/task-recurrence';
 import {
   listTasks,
   taskFields,
@@ -126,20 +128,20 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return { error: 'Task not found' };
       }
 
+      const { recurringPattern = currentTask.recurringPattern } = body;
       let columnId = body.columnId ?? currentTask.columnId;
       if (columnId !== currentTask.columnId) {
         if (!(await verifyColumnOwnership(db, columnId, user.id))) {
           set.status = 404;
           return { error: 'Column not found' };
         }
+        if (recurringPattern && (await isDoneColumn(db, columnId))) {
+          await completeInstance(db, currentTask, true, body.instanceDate);
+          columnId = currentTask.columnId;
+        }
       } else if (body.completed !== undefined) {
         if (currentTask.recurringPattern) {
-          await setInstanceCompletion(
-            db,
-            currentTask,
-            normalizeCompletionDate(body.instanceDate),
-            body.completed
-          );
+          await completeInstance(db, currentTask, body.completed, body.instanceDate);
         } else {
           columnId = await findCompletionColumnId(db, columnId, body.completed);
         }
@@ -348,29 +350,36 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
             )
         : [];
 
+      const series = arriving.filter((task) => task.recurringPattern);
+      const finished = series.length > 0 && (await isDoneColumn(db, columnId)) ? series : [];
+      const completedDates = await Promise.all(
+        finished.map(async (task) => ({
+          title: task.title,
+          instanceDate: await completeInstance(db, task, true)
+        }))
+      );
+      const finishedIds = new Set(finished.map((task) => task.id));
+      const arrivingIds = arriving.map((task) => task.id).filter((id) => !finishedIds.has(id));
+      const taskOrder = taskIds.filter((id) => !finishedIds.has(id));
+
       const moved = await db.transaction(async (tx) => {
         await tx
           .update(columns)
-          .set({ taskOrder: taskIds, updatedAt: new Date() })
+          .set({ taskOrder, updatedAt: new Date() })
           .where(eq(columns.id, columnId));
 
-        if (arriving.length === 0) return [];
+        if (arrivingIds.length === 0) return [];
         return tx
           .update(tasks)
           .set({ columnId, updatedAt: new Date() })
-          .where(
-            inArray(
-              tasks.id,
-              arriving.map((task) => task.id)
-            )
-          )
+          .where(inArray(tasks.id, arrivingIds))
           .returning();
       });
 
-      await Promise.all(moved.map((task) => syncTaskReminders(db, task)));
-      announceTaskChange(user.id, moved[0]?.id ?? '', 'updated', columnId);
+      await Promise.all([...moved, ...finished].map((task) => syncTaskReminders(db, task)));
+      announceTaskChange(user.id, arriving[0]?.id ?? '', 'updated', columnId);
 
-      return { success: true, taskOrder: taskIds };
+      return { success: true, taskOrder, completedDates };
     },
     {
       body: t.Object({
@@ -405,6 +414,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       );
 
       await touchTask(db, currentTask.id);
+      await syncTaskReminders(db, currentTask);
       announceTaskChange(user.id, currentTask.id, 'updated', currentTask.columnId);
       return result;
     },

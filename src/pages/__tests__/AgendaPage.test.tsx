@@ -324,10 +324,7 @@ describe('AgendaPage', () => {
     await user.type(title, ' bags');
     await user.click(within(dialog).getByRole('button', { name: 'Update Task' }));
 
-    expect(patch).toHaveBeenCalledWith(
-      'series',
-      expect.objectContaining({ title: 'Take out trash bags', recurringPattern: 'weekly' })
-    );
+    expect(patch).toHaveBeenCalledWith('series', { title: 'Take out trash bags' });
     expect(patch.mock.calls[0][1]).not.toHaveProperty('dueDate');
   });
 

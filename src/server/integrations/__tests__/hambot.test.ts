@@ -27,4 +27,16 @@ describe('HamBotIntegration', () => {
       expect.objectContaining({ signal: controller.signal })
     );
   });
+
+  it('fits a long message in the inbox title and keeps the full text', async () => {
+    const values = vi.fn().mockResolvedValue([]);
+    const hambot = new HamBotIntegration({ insert: () => ({ values }) } as unknown as Database);
+    const text = 'x'.repeat(1200);
+
+    await hambot.receiveMessage({ id: 'm1', text, from: 'ham', timestamp: 'now' }, 'user-1');
+
+    const [item] = values.mock.calls[0];
+    expect(item.title).toHaveLength(500);
+    expect(item.description).toBe(`${text}\n\nFrom: ham at now`);
+  });
 });

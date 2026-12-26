@@ -24,7 +24,7 @@ import { TaskDialog } from './TaskDialog';
 import { KanbanColumn } from './KanbanColumn';
 import { createBoardCollision } from './boardCollision';
 import { buildLayout, findColumnId, orderColumns, placeTask } from './boardLayout';
-import { readTaskForm } from './taskForm';
+import { pickTaskChanges, readTaskForm } from './taskForm';
 import { useBoardMutations } from './useBoardMutations';
 import { useNow } from './useNow';
 import { Box, Flex, HStack } from 'styled-system/jsx';
@@ -106,7 +106,10 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
     const values = readTaskForm(e.currentTarget);
 
     if (editingTask) {
-      mutations.updateTask.mutate({ taskId: editingTask.id, values });
+      mutations.updateTask.mutate({
+        taskId: editingTask.id,
+        values: pickTaskChanges(values, editingTask)
+      });
     } else {
       mutations.createTask.mutate(values);
     }

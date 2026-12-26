@@ -3,7 +3,7 @@ import { api } from '../../api/client';
 import { useToaster } from '../../contexts/ToasterContext';
 import type { Task } from '../../shared/types/board';
 import type { CalendarEvent } from '../../shared/types/calendar';
-import { readTaskForm, type TaskFormValues } from '../Board/taskForm';
+import { pickTaskChanges, readTaskForm, type TaskFormValues } from '../Board/taskForm';
 import { isSeriesInstance } from './agendaEvents';
 import type { useAgendaMutations } from './useAgendaMutations';
 
@@ -16,7 +16,7 @@ interface Draft {
 
 interface PendingMove {
   event: CalendarEvent;
-  values: TaskFormValues;
+  values: Partial<TaskFormValues>;
 }
 
 const toIso = (date: CalendarEvent['dueDate']) => (date ? new Date(date).toISOString() : undefined);
@@ -56,30 +56,47 @@ export function useTaskEditor(actions: ReturnType<typeof useAgendaMutations>) {
   const submit = (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     const values = readTaskForm(e.currentTarget);
-    const { event } = draft;
+    const { event, task } = draft;
 
-    if (!event) {
+    if (!event || !task) {
       actions.createTask.mutate(values, saved);
       return;
     }
-    if (!isSeriesInstance(event) || !values.recurringPattern) {
-      actions.updateTask.mutate({ id: event.id, values }, saved);
+    const { dueDate, ...changes } = pickTaskChanges(values, task);
+    if (!isSeriesInstance(event)) {
+      actions.updateTask.mutate(
+        { id: event.id, values: dueDate === undefined ? changes : { ...changes, dueDate } },
+        saved
+      );
+      return;
+    }
+    if (!values.recurringPattern) {
+      actions.updateTask.mutate(
+        { id: event.id, values: { ...changes, dueDate: values.dueDate } },
+        saved
+      );
       return;
     }
     if (!values.dueDate) {
       toast?.('A repeating task needs a due date', { type: 'error' });
       return;
     }
-    if (values.recurringPattern !== event.recurringPattern) {
-      actions.changeLaterDates.mutate({ event, values }, saved);
+    const { recurringPattern, recurringEndDate } = values;
+    const seriesValues = {
+      ...changes,
+      dueDate: values.dueDate,
+      recurringPattern,
+      recurringEndDate
+    };
+    if (recurringPattern !== event.recurringPattern) {
+      actions.changeLaterDates.mutate({ event, values: seriesValues }, saved);
       return;
     }
     if (values.dueDate !== toIso(event.dueDate)) {
-      setPendingMove({ event, values });
+      setPendingMove({ event, values: seriesValues });
       return;
     }
-    const { dueDate: _, ...unchangedDate } = values;
-    actions.updateTask.mutate({ id: event.id, values: unchangedDate }, saved);
+    actions.updateTask.mutate({ id: event.id, values: changes }, saved);
   };
 
   const finishMove = (change: 'changeOneDate' | 'changeLaterDates') => {

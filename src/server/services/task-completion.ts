@@ -1,12 +1,16 @@
 import { eq } from 'drizzle-orm';
-import { columns, tasks } from '../../../drizzle/schema';
+import { columns, taskCompletions, taskRecurrenceExceptions, tasks } from '../../../drizzle/schema';
 import type { Database } from '../db';
+import { getJstDayEnd, toJstDateKey } from '../../shared/utils/timezone';
 import { conflict } from '../utils/errors';
+import { buildExceptionsMap, expandRecurringTasks } from '../utils/recurring';
 import { touchTask } from '../utils/task-activity';
 import { normalizeCompletionDate } from '../utils/task-dates';
 import { isColumnDone, resolveCompletionColumnId } from '../utils/taskCompletion';
 import { ReminderSyncService } from './reminder-sync';
 import { setInstanceCompletion, type TaskRow } from './task-recurrence';
+
+const OVERDUE_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
 
 export const syncTaskReminders = (db: Database, task: TaskRow) =>
   new ReminderSyncService(db).syncReminders({
@@ -38,6 +42,52 @@ export async function findCompletionColumnId(db: Database, columnId: string, com
   return targetId;
 }
 
+export async function findOpenInstance(db: Database, task: TaskRow): Promise<string | undefined> {
+  const [completions, exceptions] = await Promise.all([
+    db.select().from(taskCompletions).where(eq(taskCompletions.taskId, task.id)),
+    db.select().from(taskRecurrenceExceptions).where(eq(taskRecurrenceExceptions.taskId, task.id))
+  ]);
+  const now = new Date();
+
+  return expandRecurringTasks(
+    [
+      {
+        id: task.id,
+        title: task.title,
+        columnId: task.columnId,
+        dueDate: task.dueDate?.toISOString(),
+        createdAt: task.createdAt.toISOString(),
+        recurringPattern: task.recurringPattern ?? undefined,
+        recurringEndDate: task.recurringEndDate?.toISOString()
+      }
+    ],
+    new Date(now.getTime() - OVERDUE_LOOKBACK_MS),
+    getJstDayEnd(toJstDateKey(now)),
+    new Map([[task.id, new Set(completions.map(({ completedDate }) => completedDate))]]),
+    buildExceptionsMap(exceptions)
+  ).findLast(({ completed }) => !completed)?.instanceDate;
+}
+
+export async function completeInstance(
+  db: Database,
+  task: TaskRow,
+  completed: boolean,
+  instanceDate?: string
+): Promise<string> {
+  const openDate = completed && !instanceDate ? await findOpenInstance(db, task) : instanceDate;
+  const date = normalizeCompletionDate(openDate);
+  await setInstanceCompletion(db, task, date, completed);
+  return date;
+}
+
+export async function isDoneColumn(db: Database, columnId: string): Promise<boolean> {
+  const [column] = await db
+    .select({ name: columns.name })
+    .from(columns)
+    .where(eq(columns.id, columnId));
+  return Boolean(column && isColumnDone(column.name));
+}
+
 export async function completeTask(
   db: Database,
   task: TaskRow,
@@ -45,8 +95,7 @@ export async function completeTask(
   instanceDate?: string
 ): Promise<{ task: TaskRow; instanceDate?: string }> {
   if (task.recurringPattern) {
-    const date = normalizeCompletionDate(instanceDate);
-    await setInstanceCompletion(db, task, date, completed);
+    const date = await completeInstance(db, task, completed, instanceDate);
     await touchTask(db, task.id);
     return { task, instanceDate: date };
   }

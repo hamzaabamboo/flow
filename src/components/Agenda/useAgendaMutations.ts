@@ -26,7 +26,7 @@ interface ToggledEvent extends CalendarEvent {
 
 interface SeriesChange {
   event: CalendarEvent;
-  values: TaskFormValues;
+  values: Partial<TaskFormValues>;
 }
 
 const isSameInstance = (a: CalendarEvent, b: CalendarEvent) =>

@@ -9,12 +9,18 @@ import {
 } from '../../../drizzle/schema';
 import type { Database } from '../db';
 import type { newTaskBody, subtasksSchema } from '../routes/task-bodies';
+import { parseCaptureDate } from '../utils/capture';
 import { badRequest, conflict } from '../utils/errors';
 import { normalizeRecurringEndDate } from '../utils/task-dates';
 import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
 import type { TaskRow } from './task-recurrence';
 
-export const toDate = (value?: string | null) => (value ? new Date(value) : null);
+export function toDate(value?: string | null): Date | null {
+  if (!value) return null;
+  const date = parseCaptureDate(value);
+  if (!date) throw badRequest('Invalid date');
+  return date;
+}
 
 export const toSubtaskRows = (taskId: string, items: typeof subtasksSchema.static) =>
   items.map((item, index) => ({

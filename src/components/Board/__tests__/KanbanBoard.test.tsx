@@ -389,7 +389,7 @@ describe('KanbanBoard', () => {
     expect(lost.getByText('No tasks')).toBeInTheDocument();
   });
 
-  it('should send every edited field, including cleared ones', async () => {
+  it('should send only edited fields, including cleared ones', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const mockPatch = vi.fn().mockResolvedValue({ data: {}, error: null });
     getMockFn(getMockRoute(mockApi.api.tasks)).mockReturnValue({
@@ -412,15 +412,7 @@ describe('KanbanBoard', () => {
     await user.clear(screen.getByDisplayValue('https://a.example'));
     await user.click(screen.getByRole('button', { name: /Update Task/i }));
 
-    expect(mockPatch).toHaveBeenCalledWith(
-      expect.objectContaining({
-        dueDate: null,
-        link: null,
-        columnId: 'col-1',
-        recurringPattern: 'weekly',
-        subtasks: [{ id: 's1', title: 'Pack', completed: true }]
-      })
-    );
+    expect(mockPatch.mock.calls).toEqual([[{ dueDate: null, link: null }]]);
   });
 
   it('should handle task duplication', async () => {

@@ -884,6 +884,42 @@ describe('Task Routes', () => {
       expect(syncReminders).toHaveBeenCalledTimes(1);
     });
 
+    it('should complete the latest open date of a series dropped on Done and keep its column', async () => {
+      vi.useFakeTimers({ now: new Date('2026-12-23T03:00:00Z'), toFake: ['Date'] });
+      const series = {
+        id: 'task-1',
+        userId: 'user-1',
+        columnId: 'col-0',
+        title: 'Water plants',
+        dueDate: new Date('2026-12-07T01:00:00Z'),
+        createdAt: new Date('2026-12-01T01:00:00Z'),
+        recurringPattern: 'weekly'
+      };
+      const columnUpdate = createMockUpdateBuilder([]);
+      const completion = createMockQueryBuilder([]);
+      const values = vi.spyOn(completion as unknown as { values: () => unknown }, 'values');
+      vi.mocked(db.select)
+        .mockReturnValueOnce(createMockQueryBuilder([series]))
+        .mockReturnValueOnce(createMockQueryBuilder([{ name: 'Done' }]))
+        .mockReturnValue(createMockQueryBuilder([]));
+      vi.mocked(db.insert).mockReturnValue(completion);
+      vi.mocked(db.update).mockReturnValueOnce(columnUpdate);
+
+      const response = await reorder({ columnId: 'done', taskIds: ['task-2', 'task-1'] });
+      vi.useRealTimers();
+
+      expect(await response.json()).toEqual({
+        success: true,
+        taskOrder: ['task-2'],
+        completedDates: [{ title: 'Water plants', instanceDate: '2026-12-21' }]
+      });
+      expect(values).toHaveBeenCalledWith(
+        expect.objectContaining({ taskId: 'task-1', completedDate: '2026-12-21' })
+      );
+      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.columns]]);
+      expect(syncReminders).toHaveBeenCalledTimes(1);
+    });
+
     it("should reject another user's column", async () => {
       vi.mocked(verifyColumnOwnership).mockResolvedValueOnce(false);
 

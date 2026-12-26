@@ -1,22 +1,13 @@
 import { and, desc, eq, ilike } from 'drizzle-orm';
-import {
-  boards,
-  columns,
-  taskCompletions,
-  taskRecurrenceExceptions,
-  tasks
-} from '../../../drizzle/schema';
+import { boards, columns, tasks } from '../../../drizzle/schema';
 import type { Database } from '../db';
-import { getJstDayEnd, toJstDateKey } from '../../shared/utils/timezone';
 import { announceTaskChange } from '../utils/task-activity';
 import { conflict } from '../utils/errors';
-import { buildExceptionsMap, expandRecurringTasks } from '../utils/recurring';
 import { isColumnDone } from '../utils/taskCompletion';
 import type { CommandBoard, CommandTarget } from './command-context';
-import { completeTask, syncTaskReminders } from './task-completion';
+import { completeTask, findOpenInstance, syncTaskReminders } from './task-completion';
 import type { TaskRow } from './task-recurrence';
 
-const OVERDUE_LOOKBACK_MS = 30 * 24 * 60 * 60 * 1000;
 const FILLER_WORDS = new Set(['a', 'an', 'the', 'my', 'task']);
 
 export interface TaskMatch {
@@ -72,32 +63,6 @@ export async function findOpenTask(
 
   const open = matches.filter(({ columnName }) => !isColumnDone(columnName));
   return open.find(({ task }) => normalize(task.title) === normalize(reference)) ?? open[0];
-}
-
-async function findOpenInstance(db: Database, task: TaskRow): Promise<string | undefined> {
-  const [completions, exceptions] = await Promise.all([
-    db.select().from(taskCompletions).where(eq(taskCompletions.taskId, task.id)),
-    db.select().from(taskRecurrenceExceptions).where(eq(taskRecurrenceExceptions.taskId, task.id))
-  ]);
-  const now = new Date();
-
-  return expandRecurringTasks(
-    [
-      {
-        id: task.id,
-        title: task.title,
-        columnId: task.columnId,
-        dueDate: task.dueDate?.toISOString(),
-        createdAt: task.createdAt.toISOString(),
-        recurringPattern: task.recurringPattern ?? undefined,
-        recurringEndDate: task.recurringEndDate?.toISOString()
-      }
-    ],
-    new Date(now.getTime() - OVERDUE_LOOKBACK_MS),
-    getJstDayEnd(toJstDateKey(now)),
-    new Map([[task.id, new Set(completions.map(({ completedDate }) => completedDate))]]),
-    buildExceptionsMap(exceptions)
-  ).findLast(({ completed }) => !completed)?.instanceDate;
 }
 
 export async function completeMatch(db: Database, { task }: TaskMatch): Promise<TaskRow> {

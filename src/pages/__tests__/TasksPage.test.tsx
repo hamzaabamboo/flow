@@ -83,7 +83,7 @@ describe('TasksPage', () => {
     window.history.replaceState({}, '', '/');
   });
 
-  it('should save every field of the edit dialog', async () => {
+  it('should save only the edited fields of the dialog', async () => {
     tasks = [
       task('1', { labels: ['hobby'], link: 'https://a.example', recurringPattern: 'weekly' })
     ];
@@ -95,17 +95,7 @@ describe('TasksPage', () => {
     await user.click(screen.getByRole('button', { name: /Update Task/i }));
 
     await waitFor(() => expect(sentUpdates()).toHaveLength(1));
-    expect(sentUpdates()[0]).toMatchObject({
-      url: '/api/tasks/1',
-      body: {
-        title: 'Task 1',
-        columnId: 'c1',
-        labels: [],
-        link: 'https://a.example',
-        recurringPattern: 'weekly',
-        dueDate: null
-      }
-    });
+    expect(sentUpdates()[0]).toEqual({ url: '/api/tasks/1', body: { labels: [] } });
   });
 
   it('should create a task from Quick Add options and leave the task opened before alone', async () => {

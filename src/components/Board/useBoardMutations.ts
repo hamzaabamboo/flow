@@ -60,7 +60,7 @@ export function useBoardMutations(boardId: string, onSaved: () => void) {
   });
 
   const updateTask = useMutation({
-    mutationFn: async ({ taskId, values }: { taskId: string; values: TaskFormValues }) => {
+    mutationFn: async ({ taskId, values }: { taskId: string; values: Partial<TaskFormValues> }) => {
       const { data, error } = await api.api.tasks({ id: taskId }).patch(values);
       if (error) throw new Error('Failed to update task');
       return data;
@@ -74,8 +74,16 @@ export function useBoardMutations(boardId: string, onSaved: () => void) {
 
   const dropTask = useMutation({
     mutationFn: async (drop: TaskDrop) => {
-      const { error } = await api.api.tasks.reorder.post(drop);
-      if (error) throw new Error('Failed to move task');
+      const { data, error } = await api.api.tasks.reorder.post(drop);
+      if (error || !data || 'error' in data) throw new Error('Failed to move task');
+      return data.completedDates;
+    },
+    onSuccess: (completedDates) => {
+      for (const { title, instanceDate } of completedDates) {
+        toast?.(`${title}: ${instanceDate} is done. The other dates stay open.`, {
+          type: 'success'
+        });
+      }
     },
     onMutate: ({ columnId, taskIds }) =>
       updateCache((board, tasks) => {
