@@ -2,7 +2,7 @@ import { useEffect } from 'react';
 import { useQueryClient } from '@tanstack/react-query';
 import { showBrowserNotification } from '../components/Layout/browserNotification';
 import { useAuth } from '../contexts/AuthContext';
-import { TASK_VIEW_KEYS } from '../shared/queryKeys';
+import { AGENDA_CHANGE, TASK_VIEW_KEYS } from '../shared/queryKeys';
 
 type Toast = (message: string, options?: { type?: 'success' | 'error' | 'info' }) => void;
 
@@ -51,6 +51,11 @@ export function useWebSocket() {
       for (const key of keys) staleKeys.add(key);
       refreshTimer ??= setTimeout(() => {
         refreshTimer = undefined;
+        // The server also reports this tab's own changes, while the next one may still be on its way
+        if (queryClient.isMutating({ mutationKey: AGENDA_CHANGE }) > 0) {
+          refreshSoon([]);
+          return;
+        }
         for (const key of staleKeys) void queryClient.invalidateQueries({ queryKey: [key] });
         staleKeys.clear();
       }, REFRESH_DELAY_MS);

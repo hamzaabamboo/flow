@@ -1,3 +1,4 @@
+import { AGENDA_CHANGE } from '../../shared/queryKeys';
 import { describe, it, expect, beforeEach, vi, afterEach, type MockInstance } from 'vitest';
 import { renderHook } from '@testing-library/react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
@@ -85,6 +86,22 @@ describe('useWebSocket', () => {
     connect();
     FakeSocket.all[0].receive({ type: 'task-update', data: { taskId: 't1' } });
     expect(refreshedKeys()).toEqual(['tasks', 'allTasks', 'board', 'boards', 'calendar', 'stats']);
+  });
+
+  it('should wait with the refresh until a running agenda change is saved', async () => {
+    connect();
+    const change = queryClient.getMutationCache().build(queryClient, {
+      mutationKey: AGENDA_CHANGE,
+      mutationFn: () => new Promise((resolve) => setTimeout(resolve, 1000))
+    });
+    const saving = change.execute(undefined);
+    await vi.advanceTimersByTimeAsync(0);
+    FakeSocket.all[0].receive({ type: 'task-update' });
+    expect(refreshedKeys()).toEqual([]);
+
+    await vi.advanceTimersByTimeAsync(1000);
+    await saving;
+    expect(refreshedKeys()).toContain('calendar');
   });
 
   it('should refresh once for a burst of changes', () => {

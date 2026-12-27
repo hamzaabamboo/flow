@@ -2,25 +2,19 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { format } from 'date-fns';
 import { api } from '../../api/client';
 import { useToaster } from '../../contexts/ToasterContext';
-import { refreshTaskViews } from '../../shared/queryKeys';
+import { AGENDA_CHANGE, refreshTaskViews } from '../../shared/queryKeys';
 import type { CalendarEvent } from '../../shared/types/calendar';
 import { isTaskCompleted } from '../../shared/utils/taskCompletion';
 import { toJstDateKey } from '../../shared/utils/timezone';
 import type { TaskFormValues } from '../Board/taskForm';
+import {
+  showCompleted,
+  showHabits,
+  showMoved,
+  type HabitToggle,
+  type MovedEvent
+} from './agendaCache';
 import { isSeriesInstance, toLocalDate } from './agendaEvents';
-
-const EVENTS_KEY = ['calendar', 'events'];
-
-export interface HabitToggle {
-  habitId: string;
-  date: string;
-  completed: boolean;
-}
-
-export interface MovedEvent {
-  event: CalendarEvent;
-  dueDate: Date;
-}
 
 interface ToggledEvent extends CalendarEvent {
   returnToColumnId?: string;
@@ -30,9 +24,6 @@ interface SeriesChange {
   event: CalendarEvent;
   values: Partial<TaskFormValues>;
 }
-
-const isSameInstance = (a: CalendarEvent, b: CalendarEvent) =>
-  a.id === b.id && a.instanceDate === b.instanceDate;
 
 const patchTask = async (id: string, values: Partial<TaskFormValues>) => {
   const { error } = await api.api.tasks({ id }).patch(values);
@@ -50,7 +41,7 @@ const moveEvents = async ({ moves, ...options }: EventMoves) => {
     items: moves.map(({ event, dueDate }) => ({
       taskId: event.id,
       instanceDate: isSeriesInstance(event) ? event.instanceDate : undefined,
-      dueDate: dueDate.toISOString()
+      dueDate: dueDate!.toISOString()
     })),
     ...options
   });
@@ -60,8 +51,11 @@ const moveEvents = async ({ moves, ...options }: EventMoves) => {
 export function useAgendaMutations() {
   const queryClient = useQueryClient();
   const { toast } = useToaster();
+  // A reload between two quick changes would briefly bring back what the second one just changed
   const refresh = () => {
+    if (queryClient.isMutating({ mutationKey: AGENDA_CHANGE }) > 1) return;
     void refreshTaskViews(queryClient);
+    void queryClient.invalidateQueries({ queryKey: ['habits'] });
   };
   const showError = (error: Error) =>
     toast?.(
@@ -70,9 +64,18 @@ export function useAgendaMutations() {
         type: 'error'
       }
     );
-  const settle = { onError: showError, onSettled: refresh };
+  const settle = { mutationKey: AGENDA_CHANGE, onError: showError, onSettled: refresh };
+  const settleShown = {
+    mutationKey: AGENDA_CHANGE,
+    onError: (error: Error, _change: unknown, undo?: () => void) => {
+      undo?.();
+      showError(error);
+    },
+    onSettled: refresh
+  };
 
   const toggleTask = useMutation({
+    ...settleShown,
     mutationFn: async (event: ToggledEvent) => {
       const { error } = await api.api.tasks({ id: event.id }).patch(
         event.returnToColumnId
@@ -84,23 +87,10 @@ export function useAgendaMutations() {
       );
       if (error) throw new Error(`Failed to update "${event.title}"`);
     },
-    onMutate: async (event) => {
-      await queryClient.cancelQueries({ queryKey: EVENTS_KEY });
-      const previous = queryClient.getQueriesData<CalendarEvent[]>({ queryKey: EVENTS_KEY });
-      const completed = !isTaskCompleted(event);
-      queryClient.setQueriesData<CalendarEvent[]>({ queryKey: EVENTS_KEY }, (events) =>
-        events?.map((item) => (isSameInstance(item, event) ? { ...item, completed } : item))
-      );
-      return previous;
-    },
-    onError: (error, _event, previous) => {
-      previous?.forEach(([key, events]) => queryClient.setQueryData(key, events));
-      showError(error);
-    },
+    onMutate: (event) => showCompleted(queryClient, event, !isTaskCompleted(event)),
     onSuccess: (_data, event) => {
       if (!isTaskCompleted(event)) offerUndo(event);
-    },
-    onSettled: refresh
+    }
   });
 
   function offerUndo(event: CalendarEvent): void {
@@ -120,6 +110,7 @@ export function useAgendaMutations() {
   }
 
   const toggleHabits = useMutation({
+    ...settleShown,
     mutationFn: async (toggles: HabitToggle[]) => {
       const results = await Promise.all(
         toggles.map(({ habitId, date, completed }) =>
@@ -128,11 +119,7 @@ export function useAgendaMutations() {
       );
       if (results.some(({ error }) => error)) throw new Error('Failed to update habit');
     },
-    onError: showError,
-    onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['habits'] });
-      void queryClient.invalidateQueries({ queryKey: ['stats'] });
-    }
+    onMutate: (toggles) => showHabits(queryClient, toggles)
   });
 
   const createTask = useMutation({
@@ -150,26 +137,32 @@ export function useAgendaMutations() {
   });
 
   const moveTasks = useMutation({
+    ...settleShown,
     mutationFn: (options: EventMoves) => moveEvents(options),
-    ...settle,
+    onMutate: ({ moves, mergeMissed, joinTargetDay = mergeMissed }) =>
+      showMoved(queryClient, moves, joinTargetDay),
     onSuccess: (_data, { moves }) => {
       if (moves.length === 1) confirmMove(moves[0]);
     }
   });
 
+  const undoMove = useMutation({
+    ...settleShown,
+    mutationFn: ({ event, dueDate }: MovedEvent) =>
+      patchTask(event.id, { dueDate: dueDate?.toISOString() ?? null }),
+    onMutate: (move) => showMoved(queryClient, [move])
+  });
+
   function confirmMove({ event, dueDate }: MovedEvent): void {
     toast?.(event.title, {
-      title: `Moved to ${format(toLocalDate(toJstDateKey(dueDate)), 'EEE, MMM d')}`,
+      title: `Moved to ${format(toLocalDate(toJstDateKey(dueDate!)), 'EEE, MMM d')}`,
       type: 'success',
       // Moving a repeating task may also clear older missed dates, which one step back cannot restore
       ...(!event.recurringPattern && {
         action: {
           label: 'Undo',
           onClick: () =>
-            updateTask.mutate({
-              id: event.id,
-              values: { dueDate: event.dueDate ? new Date(event.dueDate).toISOString() : null }
-            })
+            undoMove.mutate({ event, dueDate: event.dueDate ? new Date(event.dueDate) : null })
         }
       })
     });

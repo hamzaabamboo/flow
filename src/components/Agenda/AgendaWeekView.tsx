@@ -18,7 +18,7 @@ import { AgendaDayView } from './AgendaDayView';
 import { formatEventTime, isExternalEvent, type TaskHandlers } from './agendaEvents';
 import { DragGrip } from './DragGrip';
 import { HabitsCard } from './HabitsCard';
-import type { HabitToggle } from './useAgendaMutations';
+import type { HabitToggle } from './agendaCache';
 import { useWideScreen } from './useWideScreen';
 import { WeekDay } from './WeekDay';
 import { WeekStrip } from './WeekStrip';

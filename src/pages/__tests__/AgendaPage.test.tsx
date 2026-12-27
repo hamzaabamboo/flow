@@ -41,7 +41,7 @@ function TestProviders({
   const spaceValue = useMemo(
     () => ({
       currentSpace,
-      setCurrentSpace: vi.fn(),
+      setCurrentSpace,
       toggleSpace: vi.fn()
     }),
     [currentSpace]
@@ -96,6 +96,9 @@ const showEvents = (events: unknown[]) =>
 
 const rowOf = async (title: string) =>
   (await screen.findByText(title)).closest('[data-task-row]') as HTMLElement;
+
+const setCurrentSpace = vi.fn();
+const neverAnswers = () => new Promise<never>(() => {});
 
 describe('AgendaPage', () => {
   const reschedule = vi.fn();
@@ -307,6 +310,59 @@ describe('AgendaPage', () => {
     await waitFor(() =>
       expect(patch).toHaveBeenCalledWith('e1', { dueDate: new Date(dueDate).toISOString() })
     );
+  });
+
+  it('should show moves and ticks at once and take them back when saving fails', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const saving = { fail: neverAnswers as () => unknown };
+    const waiting = () =>
+      new Promise((resolve) => {
+        saving.fail = () => resolve({ data: null, error: { status: 500 } });
+      });
+    renderWithProviders(<AgendaPage />);
+
+    const row = await rowOf('Task 1');
+    const habit = await screen.findByRole('checkbox', { name: 'Water Plants' });
+    vi.stubGlobal('fetch', vi.fn(neverAnswers));
+    asMock(api.api.habits.get).mockImplementation(neverAnswers);
+
+    reschedule.mockImplementation(waiting);
+    await user.click(within(row).getByLabelText('Task actions'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move to Tomorrow' }));
+    await waitFor(() => expect(screen.queryByText('Task 1')).not.toBeInTheDocument());
+    saving.fail();
+    expect(await screen.findByText('Task 1')).toBeInTheDocument();
+
+    asMock(api.api.habits).mockReturnValue({ log: { post: waiting } });
+    await user.click(habit);
+    await waitFor(() => expect(habit).toBeChecked());
+    saving.fail();
+    await waitFor(() => expect(habit).not.toBeChecked());
+  });
+
+  it('should say what is due in the other space and switch with one tap', async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      'fetch',
+      vi.fn((url: string) => {
+        if (!url.startsWith('/api/stats/badges')) return Promise.resolve(Response.json([]));
+        return Promise.resolve(Response.json({ agenda: url.endsWith('space=work') ? 3 : 0 }));
+      })
+    );
+    const { unmount } = renderWithProviders(<AgendaPage />, 'personal');
+    await user.click(await screen.findByRole('button', { name: '3 more today in Work' }));
+    expect(setCurrentSpace).toHaveBeenCalledWith('work');
+    unmount();
+
+    const noLine = renderWithProviders(<AgendaPage />, 'work');
+    await screen.findByText('Nothing due today');
+    expect(screen.queryByText(/more today in/)).not.toBeInTheDocument();
+    noLine.unmount();
+
+    window.history.replaceState({}, '', '/?date=2099-01-05');
+    renderWithProviders(<AgendaPage />, 'personal');
+    await screen.findByText(/Nothing due on/);
+    expect(screen.queryByText(/more today in/)).not.toBeInTheDocument();
   });
 
   it('should carry over a task that was due earlier today', async () => {
