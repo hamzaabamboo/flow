@@ -102,12 +102,27 @@ async function patchQueries<T extends object>(
 const isSameInstance = (a: CalendarEvent, b: CalendarEvent) =>
   a.id === b.id && a.instanceDate === b.instanceDate;
 
+const showInBoth = async (undos: Promise<Undo>[]): Promise<Undo> => {
+  const done = await Promise.all(undos);
+  return () => done.forEach((undo) => undo());
+};
+
 export const showCompleted = (queryClient: QueryClient, event: CalendarEvent, completed: boolean) =>
-  patchQueries<CalendarEvent>(queryClient, {
-    queryKey: ['calendar', 'events'],
-    isSame: isSameInstance,
-    change: (item) => (isSameInstance(item, event) ? { completed } : undefined)
-  });
+  showInBoth([
+    patchQueries<CalendarEvent>(queryClient, {
+      queryKey: ['calendar', 'events'],
+      isSame: isSameInstance,
+      change: (item) => (isSameInstance(item, event) ? { completed } : undefined)
+    }),
+    patchQueries<ListedTask>(queryClient, {
+      queryKey: ['allTasks'],
+      isSame: (a, b) => a.id === b.id,
+      change: (task) => {
+        const isListedDate = !task.recurringPattern || task.instanceDate === event.instanceDate;
+        return task.id === event.id && isListedDate ? { completed } : undefined;
+      }
+    })
+  ]);
 
 export async function showMoved(
   queryClient: QueryClient,

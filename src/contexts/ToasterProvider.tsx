@@ -1,60 +1,43 @@
 import type { ReactNode } from 'react';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useState } from 'react';
-import type { CreateToasterReturn } from '@ark-ui/react';
+import { useCallback, useEffect, useMemo, useReducer, useRef } from 'react';
+import { MessageBar } from '../components/Layout/MessageBar';
 import { setGlobalToast } from '../hooks/useWebSocket';
+import { nextChange } from './changeOrder';
+import { messageReducer, NO_MESSAGES } from './messages';
 import { ToasterContext, type ToastOptions } from './ToasterContext';
 
-const LazyToast = lazy(() =>
-  import('../components/Layout/ToastContent').then((module) => ({ default: module.ToastContent }))
-);
-
 export function ToasterProvider({ children }: { children: ReactNode }) {
-  const [toaster, setToaster] = useState<CreateToasterReturn>();
+  const [{ current, waiting }, dispatch] = useReducer(messageReducer, NO_MESSAGES);
+  const lastId = useRef(0);
 
-  useEffect(() => {
-    void import('@ark-ui/react/toast').then(({ createToaster }) => {
-      const createdToaster = createToaster({
-        placement: 'bottom-end',
-        max: 10,
-        overlap: true,
-        duration: 8000 // Longer duration for reminders
-      });
-      setToaster(createdToaster);
-
-      // Register global toast for WebSocket reminders
-      const toastFn = (message: string, options?: { type?: 'success' | 'error' | 'info' }) => {
-        createdToaster.create({
-          description: message,
-          type: 'info',
-          ...options
-        });
-      };
-      setGlobalToast(toastFn);
-      return Promise.resolve();
+  const toast = useCallback((text: string, options?: ToastOptions) => {
+    lastId.current += 1;
+    const undone = options?.undo ? [options.undo] : [];
+    dispatch({
+      type: 'add',
+      message: { type: 'info', ...options, id: lastId.current, text, undone }
     });
   }, []);
 
-  const toast = useCallback(
-    (message: string, options?: ToastOptions) => {
-      toaster?.create({
-        description: message,
-        type: 'info',
-        ...options
-      });
-    },
-    [toaster]
+  useEffect(() => {
+    setGlobalToast((text, options) => toast(text, { ...options, isReminder: true }));
+  }, [toast]);
+
+  const forgetUndo = useCallback(
+    (taskIds: string[]) => dispatch({ type: 'forget', taskIds, at: nextChange() }),
+    []
   );
 
-  const value = useMemo(() => ({ toast }), [toast]);
+  const value = useMemo(() => ({ toast, forgetUndo }), [toast, forgetUndo]);
 
   return (
     <ToasterContext.Provider value={value}>
       {children}
-      {toaster && (
-        <Suspense fallback={<></>}>
-          <LazyToast toaster={toaster} />
-        </Suspense>
-      )}
+      <MessageBar
+        message={current}
+        isOtherWaiting={waiting.length > 0}
+        onClose={(id) => dispatch({ type: 'close', id })}
+      />
     </ToasterContext.Provider>
   );
 }

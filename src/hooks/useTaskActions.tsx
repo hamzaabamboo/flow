@@ -18,7 +18,7 @@ interface UseTaskActionsOptions {
 export function useTaskActions(options: UseTaskActionsOptions = {}) {
   const queryClient = useQueryClient();
   const { confirm } = useDialogs();
-  const { toast } = useToaster();
+  const { toast, forgetUndo } = useToaster();
   const [isMoveDialogOpen, setIsMoveDialogOpen] = useState(false);
   const [taskToMove, setTaskToMove] = useState<TaskLike | null>(null);
 
@@ -29,6 +29,7 @@ export function useTaskActions(options: UseTaskActionsOptions = {}) {
   const showError = (error: Error) => toast?.(error.message, { type: 'error' });
 
   const deleteTaskMutation = useMutation({
+    onMutate: (taskId: string) => forgetUndo?.([taskId]),
     mutationFn: async (taskId: string) => {
       const { data, error } = await api.api.tasks({ id: taskId }).delete();
       if (error) throw new Error('Failed to delete task');
@@ -65,6 +66,7 @@ export function useTaskActions(options: UseTaskActionsOptions = {}) {
   });
 
   const moveTaskMutation = useMutation({
+    onMutate: ({ taskId }) => forgetUndo?.([taskId]),
     mutationFn: async ({ taskId, columnId }: { taskId: string; columnId: string }) => {
       const { data, error } = await api.api.tasks({ id: taskId }).patch({ columnId });
       if (error) throw new Error('Failed to move task');

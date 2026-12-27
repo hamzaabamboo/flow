@@ -97,6 +97,16 @@ describe('agendaCache', () => {
     expect(events()).toContainEqual(missed);
   });
 
+  it('should tick a task on the Tasks page too, but only the listed date', async () => {
+    const list = ['allTasks', 'work'];
+    const weekly = { recurringPattern: 'weekly', instanceDate: '2026-12-27' };
+    client.setQueryData(list, [event('a'), event('b', weekly)]);
+    await showCompleted(client, event('a'), true);
+    await showCompleted(client, event('b', { ...weekly, instanceDate: '2026-12-20' }), true);
+    const listed = client.getQueryData<CalendarEvent[]>(list)!;
+    expect(listed.map(({ completed }) => completed)).toEqual([true, false]);
+  });
+
   it('should tick a habit only on its own day', async () => {
     client.setQueryData(HABITS_TODAY, [habit('read')]);
     client.setQueryData(HABITS_TOMORROW, [habit('read')]);

@@ -312,6 +312,47 @@ describe('AgendaPage', () => {
     );
   });
 
+  it('should undo two moves together', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    showEvents([
+      event('e1', 'Task 1', `${today}T23:58:00+09:00`),
+      event('e2', 'Task 2', `${today}T23:58:00+09:00`)
+    ]);
+    renderWithProviders(<AgendaPage />);
+
+    const moveToTomorrow = async (title: string) => {
+      const row = await rowOf(title);
+      await user.click(within(row).getByLabelText('Task actions'));
+      await user.click(await screen.findByRole('menuitem', { name: 'Move to Tomorrow' }));
+      await screen.findByRole('button', { name: /^Undo/ });
+    };
+    await moveToTomorrow('Task 1');
+    await moveToTomorrow('Task 2');
+
+    await user.click(await screen.findByRole('button', { name: 'Undo 2 moves' }));
+    await waitFor(() => expect(patch).toHaveBeenCalledTimes(2));
+    expect(patch.mock.calls.map(([id]) => id)).toEqual(['e1', 'e2']);
+  });
+
+  it('should withdraw the undo of a move once the task is edited', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    showEvents([event('e1', 'Task 1', `${today}T23:58:00+09:00`)]);
+    renderWithProviders(<AgendaPage />);
+
+    const row = await rowOf('Task 1');
+    await user.click(within(row).getByLabelText('Task actions'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move to Tomorrow' }));
+    await screen.findByRole('button', { name: 'Undo' });
+
+    await user.click(await screen.findByText('Task 1', { selector: '[data-task-row] *' }));
+    const dialog = await screen.findByRole('dialog');
+    await user.type(within(dialog).getByLabelText('Title'), ' edited');
+    await user.click(within(dialog).getByRole('button', { name: 'Update Task' }));
+
+    await waitFor(() => expect(patch).toHaveBeenCalled());
+    await waitFor(() => expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull());
+  });
+
   it('should show moves and ticks at once and take them back when saving fails', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     const saving = { fail: neverAnswers as () => unknown };

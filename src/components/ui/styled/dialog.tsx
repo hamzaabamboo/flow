@@ -11,7 +11,7 @@ import {
   DialogTitle,
   DialogTrigger,
   DialogContext,
-  useDialogContext,
+  useDialogContext
 } from '@ark-ui/react/dialog';
 import type {
   DialogRootProviderProps as ArkDialogRootProviderProps,
@@ -22,7 +22,7 @@ import type {
   DialogDescriptionBaseProps,
   DialogPositionerBaseProps,
   DialogTitleBaseProps,
-  DialogTriggerBaseProps,
+  DialogTriggerBaseProps
 } from '@ark-ui/react/dialog';
 import { Portal } from '@ark-ui/react/portal';
 import { type DialogVariantProps, dialog } from 'styled-system/recipes';
@@ -31,15 +31,14 @@ import { createStyleContext } from './utils/create-style-context';
 
 const { withRootProvider, withContext } = createStyleContext(dialog);
 
-export const RootProvider = withRootProvider<Assign<ArkDialogRootProviderProps, DialogVariantProps>>(
-  DialogRootProvider
-);
+export const RootProvider =
+  withRootProvider<Assign<ArkDialogRootProviderProps, DialogVariantProps>>(DialogRootProvider);
 export type RootProviderProps = ComponentProps<typeof RootProvider>;
 
 const StyledRoot = withRootProvider<Assign<ArkDialogRootProps, DialogVariantProps>>(DialogRoot);
 export type RootProps = ComponentProps<typeof StyledRoot>;
 
-const POPUPS = ['select', 'date-picker', 'menu', 'combobox']
+const POPUPS = ['select', 'date-picker', 'menu', 'combobox', 'toast']
   .map((scope) => `[data-scope="${scope}"]`)
   .join();
 

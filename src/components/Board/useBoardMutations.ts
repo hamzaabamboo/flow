@@ -14,7 +14,7 @@ interface TaskDrop {
 
 export function useBoardMutations(boardId: string, onSaved: () => void) {
   const queryClient = useQueryClient();
-  const { toast } = useToaster();
+  const { toast, forgetUndo } = useToaster();
   const boardKey = ['board', boardId];
   const tasksKey = ['tasks', boardId];
 
@@ -60,6 +60,7 @@ export function useBoardMutations(boardId: string, onSaved: () => void) {
   });
 
   const updateTask = useMutation({
+    onMutate: ({ taskId }) => forgetUndo?.([taskId]),
     mutationFn: async ({ taskId, values }: { taskId: string; values: Partial<TaskFormValues> }) => {
       const { data, error } = await api.api.tasks({ id: taskId }).patch(values);
       if (error) throw new Error('Failed to update task');
@@ -85,8 +86,13 @@ export function useBoardMutations(boardId: string, onSaved: () => void) {
         });
       }
     },
-    onMutate: ({ columnId, taskIds }) =>
-      updateCache((board, tasks) => {
+    onMutate: ({ columnId, taskIds }) => {
+      const arriving = queryClient
+        .getQueryData<BoardTask[]>(tasksKey)
+        ?.filter((task) => taskIds.includes(task.id) && task.columnId !== columnId);
+      if (arriving?.length) forgetUndo?.(arriving.map(({ id }) => id));
+
+      return updateCache((board, tasks) => {
         const column = board.columns.find((item) => item.id === columnId);
         const completed = isColumnDone(column?.name ?? '');
         const completedAt = completed ? new Date().toISOString() : null;
@@ -103,7 +109,8 @@ export function useBoardMutations(boardId: string, onSaved: () => void) {
               : task
           )
         };
-      }),
+      });
+    },
     onError: (error, _drop, rollback) => {
       rollback?.();
       showError(error);

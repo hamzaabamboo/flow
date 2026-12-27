@@ -119,7 +119,7 @@ export function TimerProvider({ children }: { children?: ReactNode }) {
 
     const { title, body } = describeFinished(timer, next);
     playChime();
-    toast?.(body, { title, type: 'success' });
+    toast?.(body, { title, type: 'success', isReminder: true });
     void showBrowserNotification(title, body, 'pomodoro');
   };
 

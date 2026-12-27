@@ -26,6 +26,7 @@ export default function ChatPage() {
 
   return (
     <VStack
+      data-bottom-input
       gap={{ base: '3', lg: '4' }}
       alignItems="stretch"
       w="full"
@@ -36,6 +37,7 @@ export default function ChatPage() {
       }}
       minH="80"
       mx="auto"
+      mb="calc(-1 * var(--message-room))"
     >
       <PageHeader
         title="Chat"

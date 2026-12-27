@@ -20,6 +20,8 @@ const QuickAddDialog = lazy(() =>
 
 const shell = css({
   '--top-bar-height': { base: '48px', lg: '52px' },
+  // Lets the last rows of a page scroll free of a message
+  '--message-room': { base: '72px', lg: '0px' },
   '--bottom-bar-height': { base: 'calc(61px + env(safe-area-inset-bottom))', lg: '0px' },
   minH: '100dvh',
   bg: 'bg.canvas'
@@ -104,7 +106,10 @@ export function AppShell({ children }: { children: ReactNode }) {
             maxW="1600px"
             mx="auto"
             p={{ base: '3', lg: '6' }}
-            pb={{ base: 'calc(var(--bottom-bar-height) + 12px)', lg: '6' }}
+            pb={{
+              base: 'calc(var(--bottom-bar-height) + 12px + var(--message-room))',
+              lg: '6'
+            }}
           >
             {children}
           </Box>

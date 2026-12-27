@@ -138,6 +138,7 @@ export default function BoardPage() {
         md: 'calc(100dvh - var(--top-bar-height) - var(--bottom-bar-height) - 24px)',
         lg: 'calc(100dvh - var(--top-bar-height) - 48px)'
       }}
+      mb={{ md: 'calc(-1 * var(--message-room))' }}
     >
       <PageHeader
         title={isMissing ? 'Board not found' : (board?.name ?? 'Board')}
