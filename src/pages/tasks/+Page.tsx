@@ -59,8 +59,6 @@ const VIEWS = [
   { mode: 'kanban', label: 'Boards' }
 ] as const;
 
-type TaskUpdate = Partial<TaskFormValues> & { completed?: boolean; instanceDate?: string };
-
 async function getJson<T>(url: string): Promise<T> {
   const response = await fetch(url, { credentials: 'include' });
   if (!response.ok) throw new Error(`Failed to load ${url}`);
@@ -75,7 +73,7 @@ async function readError(response: Response, fallback: string) {
 export default function TasksPage() {
   const { currentSpace, toggleSpace } = useSpace();
   const otherSpace = currentSpace === 'work' ? 'personal' : 'work';
-  const { toast } = useToaster();
+  const { toast, forgetUndo } = useToaster();
   const { confirm } = useDialogs();
   const queryClient = useQueryClient();
 
@@ -94,7 +92,7 @@ export default function TasksPage() {
     setIsTaskDialogOpen(true);
   };
 
-  const { moveTasks } = useAgendaMutations();
+  const { moveTasks, toggleTask } = useAgendaMutations();
   const taskActions = useTaskActions({ onTaskEdit: (task) => openEditDialog(task as ListedTask) });
 
   const {
@@ -121,7 +119,14 @@ export default function TasksPage() {
   const showError = (error: Error) => toast?.(error.message, { type: 'error' });
 
   const updateTaskMutation = useMutation({
-    mutationFn: async ({ taskId, updates }: { taskId: string; updates: TaskUpdate }) => {
+    onMutate: ({ taskId }) => forgetUndo?.([taskId]),
+    mutationFn: async ({
+      taskId,
+      updates
+    }: {
+      taskId: string;
+      updates: Partial<TaskFormValues>;
+    }) => {
       const response = await fetch(`/api/tasks/${taskId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
@@ -301,15 +306,7 @@ export default function TasksPage() {
                 <TaskItem
                   key={task.id}
                   event={toEvent(task)}
-                  onToggleComplete={() =>
-                    updateTaskMutation.mutate({
-                      taskId: task.id,
-                      updates: {
-                        completed: !isTaskCompleted(task),
-                        instanceDate: task.instanceDate
-                      }
-                    })
-                  }
+                  onToggleComplete={() => toggleTask.mutate(toEvent(task))}
                   onTaskClick={() => taskActions.handleEdit(task)}
                   onDuplicate={() => taskActions.handleDuplicate(task)}
                   onDelete={() => taskActions.handleDelete(task)}

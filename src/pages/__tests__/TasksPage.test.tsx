@@ -7,7 +7,8 @@ import TasksPage from '../tasks/+Page';
 import { QuickAddDialog } from '../../components/QuickAdd/QuickAddDialog';
 import { SpaceContext } from '../../contexts/SpaceContext';
 import { DialogProvider } from '../../utils/useDialogs';
-import { getMockRoute, mockApi } from '../../test/mocks/api';
+import { ToasterProvider } from '../../contexts/ToasterProvider';
+import { getMockFn, getMockRoute, mockApi } from '../../test/mocks/api';
 
 vi.mock('vike/client/router', () => ({ navigate: vi.fn() }));
 vi.mock('../../api/client', async () => {
@@ -122,13 +123,34 @@ describe('TasksPage', () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     renderPage();
 
+    const patch = vi.fn().mockResolvedValue({ data: {}, error: null });
+    getMockFn(mockApi.api.tasks).mockReturnValueOnce({ patch } as never);
+
     await user.click(await screen.findByRole('checkbox', { name: /Complete task/ }));
 
-    await waitFor(() =>
-      expect(sentUpdates()).toEqual([
-        { url: '/api/tasks/1', body: { completed: true, instanceDate: '2026-12-31' } }
-      ])
+    expect(mockApi.api.tasks).toHaveBeenLastCalledWith({ id: '1' });
+    expect(patch).toHaveBeenCalledWith({ completed: true, instanceDate: '2026-12-31' });
+  });
+
+  it('should tick at once and give the reason when the board refuses', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    renderPage(
+      <ToasterProvider>
+        <TasksPage />
+      </ToasterProvider>
     );
+    const answer = { refuse: (_value: unknown) => {} };
+    const patch = () => new Promise((resolve) => Object.assign(answer, { refuse: resolve }));
+    getMockFn(mockApi.api.tasks).mockReturnValueOnce({ patch } as never);
+
+    const box = await screen.findByRole('checkbox', { name: /Complete task/ });
+    await user.click(box);
+    await waitFor(() => expect(box).toBeChecked());
+
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise(() => {})));
+    answer.refuse({ data: null, error: { value: { error: 'This board has no Done column.' } } });
+    expect(await screen.findByText('This board has no Done column.')).toBeInTheDocument();
+    expect(box).not.toBeChecked();
   });
 
   it('should open with the filters from the address', async () => {
