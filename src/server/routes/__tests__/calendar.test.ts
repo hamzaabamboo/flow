@@ -237,9 +237,15 @@ describe('calendar routes', () => {
     };
 
     it('passes the items on for the signed-in user', async () => {
-      const response = await post({ items: [item], mergeMissed: true });
+      const response = await post({ items: [item], mergeMissed: false, joinTargetDay: true });
       expect(await response.json()).toEqual({ success: true, moved: 1 });
-      expect(rescheduleItems).toHaveBeenCalledWith(expect.anything(), 'user-1', [item], true);
+      expect(rescheduleItems).toHaveBeenCalledWith(
+        expect.anything(),
+        'user-1',
+        [item],
+        false,
+        true
+      );
     });
 
     it('rejects a date it cannot read', async () => {

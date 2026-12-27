@@ -7,8 +7,8 @@ import { AgendaToolbar } from '../../components/Agenda/AgendaToolbar';
 import { AgendaWeekView } from '../../components/Agenda/AgendaWeekView';
 import {
   bucketEvents,
-  carriedDueDate,
   countStats,
+  planCarryOver,
   type AgendaViewMode,
   type TaskHandlers
 } from '../../components/Agenda/agendaEvents';
@@ -45,10 +45,7 @@ export default function AgendaPage() {
   const stats = countStats(buckets, viewMode === 'day' ? (habits.data ?? []) : []);
 
   const carryOver = (tasks: CalendarEvent[], dateKey: string) =>
-    actions.moveTasks.mutate({
-      moves: tasks.map((event) => ({ event, dueDate: carriedDueDate(event, dateKey) })),
-      mergeMissed: true
-    });
+    actions.moveTasks.mutate(planCarryOver(tasks, dateKey));
 
   const taskHandlers: TaskHandlers = {
     onToggleComplete: (event: CalendarEvent) => actions.toggleTask.mutate(event),
@@ -106,6 +103,7 @@ export default function AgendaPage() {
                   {...taskHandlers}
                   upcoming={buckets.upcoming}
                   unscheduled={buckets.unscheduled}
+                  onCarryOver={carryOver}
                 />
               </>
             )}

@@ -86,7 +86,8 @@ export const calendarRoutes = new Elysia({ prefix: '/calendar' })
         set.status = 400;
         return { error: 'dueDate must be a date' };
       }
-      const moved = await rescheduleItems(db, user.id, body.items, body.mergeMissed ?? false);
+      const { items, mergeMissed = false, joinTargetDay } = body;
+      const moved = await rescheduleItems(db, user.id, items, mergeMissed, joinTargetDay);
       return { success: true, moved };
     },
     {
@@ -99,7 +100,8 @@ export const calendarRoutes = new Elysia({ prefix: '/calendar' })
           }),
           { minItems: 1, maxItems: 200 }
         ),
-        mergeMissed: t.Optional(t.Boolean())
+        mergeMissed: t.Optional(t.Boolean()),
+        joinTargetDay: t.Optional(t.Boolean())
       })
     }
   );

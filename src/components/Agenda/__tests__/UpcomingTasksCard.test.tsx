@@ -14,7 +14,7 @@ const task = (title: string, dueDate?: string): CalendarEvent => ({
 });
 
 const show = (upcoming: CalendarEvent[], unscheduled: CalendarEvent[]) => {
-  const { onCarryOver: _, onCreateCopy: __, ...handlers } = createHandlers();
+  const { onCreateCopy: _, ...handlers } = createHandlers();
   return render(<UpcomingTasksCard upcoming={upcoming} unscheduled={unscheduled} {...handlers} />);
 };
 const rows = () => screen.queryAllByRole('group').map((row) => row.getAttribute('aria-label'));

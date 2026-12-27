@@ -13,6 +13,7 @@ import { TaskRows } from './TaskRows';
 interface UpcomingTasksCardProps extends TaskHandlers {
   upcoming: CalendarEvent[];
   unscheduled: CalendarEvent[];
+  onCarryOver: (tasks: CalendarEvent[], dateKey: string) => void;
 }
 
 const UNSCHEDULED_PREVIEW = 5;

@@ -1,4 +1,12 @@
-import { ArrowRight, Calendar, CalendarX, Copy, ExternalLink } from 'lucide-react';
+import {
+  ArrowRight,
+  Calendar,
+  CalendarCheck,
+  CalendarPlus,
+  CalendarX,
+  Copy,
+  ExternalLink
+} from 'lucide-react';
 import { useState, type KeyboardEvent, type ReactNode } from 'react';
 import { format } from 'date-fns';
 import { css } from 'styled-system/css';
@@ -6,7 +14,7 @@ import { Box, Flex } from 'styled-system/jsx';
 import type { CalendarEvent } from '../../shared/types/calendar';
 import { isDeclined, readableTitle } from '../../shared/utils/ownerAnswer';
 import { isTaskCompleted } from '../../shared/utils/taskCompletion';
-import { toJstDateKey } from '../../shared/utils/timezone';
+import { shiftDateKey, toJstDateKey } from '../../shared/utils/timezone';
 import { TaskActionsMenu } from '../TaskActionsMenu';
 import { Button } from '../ui/button';
 import { Checkbox } from '../ui/checkbox';
@@ -115,7 +123,12 @@ export function TaskItem({
   const isExternal = isExternalEvent(event);
   const time = formatEventTime(event);
   const when = onListedDay ? (time ?? 'All day') : describeDate(event);
-  const canCarry = onCarryOver && isPastDue(event) && canCarryOver(event);
+  const today = toJstDateKey(new Date());
+  const canMoveDay = onCarryOver && !completed && canCarryOver(event);
+  const nearDays = [
+    { dateKey: today, name: 'Today', Icon: CalendarCheck },
+    { dateKey: shiftDateKey(today, 1), name: 'Tomorrow', Icon: CalendarPlus }
+  ].filter(({ dateKey }) => dateKey !== eventDateKey(event));
 
   const rowActions = [
     ...extraActions,
@@ -129,8 +142,14 @@ export function TaskItem({
           }
         ]
       : []),
-    ...(canCarry
+    ...(canMoveDay
       ? [
+          ...nearDays.map(({ dateKey, name, Icon }) => ({
+            value: `move-${name.toLowerCase()}`,
+            label: `Move to ${name}`,
+            icon: <Icon width="16" height="16" />,
+            onClick: () => onCarryOver(dateKey)
+          })),
           {
             value: 'carry-over',
             label: 'Carry Over',

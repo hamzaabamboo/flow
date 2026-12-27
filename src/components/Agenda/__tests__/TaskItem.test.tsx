@@ -4,7 +4,7 @@ import { userEvent } from '@testing-library/user-event';
 import { describe, it, expect, vi } from 'vitest';
 import { TaskItem } from '../TaskItem';
 import type { CalendarEvent } from '../../../shared/types/calendar';
-import { toJstDateKey } from '../../../shared/utils/timezone';
+import { shiftDateKey, toJstDateKey } from '../../../shared/utils/timezone';
 
 const labels = (items: HTMLElement[]) => items.map((item) => item.textContent);
 
@@ -111,12 +111,48 @@ describe('TaskItem', () => {
 
   it.each([
     ['a concert', '2020-01-01T00:30:00Z', ['event']],
-    ['a declined event', '2020-01-01T00:30:00Z', ['status:not_going']],
-    ['a task that is not due yet', '2090-01-01T00:30:00Z', []]
+    ['a declined event', '2020-01-01T00:30:00Z', ['status:not_going']]
   ])('should not offer to carry over %s', async (_name, dueDate, eventLabels) => {
     const user = userEvent.setup();
     show(at(dueDate, { labels: eventLabels }), { onCarryOver: vi.fn() });
-    expect(labels(await openMenu(user))).not.toContain('Carry Over');
+    expect(labels(await openMenu(user)).join()).not.toMatch(/Carry Over|Move to To/);
+  });
+
+  it('should not offer another day for a repeating task that has ended', async () => {
+    const user = userEvent.setup();
+    show({ ...at(''), dueDate: undefined, recurringPattern: 'weekly' }, { onCarryOver: vi.fn() });
+    expect(labels(await openMenu(user)).join()).not.toMatch(/Carry Over|Move to To/);
+  });
+
+  it('should not offer another day for a finished task', async () => {
+    const user = userEvent.setup();
+    show(at('2020-01-01T00:30:00Z', { completed: true }), { onCarryOver: vi.fn() });
+    expect(labels(await openMenu(user)).join()).not.toMatch(/Carry Over|Move to To/);
+  });
+
+  const todayKey = toJstDateKey(new Date());
+  const tomorrowKey = shiftDateKey(todayKey, 1);
+  it.each([
+    ['late', '2020-01-01T00:30:00Z', 'Move to Tomorrow', tomorrowKey],
+    ['late', '2020-01-01T00:30:00Z', 'Move to Today', todayKey],
+    ['due today', `${todayKey}T00:00:00+09:00`, 'Move to Tomorrow', tomorrowKey],
+    ['due tomorrow', `${tomorrowKey}T09:00:00+09:00`, 'Move to Today', todayKey],
+    ['without a date', undefined, 'Move to Tomorrow', tomorrowKey]
+  ])('should move a task %s in two taps', async (_name, dueDate, name, dateKey) => {
+    const user = userEvent.setup();
+    const onCarryOver = vi.fn();
+    show({ ...at(''), dueDate }, { onCarryOver });
+    await openMenu(user);
+    await user.click(screen.getByRole('menuitem', { name }));
+    expect(onCarryOver).toHaveBeenCalledWith(dateKey);
+  });
+
+  it('should not offer the day a task already has', async () => {
+    const user = userEvent.setup();
+    show(at(`${tomorrowKey}T09:00:00+09:00`), { onCarryOver: vi.fn() });
+    const offered = labels(await openMenu(user));
+    expect(offered).toContain('Move to Today');
+    expect(offered).not.toContain('Move to Tomorrow');
   });
 
   it('should say in words what the owner answered', () => {

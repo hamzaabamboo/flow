@@ -279,10 +279,34 @@ describe('AgendaPage', () => {
 
     expect(reschedule).toHaveBeenCalledWith({
       items: [{ taskId: 'series', instanceDate: '2020-01-06', dueDate: expect.any(String) }],
-      mergeMissed: true
+      mergeMissed: true,
+      joinTargetDay: true
     });
     expect(toJstDateKey(reschedule.mock.calls[0][0].items[0].dueDate)).toBe(today);
     expect(patch).not.toHaveBeenCalled();
+  });
+
+  it('should move a task to tomorrow at its own time and take it back', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    const dueDate = `${today}T23:58:00+09:00`;
+    showEvents([event('e1', 'Task 1', dueDate)]);
+    renderWithProviders(<AgendaPage />);
+
+    const row = await rowOf('Task 1');
+    await user.click(within(row).getByLabelText('Task actions'));
+    await user.click(await screen.findByRole('menuitem', { name: 'Move to Tomorrow' }));
+
+    const tomorrow = new Date(new Date(dueDate).getTime() + 86_400_000).toISOString();
+    expect(reschedule).toHaveBeenCalledWith({
+      items: [{ taskId: 'e1', instanceDate: undefined, dueDate: tomorrow }],
+      mergeMissed: false,
+      joinTargetDay: true
+    });
+
+    await user.click(await screen.findByRole('button', { name: 'Undo' }));
+    await waitFor(() =>
+      expect(patch).toHaveBeenCalledWith('e1', { dueDate: new Date(dueDate).toISOString() })
+    );
   });
 
   it('should carry over a task that was due earlier today', async () => {
@@ -342,7 +366,7 @@ describe('AgendaPage', () => {
 
     await user.click(await screen.findByText('Take out trash'));
     const dialog = await screen.findByRole('dialog');
-    await user.click(within(dialog).getByRole('button', { name: 'Tonight 8 PM' }));
+    await user.click(within(dialog).getByRole('button', { name: 'Tomorrow 9 AM' }));
     await user.click(within(dialog).getByRole('button', { name: 'Update Task' }));
     expect(patch).not.toHaveBeenCalled();
 

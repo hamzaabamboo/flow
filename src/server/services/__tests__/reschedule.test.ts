@@ -145,6 +145,36 @@ describe('rescheduleItems', () => {
     expect(saved(exceptions).map(({ kind }) => kind)).toEqual(['skip', 'skip', 'skip']);
   });
 
+  it('joins the open date of the target day and keeps older missed dates', async () => {
+    const { db, exceptions } = createDb(new Map([[tasks, [weekly]]]));
+    const item = {
+      taskId: 'trash',
+      instanceDate: '2026-12-21',
+      dueDate: '2026-12-28T14:59:59.000Z'
+    };
+    await rescheduleItems(db, 'user-1', [item], false, true);
+    expect(saved(exceptions)).toEqual([
+      { instanceDate: '2026-12-21', kind: 'skip', movedTo: null }
+    ]);
+  });
+
+  it('moves onto a day whose own date is already done', async () => {
+    const { db, exceptions } = createDb(
+      new Map<unknown, unknown[]>([
+        [tasks, [weekly]],
+        [taskCompletions, [{ taskId: 'trash', completedDate: '2026-12-28' }]]
+      ])
+    );
+    const dueDate = '2026-12-28T14:59:59.000Z';
+    const item = { taskId: 'trash', instanceDate: '2026-12-21', dueDate };
+    await rescheduleItems(db, 'user-1', [item], true);
+    expect(saved(exceptions)).toContainEqual({
+      instanceDate: '2026-12-21',
+      kind: 'move',
+      movedTo: dueDate
+    });
+  });
+
   it('carries an instance again after it was moved once', async () => {
     const { db, exceptions } = createDb(
       new Map<unknown, unknown[]>([

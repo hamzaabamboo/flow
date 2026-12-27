@@ -7,8 +7,10 @@ import {
   describeDay,
   formatEventTime,
   isPastDue,
+  planCarryOver,
   visibleDateKeys
 } from '../agendaEvents';
+import { shiftDateKey, toJstDateKey } from '../../../shared/utils/timezone';
 
 const now = new Date('2026-12-24T15:00:00+09:00');
 const event = (
@@ -156,5 +158,21 @@ describe('describeDay', () => {
         describeDay(day, today)
       )
     ).toEqual(['Yesterday', 'Today', 'Tomorrow', 'In 5 days', '11 days ago']);
+  });
+});
+
+describe('planCarryOver', () => {
+  const plan = (extra: Partial<CalendarEvent>, dateKey: string) =>
+    planCarryOver([{ id: 'p', title: 'p', type: 'task', completed: false, ...extra }], dateKey);
+  const tomorrow = shiftDateKey(toJstDateKey(new Date()), 1);
+
+  it('should clear older missed dates only when the moved one is late', () => {
+    expect(plan({ dueDate: '2020-01-01T10:00:00+09:00' }, tomorrow).mergeMissed).toBe(true);
+    expect(plan({ dueDate: `${tomorrow}T10:00:00+09:00` }, tomorrow).mergeMissed).toBe(false);
+  });
+
+  it('should make a task without a date due all day', () => {
+    const today = toJstDateKey(new Date());
+    expect(plan({}, today).moves[0].dueDate).toEqual(new Date(`${today}T00:00:00+09:00`));
   });
 });

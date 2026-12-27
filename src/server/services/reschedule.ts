@@ -38,7 +38,8 @@ async function moveInstance(
   task: TaskRow,
   instanceDate: string,
   dueDate: Date,
-  mergeMissed: boolean
+  mergeMissed: boolean,
+  joinTargetDay: boolean
 ) {
   const targetDate = toJstDateKey(dueDate);
   const move: ExceptionValues = {
@@ -46,7 +47,7 @@ async function moveInstance(
     movedTo: dueDate,
     note: `Moved to ${targetDate}`
   };
-  if (!mergeMissed) {
+  if (!mergeMissed && !joinTargetDay) {
     await saveException(db, task, instanceDate, move);
     return;
   }
@@ -71,14 +72,16 @@ async function moveInstance(
     ...shared,
     windowStart: getJstDayStart(targetDate),
     windowEnd: targetEnd
-  }).some((event) => event.instanceDate !== instanceDate);
+  }).some((event) => event.instanceDate !== instanceDate && !event.completed);
 
   const skip: ExceptionValues = {
     kind: 'skip',
     movedTo: null,
     note: `Carried over to ${targetDate}`
   };
-  const older = missed.map((event) => event.instanceDate!).filter((date) => date < instanceDate);
+  const older = mergeMissed
+    ? missed.map((event) => event.instanceDate!).filter((date) => date < instanceDate)
+    : [];
   await Promise.all([
     saveException(db, task, instanceDate, alreadyDueThatDay ? skip : move),
     ...older.map((date) => saveException(db, task, date, skip))
@@ -89,7 +92,8 @@ export async function rescheduleItems(
   db: Database,
   userId: string,
   items: RescheduleItem[],
-  mergeMissed: boolean
+  mergeMissed: boolean,
+  joinTargetDay = mergeMissed
 ): Promise<number> {
   const rows = await db
     .select()
@@ -113,7 +117,7 @@ export async function rescheduleItems(
 
       const target = new Date(dueDate);
       if (task.recurringPattern && instanceDate) {
-        await moveInstance(db, task, instanceDate, target, mergeMissed);
+        await moveInstance(db, task, instanceDate, target, mergeMissed, joinTargetDay);
         await touchTask(db, taskId);
       } else {
         await db

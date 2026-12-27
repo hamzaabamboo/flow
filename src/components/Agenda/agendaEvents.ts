@@ -84,15 +84,23 @@ export const isPastDue = (event: CalendarEvent, now: Date = new Date()) => {
 };
 
 export const canCarryOver = (event: CalendarEvent) =>
-  !isExternalEvent(event) && !isEventTask(event) && !isDeclined(event);
+  !isExternalEvent(event) &&
+  !isEventTask(event) &&
+  !isDeclined(event) &&
+  (!event.recurringPattern || isSeriesInstance(event));
 
 export const carriedDueDate = (event: CalendarEvent, dateKey: string, now: Date = new Date()) => {
   const dayStart = getJstDayStart(dateKey);
-  if (isAllDay(event)) return dayStart;
-  const msOfDay = event.dueDate ? getJstMsOfDay(new Date(event.dueDate)) : 0;
-  const sameTime = new Date(dayStart.getTime() + msOfDay);
+  if (!event.dueDate || isAllDay(event)) return dayStart;
+  const sameTime = new Date(dayStart.getTime() + getJstMsOfDay(new Date(event.dueDate)));
   return sameTime > now ? sameTime : getJstDayEnd(dateKey);
 };
+
+export const planCarryOver = (events: CalendarEvent[], dateKey: string) => ({
+  moves: events.map((event) => ({ event, dueDate: carriedDueDate(event, dateKey) })),
+  mergeMissed: events.every((event) => isPastDue(event)),
+  joinTargetDay: true
+});
 
 export const latestPerSeries = (events: CalendarEvent[]) => {
   const latest = new Map<string, CalendarEvent>();

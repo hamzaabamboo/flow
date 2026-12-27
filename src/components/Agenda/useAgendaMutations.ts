@@ -1,11 +1,13 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { format } from 'date-fns';
 import { api } from '../../api/client';
 import { useToaster } from '../../contexts/ToasterContext';
 import { refreshTaskViews } from '../../shared/queryKeys';
 import type { CalendarEvent } from '../../shared/types/calendar';
 import { isTaskCompleted } from '../../shared/utils/taskCompletion';
+import { toJstDateKey } from '../../shared/utils/timezone';
 import type { TaskFormValues } from '../Board/taskForm';
-import { isSeriesInstance } from './agendaEvents';
+import { isSeriesInstance, toLocalDate } from './agendaEvents';
 
 const EVENTS_KEY = ['calendar', 'events'];
 
@@ -37,14 +39,20 @@ const patchTask = async (id: string, values: Partial<TaskFormValues>) => {
   if (error) throw new Error('Failed to update task');
 };
 
-const moveEvents = async (moves: MovedEvent[], mergeMissed: boolean) => {
+interface EventMoves {
+  moves: MovedEvent[];
+  mergeMissed: boolean;
+  joinTargetDay?: boolean;
+}
+
+const moveEvents = async ({ moves, ...options }: EventMoves) => {
   const { error } = await api.api.calendar.reschedule.post({
     items: moves.map(({ event, dueDate }) => ({
       taskId: event.id,
       instanceDate: isSeriesInstance(event) ? event.instanceDate : undefined,
       dueDate: dueDate.toISOString()
     })),
-    mergeMissed
+    ...options
   });
   if (error) throw new Error('Failed to move task');
 };
@@ -142,15 +150,39 @@ export function useAgendaMutations() {
   });
 
   const moveTasks = useMutation({
-    mutationFn: ({ moves, mergeMissed }: { moves: MovedEvent[]; mergeMissed: boolean }) =>
-      moveEvents(moves, mergeMissed),
-    ...settle
+    mutationFn: (options: EventMoves) => moveEvents(options),
+    ...settle,
+    onSuccess: (_data, { moves }) => {
+      if (moves.length === 1) confirmMove(moves[0]);
+    }
   });
+
+  function confirmMove({ event, dueDate }: MovedEvent): void {
+    toast?.(event.title, {
+      title: `Moved to ${format(toLocalDate(toJstDateKey(dueDate)), 'EEE, MMM d')}`,
+      type: 'success',
+      // Moving a repeating task may also clear older missed dates, which one step back cannot restore
+      ...(!event.recurringPattern && {
+        action: {
+          label: 'Undo',
+          onClick: () =>
+            updateTask.mutate({
+              id: event.id,
+              values: { dueDate: event.dueDate ? new Date(event.dueDate).toISOString() : null }
+            })
+        }
+      })
+    });
+  }
 
   const changeOneDate = useMutation({
     mutationFn: async ({ event, values: { dueDate, ...rest } }: SeriesChange) => {
       await patchTask(event.id, rest);
-      if (dueDate) await moveEvents([{ event, dueDate: new Date(dueDate) }], false);
+      if (dueDate)
+        await moveEvents({
+          moves: [{ event, dueDate: new Date(dueDate) }],
+          mergeMissed: false
+        });
     },
     ...settle
   });

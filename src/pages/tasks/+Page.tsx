@@ -9,7 +9,9 @@ import {
   readTaskForm,
   type TaskFormValues
 } from '../../components/Board/taskForm';
+import { planCarryOver } from '../../components/Agenda/agendaEvents';
 import { TaskItem } from '../../components/Agenda/TaskItem';
+import { useAgendaMutations } from '../../components/Agenda/useAgendaMutations';
 import { MoveTaskDialog } from '../../components/MoveTaskDialog';
 import { FilterSelect } from '../../components/Tasks/FilterSelect';
 import { TaskBoardGroup } from '../../components/Tasks/TaskBoardGroup';
@@ -92,6 +94,7 @@ export default function TasksPage() {
     setIsTaskDialogOpen(true);
   };
 
+  const { moveTasks } = useAgendaMutations();
   const taskActions = useTaskActions({ onTaskEdit: (task) => openEditDialog(task as ListedTask) });
 
   const {
@@ -311,6 +314,9 @@ export default function TasksPage() {
                   onDuplicate={() => taskActions.handleDuplicate(task)}
                   onDelete={() => taskActions.handleDelete(task)}
                   onMove={() => taskActions.handleMove(task)}
+                  onCarryOver={(dateKey) =>
+                    moveTasks.mutate(planCarryOver([toEvent(task)], dateKey))
+                  }
                   extraActions={taskActions.extraActions}
                 />
               ))}
