@@ -42,7 +42,7 @@ export async function findCompletionColumnId(db: Database, columnId: string, com
   return targetId;
 }
 
-export async function findOpenInstance(db: Database, task: TaskRow): Promise<string | undefined> {
+async function listInstances(db: Database, task: TaskRow) {
   const [completions, exceptions] = await Promise.all([
     db.select().from(taskCompletions).where(eq(taskCompletions.taskId, task.id)),
     db.select().from(taskRecurrenceExceptions).where(eq(taskRecurrenceExceptions.taskId, task.id))
@@ -65,7 +65,18 @@ export async function findOpenInstance(db: Database, task: TaskRow): Promise<str
     getJstDayEnd(toJstDateKey(now)),
     new Map([[task.id, new Set(completions.map(({ completedDate }) => completedDate))]]),
     buildExceptionsMap(exceptions)
-  ).findLast(({ completed }) => !completed)?.instanceDate;
+  );
+}
+
+export async function findOpenInstance(db: Database, task: TaskRow): Promise<string | undefined> {
+  return (await listInstances(db, task)).findLast(({ completed }) => !completed)?.instanceDate;
+}
+
+export async function findInstanceDate(db: Database, task: TaskRow, instanceDate?: string) {
+  if (instanceDate) return normalizeCompletionDate(instanceDate);
+  const latest = (await listInstances(db, task)).at(-1)?.instanceDate;
+  if (!latest) throw conflict(`"${task.title}" has no date to finish yet`);
+  return latest;
 }
 
 export async function completeInstance(
@@ -74,8 +85,7 @@ export async function completeInstance(
   completed: boolean,
   instanceDate?: string
 ): Promise<string> {
-  const openDate = completed && !instanceDate ? await findOpenInstance(db, task) : instanceDate;
-  const date = normalizeCompletionDate(openDate);
+  const date = await findInstanceDate(db, task, instanceDate);
   await setInstanceCompletion(db, task, date, completed);
   return date;
 }

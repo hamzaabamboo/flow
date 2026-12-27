@@ -903,7 +903,9 @@ describe('Task Routes', () => {
         .mockReturnValueOnce(createMockQueryBuilder([{ name: 'Done' }]))
         .mockReturnValue(createMockQueryBuilder([]));
       vi.mocked(db.insert).mockReturnValue(completion);
-      vi.mocked(db.update).mockReturnValueOnce(columnUpdate);
+      vi.mocked(db.update)
+        .mockReturnValueOnce(createMockUpdateBuilder([]))
+        .mockReturnValueOnce(columnUpdate);
 
       const response = await reorder({ columnId: 'done', taskIds: ['task-2', 'task-1'] });
       vi.useRealTimers();
@@ -916,7 +918,7 @@ describe('Task Routes', () => {
       expect(values).toHaveBeenCalledWith(
         expect.objectContaining({ taskId: 'task-1', completedDate: '2026-12-21' })
       );
-      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.columns]]);
+      expect(vi.mocked(db.update).mock.calls).toEqual([[schema.tasks], [schema.columns]]);
       expect(syncReminders).toHaveBeenCalledTimes(1);
     });
 

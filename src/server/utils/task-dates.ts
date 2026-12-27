@@ -8,6 +8,9 @@ import { badRequest } from './errors';
 
 const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
 
+export const ifSent = <T, R>(value: T | undefined, parse: (value: T) => R) =>
+  value === undefined ? undefined : parse(value);
+
 export function normalizeRecurringEndDate(value?: string | null): Date | null {
   if (!value) return null;
   return DATE_ONLY.test(value) ? getJstDayEnd(value) : new Date(value);

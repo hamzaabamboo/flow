@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { showToast, Toast } from '@raycast/api';
 import type { Task, CalendarEvent, CommandIntent, Space, Board } from './types';
 import { getPreferences } from '../utils/preferences';
@@ -89,7 +90,7 @@ class HamFlowAPI {
   }): Promise<Task> {
     return this.request<Task>('/api/tasks', {
       method: 'POST',
-      body: JSON.stringify(task)
+      body: JSON.stringify({ id: randomUUID(), ...task })
     });
   }
 

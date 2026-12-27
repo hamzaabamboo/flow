@@ -13,6 +13,7 @@ const nullableNumber = t.Optional(t.Union([t.Number(), t.Null()]));
 
 export const newTaskBody = t.Object({
   id: t.Optional(t.String({ format: 'uuid' })),
+  allowDuplicate: t.Optional(t.Boolean()),
   columnId: t.Optional(t.String()),
   space: t.Optional(t.Union([t.Literal('work'), t.Literal('personal')])),
   title: t.String(),
@@ -30,6 +31,7 @@ export const newTaskBody = t.Object({
 });
 
 export const taskChangesBody = t.Object({
+  ifUpdatedAt: t.Optional(t.String({ format: 'date-time' })),
   columnId: t.Optional(t.String()),
   title: t.Optional(t.String()),
   description: t.Optional(t.String()),

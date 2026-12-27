@@ -105,6 +105,16 @@ All routes below are under `/api` unless noted.
 
 `POST /tasks` and `POST /inbox` accept an optional `id` (UUID) made by the client. Send the same `id` when a request is repeated after a timeout: the saved record is returned and nothing is created twice. An `id` that belongs to another user answers `409`.
 
+### Adding, finding and changing tasks safely
+
+1. **Look first.** `GET /search?type=tasks&q=words` finds tasks that contain every word, in any order, in the title or description. Each task has `completed`, `dueDate` and `updatedAt`. `GET /tasks?search=words` matches the same way.
+2. **Add.** With an API token, a `POST /tasks` without `id` that repeats an open task creates nothing and returns that task with `repeated: true`. It counts as a repeat when the title is the same (capitals and spaces do not matter), the board is the same (the space, when no `columnId` is sent) and every other field you fill in says what the saved task already says. Different details create a new task, so search first and change the existing one. `allowDuplicate: true`, `completed: true` and adding to a Done column always create. The apps of the owner are not checked this way.
+3. **Change.** Send only the fields you want to change. A field you send overwrites what the owner wrote, and `subtasks` replaces the whole list; use `PATCH /subtasks/:id` to tick one.
+4. **Change from a copy.** Add `ifUpdatedAt` with the `updatedAt` you read. If anything about the task changed since, the answer is `409` and nothing is saved: read the task again and decide anew. Without `ifUpdatedAt` there is no such check.
+5. **Finish.** `POST /tasks/:id/completion` can be repeated safely. Without `instanceDate`, a repeating task is finished for its latest date up to today; send `instanceDate` for another one. If it has no date yet, the answer is `409`.
+
+`scripts/test-agent-safety.ts` checks these rules against a local copy.
+
 ### Agenda / Calendar
 - `GET /calendar/feed-url`
 - `GET /calendar/events`

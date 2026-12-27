@@ -8,6 +8,8 @@ import {
   completeInstance,
   completeTask,
   findCompletionColumnId,
+  findInstanceDate,
+  findOpenInstance,
   isDoneColumn,
   syncTaskReminders
 } from '../services/task-completion';
@@ -18,7 +20,7 @@ import {
   toDate,
   toSubtaskRows
 } from '../services/task-records';
-import { changeInstance, splitSeries } from '../services/task-recurrence';
+import { changeInstance, splitSeries, type TaskRow } from '../services/task-recurrence';
 import {
   listTasks,
   taskFields,
@@ -26,12 +28,14 @@ import {
   withCompletionState,
   withSubtasks
 } from '../services/task-list';
-import { announceTaskChange, touchTask } from '../utils/task-activity';
+import { announceTaskChange, claimUnchanged, touchTask } from '../utils/task-activity';
 import { HTTPError } from '../utils/errors';
 import { verifyColumnOwnership, verifyTaskOwnership } from '../utils/ownership';
-import { normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
+import { ifSent, normalizeCompletionDate, normalizeRecurringEndDate } from '../utils/task-dates';
 import { isUuid } from '../utils/task-page';
 import { instanceChangeBody, newTaskBody, taskChangesBody } from './task-bodies';
+
+const withLink = <T extends TaskRow>(task: T) => ({ ...task, link: task.metadata?.link });
 
 export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   .use(withAuth())
@@ -87,8 +91,8 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
   )
   .post(
     '/',
-    async ({ body, db, user, set }) => {
-      const columnId = body.columnId || (await findDefaultColumnId(db, user.id, body.space));
+    async ({ body, db, user, set, credential }) => {
+      const startColumnId = body.columnId || (await findDefaultColumnId(db, user.id, body.space));
 
       if (body.columnId && !(await verifyColumnOwnership(db, body.columnId, user.id))) {
         set.status = 404;
@@ -100,16 +104,25 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return { error: 'Parent task not found' };
       }
 
-      const { task: newTask, repeated } = await createTask(db, user.id, columnId, body);
-      if (repeated) return { ...newTask, link: newTask.metadata?.link };
+      const isFinished = body.completed === true;
+      const columnId =
+        isFinished && !body.recurringPattern
+          ? await findCompletionColumnId(db, startColumnId, true)
+          : startColumnId;
+      const { task: newTask, repeated } = await createTask(
+        db,
+        user.id,
+        columnId,
+        body,
+        credential === 'api-token' && !body.allowDuplicate && !isFinished
+      );
+      if (repeated) return { ...withLink(newTask), repeated };
 
+      if (isFinished && newTask.recurringPattern) await completeTask(db, newTask, true);
       await syncTaskReminders(db, newTask);
       announceTaskChange(user.id, newTask.id, 'created', newTask.columnId);
 
-      return {
-        ...newTask,
-        link: newTask.metadata?.link
-      };
+      return withLink(newTask);
     },
     {
       body: newTaskBody
@@ -128,23 +141,34 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
         return { error: 'Task not found' };
       }
 
+      const dueDate = ifSent(body.dueDate, toDate);
+      const recurringEndDate = ifSent(body.recurringEndDate, normalizeRecurringEndDate);
+      const instanceDate = body.instanceDate && normalizeCompletionDate(body.instanceDate);
       const { recurringPattern = currentTask.recurringPattern } = body;
       let columnId = body.columnId ?? currentTask.columnId;
+      let finished: { completed: boolean; date: string } | undefined;
       if (columnId !== currentTask.columnId) {
         if (!(await verifyColumnOwnership(db, columnId, user.id))) {
           set.status = 404;
           return { error: 'Column not found' };
         }
         if (recurringPattern && (await isDoneColumn(db, columnId))) {
-          await completeInstance(db, currentTask, true, body.instanceDate);
+          const openDate = instanceDate ?? (await findOpenInstance(db, currentTask));
+          finished = { completed: true, date: await findInstanceDate(db, currentTask, openDate) };
           columnId = currentTask.columnId;
         }
       } else if (body.completed !== undefined) {
         if (currentTask.recurringPattern) {
-          await completeInstance(db, currentTask, body.completed, body.instanceDate);
+          const date = await findInstanceDate(db, currentTask, instanceDate);
+          finished = { completed: body.completed, date };
         } else {
           columnId = await findCompletionColumnId(db, columnId, body.completed);
         }
+      }
+
+      if (body.ifUpdatedAt) await claimUnchanged(db, currentTask.id, new Date(body.ifUpdatedAt));
+      if (finished) {
+        await completeInstance(db, currentTask, finished.completed, finished.date);
       }
 
       const updated = await db.transaction(async (tx) => {
@@ -156,12 +180,9 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
             columnId: columnId === currentTask.columnId ? undefined : columnId,
             priority: body.priority,
             labels: body.labels,
-            dueDate: body.dueDate === undefined ? undefined : toDate(body.dueDate),
+            dueDate,
             recurringPattern: body.recurringPattern === '' ? null : body.recurringPattern,
-            recurringEndDate:
-              body.recurringEndDate === undefined
-                ? undefined
-                : normalizeRecurringEndDate(body.recurringEndDate),
+            recurringEndDate,
             reminderMinutesBefore: body.reminderMinutesBefore,
             metadata:
               body.link === undefined
@@ -185,10 +206,7 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       await syncTaskReminders(db, updated);
       announceTaskChange(user.id, updated.id, 'updated', updated.columnId);
 
-      return {
-        ...updated,
-        link: updated.metadata?.link
-      };
+      return withLink(updated);
     },
     {
       params: t.Object({ id: t.String() }),
@@ -355,9 +373,10 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       const completedDates = await Promise.all(
         finished.map(async (task) => ({
           title: task.title,
-          instanceDate: await completeInstance(db, task, true)
+          instanceDate: await completeInstance(db, task, true, await findOpenInstance(db, task))
         }))
       );
+      await Promise.all(finished.map((task) => touchTask(db, task.id)));
       const finishedIds = new Set(finished.map((task) => task.id));
       const arrivingIds = arriving.map((task) => task.id).filter((id) => !finishedIds.has(id));
       const taskOrder = taskIds.filter((id) => !finishedIds.has(id));
@@ -453,8 +472,8 @@ export const tasksRoutes = new Elysia({ prefix: '/tasks' })
       announceTaskChange(user.id, newTask.id, 'created', newTask.columnId);
 
       return {
-        previousTask: { ...previousTask, link: previousTask.metadata?.link },
-        newTask: { ...newTask, link: newTask.metadata?.link }
+        previousTask: withLink(previousTask),
+        newTask: withLink(newTask)
       };
     },
     {

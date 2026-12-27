@@ -6,6 +6,16 @@
 
 Moving towards Phase 4 - Advanced Features & Integrations
 
+## Latest Updates (2026-12-27)
+
+### Daily use and agent access
+
+- **Move a task to another day in two taps**: every open task row on Agenda and Tasks offers Move to Today and Move to Tomorrow, and Carry Over for any other day. The message after it says the new day and can undo it.
+- **Search opens the task**: a hit opens the task itself on the tab of its column, finished tasks are found too, and words match in any order. Reminder and calendar links open the task as well (`/board/:id?task=:taskId`).
+- **A new task never starts late**: Today has no time once 9 AM has passed, and Tonight disappears after 8 PM. The message after adding says the due time.
+- **No early notices at night**: see [TASK_COMPLETION_AND_REMINDERS.md](TASK_COMPLETION_AND_REMINDERS.md).
+- **Agents**: repeated adds make one task, `ifUpdatedAt` refuses a change based on an old copy, finishing twice marks one date. See [AI_API_KEY_CONSUMER_GUIDE.md](AI_API_KEY_CONSUMER_GUIDE.md).
+
 ## Latest Updates (2026-01-09)
 
 ### ✅ Completed This Session - Test Suite Stabilization & Bug Fixes 🛡️

@@ -1,4 +1,4 @@
-import { and, desc, eq } from 'drizzle-orm';
+import { and, desc, eq, inArray, sql } from 'drizzle-orm';
 import {
   boards,
   columns,
@@ -12,6 +12,7 @@ import type { newTaskBody, subtasksSchema } from '../routes/task-bodies';
 import { parseCaptureDate } from '../utils/capture';
 import { badRequest, conflict } from '../utils/errors';
 import { normalizeRecurringEndDate } from '../utils/task-dates';
+import { isColumnDone } from '../utils/taskCompletion';
 import { pickCaptureColumn, sortColumns } from '../../shared/utils/captureColumn';
 import type { TaskRow } from './task-recurrence';
 
@@ -59,13 +60,107 @@ export async function findDefaultColumnId(
   return created.id;
 }
 
+type NewTask = typeof newTaskBody.static;
+type SentSubtask = { title: string; completed?: boolean | null };
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+const normalizeTitle = (title: string) => title.trim().replace(/\s+/g, ' ').toLowerCase();
+
+const saysTheSame = (body: NewTask, task: TaskRow, savedSubtasks: SentSubtask[]) => {
+  const pairs: Array<[unknown, unknown]> = [
+    [body.dueDate && toDate(body.dueDate)?.getTime(), task.dueDate?.getTime()],
+    [
+      body.recurringEndDate && normalizeRecurringEndDate(body.recurringEndDate)?.getTime(),
+      task.recurringEndDate?.getTime()
+    ],
+    [body.description, task.description],
+    [body.priority, task.priority],
+    [body.recurringPattern, task.recurringPattern],
+    [body.parentTaskId, task.parentTaskId],
+    [body.reminderMinutesBefore, task.reminderMinutesBefore],
+    [body.link, task.metadata?.link]
+  ];
+  const labels = task.labels ?? [];
+  const left = [...savedSubtasks];
+  const hasSubtask = ({ title, completed }: SentSubtask) => {
+    const index = left.findIndex(
+      (saved) => saved.title === title && (!completed || Boolean(saved.completed))
+    );
+    if (index >= 0) left.splice(index, 1);
+    return index >= 0;
+  };
+  return (
+    pairs.every(
+      ([sent, saved]) => sent === undefined || sent === null || sent === '' || sent === saved
+    ) &&
+    (body.labels ?? []).every((label) => labels.includes(label)) &&
+    (body.subtasks ?? []).every(hasSubtask)
+  );
+};
+
+async function findSameOpenTask(tx: Transaction, userId: string, columnId: string, body: NewTask) {
+  await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${userId}))`);
+
+  const [target] = await tx
+    .select({ boardId: boards.id, space: boards.space, columnName: columns.name })
+    .from(columns)
+    .innerJoin(boards, eq(columns.boardId, boards.id))
+    .where(eq(columns.id, columnId));
+  if (isColumnDone(target.columnName)) return undefined;
+
+  const place = body.columnId ? eq(boards.id, target.boardId) : eq(boards.space, target.space);
+  const rows = await tx
+    .select({ task: tasks, columnName: columns.name })
+    .from(tasks)
+    .innerJoin(columns, eq(tasks.columnId, columns.id))
+    .innerJoin(boards, eq(columns.boardId, boards.id))
+    .where(
+      and(
+        eq(tasks.userId, userId),
+        place,
+        sql`lower(btrim(regexp_replace(${tasks.title}, '\\s+', ' ', 'g'))) = ${normalizeTitle(body.title)}`
+      )
+    );
+  const now = new Date();
+  const hasEnded = ({ recurringPattern, recurringEndDate }: TaskRow) =>
+    Boolean(recurringPattern && recurringEndDate && recurringEndDate < now);
+  const open = rows
+    .filter(({ task, columnName }) => !isColumnDone(columnName) && !hasEnded(task))
+    .map(({ task }) => task);
+  if (open.length === 0) return undefined;
+
+  const items = await tx
+    .select()
+    .from(subtasks)
+    .where(
+      inArray(
+        subtasks.taskId,
+        open.map(({ id }) => id)
+      )
+    );
+  return open.find((task) =>
+    saysTheSame(
+      body,
+      task,
+      items.filter(({ taskId }) => taskId === task.id)
+    )
+  );
+}
+
 export async function createTask(
   db: Database,
   userId: string,
   columnId: string,
-  body: typeof newTaskBody.static
+  body: NewTask,
+  reuseSameOpenTask = false
 ) {
+  let same: TaskRow | undefined;
   const newTask = await db.transaction(async (tx) => {
+    if (reuseSameOpenTask && !body.id) {
+      same = await findSameOpenTask(tx, userId, columnId, body);
+      if (same) return undefined;
+    }
+
     const [created] = await tx
       .insert(tasks)
       .values({
@@ -93,6 +188,7 @@ export async function createTask(
     return created;
   });
 
+  if (same) return { task: same, repeated: true };
   if (!newTask) {
     const [saved] = await db
       .select()
