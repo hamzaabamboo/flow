@@ -23,6 +23,7 @@ import { useCommandHistory } from './useCommandHistory';
 import { useRunCommand } from './useRunCommand';
 import { useVoiceInput } from './useVoiceInput';
 
+const AGENDA_PATHS = new Set(['/', '/agenda']);
 const COMMAND_FAILED = 'Command processing failed. Please try again';
 
 interface CommandBarProps {
@@ -39,7 +40,8 @@ export function CommandBar({ open, onOpenChange, finalFocusEl }: CommandBarProps
   const [destination, setDestination] = useState<Destination>(NO_DESTINATION);
   const [sessionCommands, setSessionCommands] = useState<string[]>([]);
   const history = useCommandHistory();
-  const voice = useVoiceInput(setCommand);
+  const processSpoken = useRef<(text: string) => void>(undefined);
+  const voice = useVoiceInput((text) => processSpoken.current?.(text));
   const { currentSpace } = useSpace();
   const runAction = useRunCommand();
   const inputRef = useRef<HTMLInputElement>(null);
@@ -163,14 +165,26 @@ export function CommandBar({ open, onOpenChange, finalFocusEl }: CommandBarProps
     const { boardId } = outcome;
     const { success, path } = getCommandAction(action);
     const boardName = boards.find(({ id }) => id === boardId)?.name;
+    const nextPath = boardId ? `/board/${boardId}` : path;
+    const staysHere =
+      action === 'create_task' && AGENDA_PATHS.has(window.location.pathname) && nextPath;
     toast?.(message ?? (boardId ? `Task added to ${boardName ?? 'board'}` : success), {
-      type: 'success'
+      type: 'success',
+      ...(staysHere && {
+        action: {
+          label: boardId ? 'Open board' : 'Open inbox',
+          onClick: () => openPage(staysHere)
+        }
+      })
     });
 
     history.remember(sessionCommands.join(' → '));
     reset();
 
-    const nextPath = boardId ? `/board/${boardId}` : path;
+    if (staysHere) {
+      onOpenChange(false);
+      return;
+    }
     if (nextPath) {
       onOpenChange(false);
       await navigate(nextPath);
@@ -199,6 +213,10 @@ export function CommandBar({ open, onOpenChange, finalFocusEl }: CommandBarProps
     setCommand(text);
     void processCommand(text);
   };
+
+  useEffect(() => {
+    processSpoken.current = runCommand;
+  });
 
   const handleKeyDown = (e: KeyboardEvent<HTMLInputElement>) => {
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && !suggestion) {

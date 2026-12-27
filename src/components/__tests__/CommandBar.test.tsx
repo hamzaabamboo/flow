@@ -1,5 +1,5 @@
-import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import React from 'react';
@@ -16,8 +16,10 @@ vi.mock('vike/client/router', () => ({
 // Mock SpeechRecognition
 const mockSpeechStart = vi.fn();
 const mockSpeechStop = vi.fn();
+const speech: { current?: MockSpeechRecognition } = {};
 class MockSpeechRecognition {
   start = () => {
+    speech.current = this;
     mockSpeechStart();
     this.onstart?.();
   };
@@ -143,6 +145,57 @@ describe('CommandBar', () => {
     });
   });
 
+  it('should read a spoken task at once and stay on the agenda after saving it', async () => {
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    mockPost.mockResolvedValue({
+      data: { action: 'create_task', data: { title: 'Charge the camera', boardId: 'b1' } },
+      error: null
+    });
+    mockExecutePost.mockResolvedValue({ data: { boardId: 'b1' }, error: null });
+    mockGetBoards.mockResolvedValue({
+      data: [{ id: 'b1', name: 'Home', columns: [] }],
+      error: null
+    });
+    render(<CommandBar open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
+
+    await user.click(screen.getByLabelText('Voice input'));
+    act(() => speech.current!.onresult?.({ results: [[{ transcript: 'charge the camera' }]] }));
+    act(() => speech.current!.onend?.());
+    await user.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    expect(mockPost).toHaveBeenCalledWith(
+      expect.objectContaining({ command: 'charge the camera' })
+    );
+    await waitFor(() => expect(mockOnOpenChange).toHaveBeenCalledWith(false));
+    expect(mockNavigate).not.toHaveBeenCalled();
+
+    const { action } = mockToast.mock.calls.at(-1)![1];
+    expect(action.label).toBe('Open board');
+    action.onClick();
+    expect(mockNavigate).toHaveBeenCalledWith('/board/b1');
+  });
+
+  it('should stay on the agenda opened from a calendar link and offer the inbox', async () => {
+    window.history.replaceState({}, '', '/agenda?date=2026-12-28');
+    const user = userEvent.setup({ pointerEventsCheck: 0 });
+    mockPost.mockResolvedValue({
+      data: { action: 'create_task', data: { title: 'Charge the camera' } },
+      error: null
+    });
+    mockExecutePost.mockResolvedValue({ data: {}, error: null });
+    mockGetBoards.mockResolvedValue({ data: [], error: null });
+    render(<CommandBar open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
+
+    await user.type(screen.getByLabelText('Command'), 'charge the camera{Enter}');
+    await user.click(await screen.findByRole('button', { name: 'Confirm' }));
+
+    await waitFor(() => expect(mockToast).toHaveBeenCalled());
+    expect(mockNavigate).not.toHaveBeenCalled();
+    mockToast.mock.calls.at(-1)![1].action.onClick();
+    expect(mockNavigate).toHaveBeenCalledWith('/inbox');
+    window.history.replaceState({}, '', '/');
+  });
+
   it('should handle voice input flow', async () => {
     const user = userEvent.setup({ pointerEventsCheck: 0 });
     render(<CommandBar open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
@@ -157,6 +210,7 @@ describe('CommandBar', () => {
   });
 
   it('should show suggestion and allow confirmation', async () => {
+    window.history.replaceState({}, '', '/boards');
     const mockSuggestion = {
       action: 'create_task',
       data: { title: 'New Task' },
@@ -190,6 +244,7 @@ describe('CommandBar', () => {
       expect(mockToast).toHaveBeenCalledWith(expect.stringMatching(/added/i), expect.anything());
       expect(mockNavigate).toHaveBeenCalled();
     });
+    window.history.replaceState({}, '', '/');
   });
 
   it('should handle history navigation', async () => {
@@ -284,6 +339,9 @@ describe('CommandBar', () => {
   });
 
   describe('refining and confirming', () => {
+    beforeEach(() => window.history.replaceState({}, '', '/boards'));
+    afterEach(() => window.history.replaceState({}, '', '/'));
+
     const boards = [
       {
         id: 'b1',
