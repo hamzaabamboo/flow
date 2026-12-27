@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { render, screen, waitFor, within, act } from '@testing-library/react';
 import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
 import { userEvent } from '@testing-library/user-event';
@@ -102,6 +103,40 @@ describe('KanbanBoard', () => {
       completed: false
     }
   ];
+
+  it('should open the linked task on the tab of its column', async () => {
+    const [toDo] = mockBoard.columns;
+    const board = {
+      ...mockBoard,
+      columnOrder: ['col-1', 'col-2'],
+      columns: [toDo, { ...toDo, id: 'col-2', name: 'In Progress' }]
+    };
+    const linked = { ...mockTasks[0], id: 'task-2', title: 'Half done', columnId: 'col-2' };
+    const onLinkedTaskOpened = vi.fn();
+    const Refetching = () => {
+      const [title, setTitle] = useState('Half done');
+      return (
+        <>
+          <button type="button" onClick={() => setTitle('Changed meanwhile')}>
+            Refetch
+          </button>
+          <KanbanBoard
+            board={board}
+            tasks={[...mockTasks, { ...linked, title }]}
+            linkedTaskId="task-2"
+            onLinkedTaskOpened={onLinkedTaskOpened}
+          />
+        </>
+      );
+    };
+    renderWithProviders(<Refetching />);
+
+    expect(await screen.findByDisplayValue('Half done')).toBeInTheDocument();
+    expect(new URLSearchParams(window.location.search).get('column')).toBe('col-2');
+    act(() => screen.getByText('Refetch').click());
+    expect(onLinkedTaskOpened).toHaveBeenCalledTimes(1);
+    window.history.replaceState({}, '', '/');
+  });
 
   beforeEach(() => {
     vi.clearAllMocks();

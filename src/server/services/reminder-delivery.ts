@@ -34,7 +34,7 @@ async function composeTaskReminder(db: Database, reminder: ReminderRow, now: Dat
   if (!task || isTaskClosed(task)) return null;
 
   const frontendUrl = process.env.FRONTEND_URL || 'http://localhost:3000';
-  const link = task.column?.board && `${frontendUrl}/board/${task.column.board.id}`;
+  const link = task.column?.board && `${frontendUrl}/board/${task.column.board.id}?task=${task.id}`;
   if (!isAutoReminder(reminder)) return { message: reminder.message, link };
 
   const justBefore = new Date(reminder.reminderTime.getTime() - 1);

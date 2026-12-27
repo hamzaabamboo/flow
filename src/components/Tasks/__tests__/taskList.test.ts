@@ -57,6 +57,13 @@ describe('listTasks', () => {
     ]);
   });
 
+  it('should find words in any order across the fields', () => {
+    const tasks = [task('Write release notes', { boardName: 'Site' }), task('Release party')];
+    expect(ids(listTasks(tasks, { ...ALL, search: 'notes  site release' }))).toEqual([
+      'Write release notes'
+    ]);
+  });
+
   it('should filter by priority, status and board', () => {
     const tasks = [
       task('a', { priority: 'high' }),

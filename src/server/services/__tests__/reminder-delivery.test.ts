@@ -58,13 +58,13 @@ describe('deliverDueReminders', () => {
     loadReminderTask.mockResolvedValue(task);
   });
 
-  it('sends the reminder with a link to its board', async () => {
+  it('sends the reminder with a link to its task', async () => {
     const { db, settle } = createDb([reminder('r1', 15)]);
     await deliverDueReminders(db, minutesBeforeDue(15));
     expect(sendToHamBot).toHaveBeenCalledWith(
       'u1',
       'Task due in 15 minutes: Dentist',
-      expect.stringContaining('/board/b1')
+      expect.stringMatching(/\/board\/b1\?task=\w+$/)
     );
     expect(settle).toHaveBeenCalledTimes(1);
   });

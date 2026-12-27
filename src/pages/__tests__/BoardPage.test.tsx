@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach, Mock } from 'vitest';
-import { render, screen } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import { userEvent } from '@testing-library/user-event';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import BoardPage from '../board/@boardId/+Page';
@@ -147,6 +147,32 @@ describe('BoardPage', () => {
     await user.click(await screen.findByRole('button', { name: 'Try again' }));
 
     expect(await screen.findByText('Task 1')).toBeInTheDocument();
+  });
+
+  it.each([
+    [
+      'its new board',
+      { data: { id: 'moved', boardId: 'b2' }, error: null },
+      '/board/b2?task=moved'
+    ],
+    ['this board when it is gone', { data: null, error: { status: 404 } }, '/']
+  ])('should follow a linked task to %s', async (_name, answer, target) => {
+    vi.mocked(usePageContext).mockReturnValue({
+      routeParams: { boardId: 'b1' },
+      urlParsed: { search: { task: 'moved' } }
+    } as unknown as PageContext);
+    getMockFn(getMockRoute(mockApi.api.tasks)).mockReturnValue({
+      get: vi.fn().mockResolvedValue(answer)
+    });
+    renderWithProviders(<BoardPage />);
+
+    await waitFor(() =>
+      expect(navigate).toHaveBeenCalledWith(target, {
+        overwriteLastHistoryEntry: true,
+        keepScrollPosition: true
+      })
+    );
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument();
   });
 
   it('should go back to the boards list', async () => {

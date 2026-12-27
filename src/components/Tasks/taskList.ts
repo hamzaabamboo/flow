@@ -31,18 +31,18 @@ const dueTime = (task: ListedTask) => {
   return due ? new Date(due).getTime() : Infinity;
 };
 
-const matchesSearch = (task: ListedTask, search: string) =>
-  [task.title, task.description, task.boardName, ...(task.labels ?? [])].some((text) =>
-    text?.toLowerCase().includes(search)
-  );
+const matchesSearch = (task: ListedTask, words: string[]) => {
+  const texts = [task.title, task.description, task.boardName, ...(task.labels ?? [])];
+  return words.every((word) => texts.some((text) => text?.toLowerCase().includes(word)));
+};
 
 export function listTasks(tasks: ListedTask[], filters: TaskFilters): ListedTask[] {
-  const search = filters.search.trim().toLowerCase();
+  const words = filters.search.toLowerCase().split(/\s+/).filter(Boolean);
 
   return tasks
     .filter(
       (task) =>
-        (!search || matchesSearch(task, search)) &&
+        matchesSearch(task, words) &&
         (filters.priority === 'all' || task.priority === filters.priority) &&
         (filters.status === 'all' || isTaskCompleted(task) === (filters.status === 'completed')) &&
         (filters.boardId === 'all' || task.boardId === filters.boardId)

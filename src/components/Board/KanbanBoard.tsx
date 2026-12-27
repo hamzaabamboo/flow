@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Plus } from 'lucide-react';
 import {
   DndContext,
@@ -35,9 +35,17 @@ interface KanbanBoardProps {
   board: BoardWithColumns;
   tasks: Task[];
   onCopySummary?: (columnId: string) => void;
+  linkedTaskId?: string;
+  onLinkedTaskOpened?: () => void;
 }
 
-export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
+export function KanbanBoard({
+  board,
+  tasks,
+  onCopySummary,
+  linkedTaskId,
+  onLinkedTaskOpened
+}: KanbanBoardProps) {
   const [activeId, setActiveId] = useState<string | null>(null);
   const [overId, setOverId] = useState<string | null>(null);
   const [editingTask, setEditingTask] = useState<Task | null>(null);
@@ -120,6 +128,22 @@ export function KanbanBoard({ board, tasks, onCopySummary }: KanbanBoardProps) {
     setNewTaskColumnId(columnId);
     setIsTaskDialogOpen(true);
   };
+
+  const openLinkedTask = useRef<(taskId: string) => void>(undefined);
+  useEffect(() => {
+    openLinkedTask.current = (taskId) => {
+      const task = tasksById.get(taskId);
+      if (!task) return;
+      setChosenColumnId(task.columnId);
+      openTaskDialog(task, null);
+      onLinkedTaskOpened?.();
+    };
+  });
+
+  const isLinkedTaskLoaded = Boolean(linkedTaskId && tasksById.has(linkedTaskId));
+  useEffect(() => {
+    if (linkedTaskId && isLinkedTaskLoaded) openLinkedTask.current?.(linkedTaskId);
+  }, [linkedTaskId, isLinkedTaskLoaded]);
 
   return (
     <>

@@ -249,11 +249,20 @@ describe('CommandBar', () => {
     mockGetTasks.mockResolvedValue({
       data: [
         {
+          id: 't0',
+          title: 'Find a dentist',
+          boardId: 'b9',
+          boardName: 'Home',
+          columnName: 'Done',
+          completed: true
+        },
+        {
           id: 't1',
           title: 'Call the dentist',
           boardId: 'b9',
           boardName: 'Home',
-          columnName: 'To Do'
+          columnName: 'In Progress',
+          completed: false
         }
       ],
       error: null
@@ -262,12 +271,15 @@ describe('CommandBar', () => {
     render(<CommandBar open={true} onOpenChange={mockOnOpenChange} />, { wrapper });
 
     await user.type(screen.getByPlaceholderText(/Type a command or click the mic/i), 'dentist');
-    await user.click(await screen.findByText('Call the dentist'));
+    await screen.findByText('Call the dentist');
+    expect(screen.getAllByText(/dentist$/).map((hit) => hit.textContent)).toEqual([
+      'Call the dentist',
+      'Find a dentist'
+    ]);
+    await user.click(screen.getByText('Call the dentist'));
 
-    expect(mockGetTasks).toHaveBeenLastCalledWith({
-      query: { search: 'dentist', completed: 'false' }
-    });
-    expect(mockNavigate).toHaveBeenCalledWith('/board/b9');
+    expect(mockGetTasks).toHaveBeenLastCalledWith({ query: { search: 'dentist' } });
+    expect(mockNavigate).toHaveBeenCalledWith('/board/b9?task=t1');
     expect(mockPost).not.toHaveBeenCalled();
   });
 

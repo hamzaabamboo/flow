@@ -108,9 +108,9 @@ export function useTaskActions(options: UseTaskActionsOptions = {}) {
   };
 
   const handleViewBoard = (task: TaskLike) => {
-    const boardId = (task as ExtendedTask).boardId;
+    const { boardId, columnId } = task as ExtendedTask;
     if (boardId) {
-      void navigate(`/board/${boardId}`);
+      void navigate(`/board/${boardId}${columnId ? `?column=${columnId}` : ''}`);
     }
   };
 

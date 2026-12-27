@@ -1,8 +1,9 @@
 import { t } from 'elysia';
-import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql } from 'drizzle-orm';
+import { and, asc, desc, eq, gte, inArray, lte, sql } from 'drizzle-orm';
 import { boards, columns, subtasks, tasks } from '../../../drizzle/schema';
 import type { Database } from '../db';
 import { badRequest } from '../utils/errors';
+import { matchesWords } from '../utils/text-search';
 import { afterCursor, encodeCursor, pageOrder } from '../utils/task-page';
 import { getTaskCompletionState } from '../utils/taskCompletion';
 import { withNextOccurrence } from './task-recurrence';
@@ -94,9 +95,8 @@ export async function listTasks(db: Database, userId: string, query: typeof task
 
   // Search filter
   if (query.search) {
-    conditions.push(
-      or(ilike(tasks.title, `%${query.search}%`), ilike(tasks.description, `%${query.search}%`))!
-    );
+    const found = matchesWords(query.search, [tasks.title, tasks.description]);
+    if (found) conditions.push(found);
   }
 
   // Priority filter

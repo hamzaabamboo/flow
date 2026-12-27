@@ -165,7 +165,7 @@ export async function buildCalendarFeed(db: Database, userId: string): Promise<s
           ? ICalEventStatus.CANCELLED
           : ICalEventStatus.CONFIRMED,
       url: task.boardId
-        ? `${frontendUrl}/board/${task.boardId}`
+        ? `${frontendUrl}/board/${task.boardId}?task=${task.id}`
         : `${frontendUrl}/agenda?date=${toJstDateKey(dueDate)}`
     };
 

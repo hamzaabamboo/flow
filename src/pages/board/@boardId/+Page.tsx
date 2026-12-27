@@ -4,6 +4,7 @@ import { navigate } from 'vike/client/router';
 import { usePageContext } from 'vike-react/usePageContext';
 import { ArrowLeft, MoreVertical, FileText, Sparkles, Edit } from 'lucide-react';
 import { KanbanBoard } from '../../../components/Board/KanbanBoard';
+import { useLinkedTask } from '../../../components/Board/useLinkedTask';
 import { IconButton } from '../../../components/ui/icon-button';
 import { Text } from '../../../components/ui/text';
 import { Menu } from '../../../components/ui/menu';
@@ -68,6 +69,7 @@ export default function BoardPage() {
     }
   });
 
+  const { linkedTaskId, forgetLinkedTask } = useLinkedTask(boardId, tasks);
   const isLoading = boardLoading || tasksLoading;
   const hasFailed = !isLoading && ((boardFailed && !board) || (board && !tasks));
   const isMissing = !isLoading && !hasFailed && !board;
@@ -244,6 +246,8 @@ export default function BoardPage() {
           board={board}
           tasks={tasks}
           onCopySummary={(columnId: string) => void handleCopySummary(columnId)}
+          linkedTaskId={linkedTaskId}
+          onLinkedTaskOpened={forgetLinkedTask}
         />
       )}
 
