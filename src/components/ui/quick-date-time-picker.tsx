@@ -43,12 +43,16 @@ export function QuickDateTimePicker({ value, onChange, size = 'md' }: QuickDateT
     setCustomTime(format(value, 'HH:mm'));
   }, [value]);
 
+  const hour = new Date().getHours();
+  const isMorningPast = hour >= 9;
+  const isEveningPast = hour >= 20;
+
   const getPresetDate = (preset: PresetOption): Date | null => {
     const now = new Date();
 
     switch (preset) {
       case 'today_morning':
-        return setMinutes(setHours(startOfDay(now), 9), 0); // 9:00 AM today
+        return isMorningPast ? startOfDay(now) : setHours(startOfDay(now), 9);
       case 'tonight':
         return setMinutes(setHours(startOfDay(now), 20), 0); // 8:00 PM today
       case 'tomorrow':
@@ -92,8 +96,8 @@ export function QuickDateTimePicker({ value, onChange, size = 'md' }: QuickDateT
   };
 
   const presets: Array<{ label: string; value: PresetOption }> = [
-    { label: 'Today 9 AM', value: 'today_morning' },
-    { label: 'Tonight 8 PM', value: 'tonight' },
+    { label: isMorningPast ? 'Today' : 'Today 9 AM', value: 'today_morning' },
+    ...(isEveningPast ? [] : [{ label: 'Tonight 8 PM', value: 'tonight' as const }]),
     { label: 'Tomorrow 9 AM', value: 'tomorrow' },
     { label: 'Next Week', value: 'next_week' },
     { label: 'Custom', value: 'custom' }

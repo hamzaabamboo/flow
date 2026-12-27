@@ -37,15 +37,20 @@ type SeriesState = Partial<Pick<ResolveRecurringOptions, 'completionMap' | 'exce
 const MINUTE_MS = 60 * 1000;
 const HOUR_MS = 60 * MINUTE_MS;
 const DAY_MS = 24 * HOUR_MS;
-const STANDARD_OFFSETS = [24 * 60, 6 * 60, 3 * 60, 60, 15, 0];
+const EARLY_OFFSETS = [24 * 60, 6 * 60, 3 * 60];
+const LATE_OFFSETS = [60, 15, 0];
 const ALL_DAY_REMINDER_HOUR = 9;
+const EVENING_MS = 22 * HOUR_MS;
+const NIGHT_START_MS = 23 * HOUR_MS;
+const NIGHT_END_MS = 7 * HOUR_MS;
 
 export const SERIES_HORIZON_MS = 2 * DAY_MS;
 export const AUTO_REMINDER_PREFIX = 'Task due';
 
 const plural = (count: number, unit: string) => `${count} ${unit}${count === 1 ? '' : 's'}`;
 
-export function describeDue(minutesLeft: number, title: string): string {
+export function describeDue(exactMinutes: number, title: string): string {
+  const minutesLeft = Math.round(exactMinutes);
   if (minutesLeft === 0) return `${AUTO_REMINDER_PREFIX} at deadline: ${title}`;
   if (minutesLeft % (24 * 60) === 0) {
     return `${AUTO_REMINDER_PREFIX} in ${plural(minutesLeft / (24 * 60), 'day')}: ${title}`;
@@ -53,7 +58,11 @@ export function describeDue(minutesLeft: number, title: string): string {
   if (minutesLeft % 60 === 0) {
     return `${AUTO_REMINDER_PREFIX} in ${plural(minutesLeft / 60, 'hour')}: ${title}`;
   }
-  return `${AUTO_REMINDER_PREFIX} in ${plural(minutesLeft, 'minute')}: ${title}`;
+  const hours = Math.floor(minutesLeft / 60);
+  const time = [hours && plural(hours, 'hour'), plural(minutesLeft % 60, 'minute')]
+    .filter(Boolean)
+    .join(' ');
+  return `${AUTO_REMINDER_PREFIX} in ${time}: ${title}`;
 }
 
 const isAllDay = (dueDate: Date) => getJstMsOfDay(dueDate) === 0;
@@ -70,6 +79,19 @@ const planAllDay = (dueDate: Date, title: string, dayBefore: boolean) => {
     today
   ];
 };
+
+const beforeNight = (time: Date) => {
+  const msOfDay = getJstMsOfDay(time);
+  if (msOfDay >= NIGHT_START_MS) return new Date(time.getTime() - msOfDay + EVENING_MS);
+  if (msOfDay < NIGHT_END_MS) return new Date(time.getTime() - msOfDay + EVENING_MS - DAY_MS);
+  return time;
+};
+
+const minutesBefore = (dueDate: Date, time: Date) =>
+  (dueDate.getTime() - time.getTime()) / MINUTE_MS;
+
+const moveOutOfNight = (dueDate: Date, offset: number) =>
+  minutesBefore(dueDate, beforeNight(new Date(dueDate.getTime() - offset * MINUTE_MS)));
 
 const planTimed = (dueDate: Date, title: string, offsets: Iterable<number>) =>
   [...new Set(offsets)]
@@ -112,7 +134,17 @@ export function planReminders(
     const isSeries = Boolean(task.recurringPattern);
     const planned = isAllDay(dueDate)
       ? planAllDay(dueDate, title, !isSeries)
-      : planTimed(dueDate, title, isSeries ? [lead] : [...STANDARD_OFFSETS, lead]);
+      : planTimed(
+          dueDate,
+          title,
+          isSeries
+            ? [lead]
+            : [
+                ...EARLY_OFFSETS.map((offset) => moveOutOfNight(dueDate, offset)),
+                ...LATE_OFFSETS,
+                lead
+              ]
+        );
     return planned
       .filter(({ reminderTime }) => reminderTime > now)
       .map((reminder) => ({ ...reminder, dueDate, userId: task.userId, taskId: task.id }));

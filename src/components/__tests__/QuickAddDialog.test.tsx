@@ -90,7 +90,9 @@ describe('QuickAddDialog', () => {
       dueDate: '2026-12-25T00:00:00.000Z',
       space: 'personal'
     });
-    expect(mockToast).toHaveBeenCalledWith('Task added to Lives', { type: 'success' });
+    expect(mockToast).toHaveBeenCalledWith('Task added to Lives, due Fri, Dec 25 09:00', {
+      type: 'success'
+    });
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
   });
 
@@ -111,6 +113,25 @@ describe('QuickAddDialog', () => {
           priority: 'high'
         })
       )
+    );
+  });
+
+  it.each([
+    ['2026-12-23T23:30:00Z', ['Today 9 AM', 'Tonight 8 PM'], '2026-12-24T00:00:00.000Z'],
+    ['2026-12-24T01:30:00Z', ['Today', 'Tonight 8 PM'], '2026-12-23T15:00:00.000Z'],
+    ['2026-12-24T12:30:00Z', ['Today'], '2026-12-23T15:00:00.000Z']
+  ])('should never offer a time that has passed at %s', async (now, offered, dueDate) => {
+    vi.setSystemTime(new Date(now));
+    const { user, title } = await setup();
+
+    const choices = screen.getAllByRole('button', { name: /^To(day|night)/ });
+    expect(choices.map((choice) => choice.textContent)).toEqual(offered);
+    await user.type(title, 'Still today');
+    await user.click(choices[0]);
+    await user.click(screen.getByRole('button', { name: /^Add task/ }));
+
+    await waitFor(() =>
+      expect(mockCreate).toHaveBeenCalledWith(expect.objectContaining({ dueDate }))
     );
   });
 

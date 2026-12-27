@@ -31,12 +31,35 @@ describe('planReminders', () => {
   it('spreads reminders before a one-off task', () => {
     expect(plan()).toEqual([
       '12-25 10:00 Task due in 1 day: Dentist',
-      '12-26 04:00 Task due in 6 hours: Dentist',
+      '12-25 22:00 Task due in 12 hours: Dentist',
       '12-26 07:00 Task due in 3 hours: Dentist',
       '12-26 09:00 Task due in 1 hour: Dentist',
       '12-26 09:45 Task due in 15 minutes: Dentist',
       '12-26 10:00 Task due at deadline: Dentist'
     ]);
+  });
+
+  it.each([
+    ['09:00', ['25 09:00', '25 22:00', '26 08:00', '26 08:45', '26 09:00']],
+    ['05:00', ['24 22:00', '25 22:00', '26 04:00', '26 04:45', '26 05:00']],
+    ['23:30', ['25 22:00', '26 17:30', '26 20:30', '26 22:30', '26 23:15', '26 23:30']]
+  ])('sends early notices for %s in the evening instead of at night', (time, expected) => {
+    const planned = plan({ dueDate: new Date(`2026-12-26T${time}:00+09:00`) });
+    expect(planned.map((line) => line.slice(3, 11))).toEqual(expected);
+  });
+
+  it('says the time left in hours and minutes', () => {
+    const text = (due: string) => plan({ dueDate: new Date(due) }).join('\n');
+    expect(text('2026-12-26T09:30:00+09:00')).toContain('22:00 Task due in 11 hours 30 minutes');
+    expect(text('2026-12-26T23:59:59+09:00')).toContain('22:00 Task due in 26 hours: Dentist');
+  });
+
+  it('keeps a lead time the owner chose, even at night', () => {
+    const planned = plan({
+      dueDate: new Date('2026-12-26T09:00:00+09:00'),
+      reminderMinutesBefore: 300
+    });
+    expect(planned).toContain('12-26 04:00 Task due in 5 hours: Dentist');
   });
 
   it('adds a custom lead time and leaves out moments that have passed', () => {

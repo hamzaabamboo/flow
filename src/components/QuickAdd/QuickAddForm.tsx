@@ -11,7 +11,7 @@ import { Button } from '../ui/button';
 import { Input } from '../ui/input';
 import { Text } from '../ui/text';
 import { DueField } from './DueField';
-import { chooseDue, dueOn, readDue, toDueDate } from './dueChoices';
+import { chooseDue, describeDueValue, dueOn, readDue, toDueDate } from './dueChoices';
 import { FillError, fillFromText, NOT_READ } from './fillFromText';
 import { refreshAfterCapture } from './refreshAfterCapture';
 import { SelectField } from './SelectField';
@@ -100,7 +100,9 @@ export function QuickAddForm({ titleRef, dueDay, onClose, onMoreOptions }: Quick
       }
 
       const board = boards.find(({ columns }) => columns.some(({ id }) => id === columnId));
-      toast?.(board ? `Task added to ${board.name}` : 'Task added', { type: 'success' });
+      toast?.(`${board ? `Task added to ${board.name}` : 'Task added'}, ${describeDueValue(due)}`, {
+        type: 'success'
+      });
       void refreshAfterCapture(queryClient);
       onClose();
     } catch {

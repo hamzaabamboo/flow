@@ -1,7 +1,7 @@
 import { css } from 'styled-system/css';
 import { HStack, VStack } from 'styled-system/jsx';
 import { Input } from '../ui/input';
-import { chooseDue, DUE_CHOICES, NO_DUE, type DueValue } from './dueChoices';
+import { chooseDue, listDueChoices, NO_DUE, type DueValue } from './dueChoices';
 import { FieldLabel } from './FieldLabel';
 
 const choiceButton = css({
@@ -34,7 +34,7 @@ export function DueField({ value, onChange }: DueFieldProps) {
         Due
       </FieldLabel>
       <HStack role="group" aria-labelledby="quick-add-due" gap="1.5" flexWrap="wrap">
-        {DUE_CHOICES.map(({ value: choice, label }) => {
+        {listDueChoices().map(({ value: choice, label }) => {
           const isChosen = value.choice === choice;
           return (
             <button

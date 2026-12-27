@@ -14,6 +14,7 @@ Recurring task instances are tracked per date in `task_completions`.
 For recurring tasks:
 - Completing/uncompleting an instance writes/removes a `task_completions` row.
 - Parent task column does not move during instance completion.
+- Without `instanceDate`, the latest date up to today is meant. Repeating the request never reaches back to an older missed date.
 
 ## Task Completion Endpoints
 
@@ -89,6 +90,8 @@ Task reminders are generated for future due dates at:
 - 1 hour before
 - 15 minutes before
 - due time
+
+The notices 1 day, 6 hours and 3 hours before never arrive at night: one that falls between 23:00 and 07:00 JST is sent at 22:00 the evening before, and says how much time is really left. The later notices and a custom `reminderMinutesBefore` keep their time.
 
 If a custom `reminderMinutesBefore` exists, it is added to the set and deduplicated.
 
