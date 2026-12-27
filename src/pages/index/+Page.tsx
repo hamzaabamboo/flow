@@ -14,6 +14,7 @@ import {
 } from '../../components/Agenda/agendaEvents';
 import { HabitsCard } from '../../components/Agenda/HabitsCard';
 import { MoveSeriesDialog } from '../../components/Agenda/MoveSeriesDialog';
+import { OtherSpaceLine } from '../../components/Agenda/OtherSpaceLine';
 import { OverdueTasksCard } from '../../components/Agenda/OverdueTasksCard';
 import { StatsCard } from '../../components/Agenda/StatsCard';
 import { UpcomingTasksCard } from '../../components/Agenda/UpcomingTasksCard';
@@ -92,6 +93,7 @@ export default function AgendaPage() {
                   events={buckets.byDay[selectedDate]}
                   onCarryOver={carryOver}
                   onCreateCopy={editor.createCopy}
+                  footer={selectedDate === today && <OtherSpaceLine />}
                 />
                 <OverdueTasksCard
                   {...taskHandlers}

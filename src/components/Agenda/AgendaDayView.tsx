@@ -23,6 +23,7 @@ interface AgendaDayViewProps extends TaskHandlers {
   onCarryOver: (events: CalendarEvent[], dateKey: string) => void;
   onCreateCopy: (event: CalendarEvent) => void;
   actions?: ReactNode;
+  footer?: ReactNode;
   renderDragHandle?: (event: CalendarEvent) => ReactNode;
 }
 
@@ -31,6 +32,7 @@ export function AgendaDayView({
   today,
   events,
   actions,
+  footer,
   ...rows
 }: AgendaDayViewProps) {
   const isToday = selectedDate === today;
@@ -67,6 +69,7 @@ export function AgendaDayView({
           </Button>
         </VStack>
       )}
+      {footer}
     </AgendaSection>
   );
 }
